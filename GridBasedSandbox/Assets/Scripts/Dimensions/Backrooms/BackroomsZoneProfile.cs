@@ -121,24 +121,39 @@ public class BackroomsZoneProfile : ScriptableObject
     [Tooltip("Leave empty to use the generator's ceiling block.")]
     public VoxelBlockType customCeiling;
 
+    [Tooltip("Leave empty to use the generator's fluorescent light block.")]
+    public VoxelBlockType customLight;
+
+    [Header("Zone Atmosphere")]
+    [Tooltip("Color temperature offset applied smoothly when the player enters this zone (-0.8 cold, +0.8 warm).")]
+    [Range(-0.8f, 0.8f)]
+    public float temperatureOffset = 0f;
+
+    [Tooltip("60Hz hum volume multiplier inside this zone.")]
+    [Range(0.2f, 1.5f)]
+    public float humVolumeMultiplier = 1.0f;
+
     // Cached IDs (baked on the main thread by the generator; read off-thread)
     [System.NonSerialized] private byte _cachedCarpetId;
     [System.NonSerialized] private byte _cachedWallpaperId;
     [System.NonSerialized] private byte _cachedCeilingId;
+    [System.NonSerialized] private byte _cachedLightId;
     [System.NonSerialized] private bool _idsCached;
 
     /// <summary>Bakes block IDs so Generate() never touches Unity objects off-thread. Main thread only.</summary>
-    public void CacheIds(byte defaultCarpet, byte defaultWallpaper, byte defaultCeiling)
+    public void CacheIds(byte defaultCarpet, byte defaultWallpaper, byte defaultCeiling, byte defaultLight = 23)
     {
         _cachedCarpetId = customCarpet != null ? customCarpet.blockId : defaultCarpet;
         _cachedWallpaperId = customWallpaper != null ? customWallpaper.blockId : defaultWallpaper;
         _cachedCeilingId = customCeiling != null ? customCeiling.blockId : defaultCeiling;
+        _cachedLightId = customLight != null ? customLight.blockId : defaultLight;
         _idsCached = true;
     }
 
     public byte GetEffectiveCarpet(byte defaultCarpet) => _idsCached ? _cachedCarpetId : (customCarpet != null ? customCarpet.blockId : defaultCarpet);
     public byte GetEffectiveWallpaper(byte defaultWallpaper) => _idsCached ? _cachedWallpaperId : (customWallpaper != null ? customWallpaper.blockId : defaultWallpaper);
     public byte GetEffectiveCeiling(byte defaultCeiling) => _idsCached ? _cachedCeilingId : (customCeiling != null ? customCeiling.blockId : defaultCeiling);
+    public byte GetEffectiveLight(byte defaultLight) => _idsCached ? _cachedLightId : (customLight != null ? customLight.blockId : defaultLight);
 
     private void OnValidate()
     {

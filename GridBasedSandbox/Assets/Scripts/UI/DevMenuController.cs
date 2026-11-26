@@ -91,6 +91,8 @@ public class DevMenuController : MonoBehaviour
     private TextMeshProUGUI _posReadoutText;
     private TextMeshProUGUI _bottomStatusText;
     private TextMeshProUGUI _worldDiagnosticsText;
+    private TextMeshProUGUI _toggleBreakingBtnTxt;
+    private TextMeshProUGUI _atmosphereReadoutText;
 
     // Customizable Item Palette
     private DevMenuItemPalette _palette;
@@ -521,7 +523,116 @@ public class DevMenuController : MonoBehaviour
         if (wm != null && wm.Settings != null)
         {
             wm.Settings.viewDistanceInChunks = Mathf.Clamp(wm.Settings.viewDistanceInChunks + delta, 1, 32);
+            DimensionEnvironmentController.Instance?.RefreshActiveEnvironment();
         }
+    }
+
+    private DimensionEnvironmentProfile GetActiveEnvironmentProfile()
+    {
+        var envCtrl = DimensionEnvironmentController.Instance;
+        if (envCtrl != null && envCtrl.ActiveProfile != null)
+            return envCtrl.ActiveProfile;
+        var wm = VoxelWorldManager.Instance;
+        return wm != null && wm.CurrentDimensionProfile != null ? wm.CurrentDimensionProfile.environmentProfile : null;
+    }
+
+    public void SetEnvironmentTemperature(float temp)
+    {
+        var prof = GetActiveEnvironmentProfile();
+        if (prof == null) return;
+        prof.colorTemperature = Mathf.Clamp(temp, -1f, 1f);
+        DimensionEnvironmentController.Instance?.RefreshActiveEnvironment();
+        RefreshAtmosphereReadout();
+    }
+
+    public void AdjustEnvironmentTemperature(float delta)
+    {
+        var prof = GetActiveEnvironmentProfile();
+        if (prof == null) return;
+        SetEnvironmentTemperature(prof.colorTemperature + delta);
+    }
+
+    public void AdjustVoxelLightIntensity(float delta)
+    {
+        var prof = GetActiveEnvironmentProfile();
+        if (prof == null) return;
+        prof.voxelLightIntensity = Mathf.Clamp(prof.voxelLightIntensity + delta, 0.2f, 2.0f);
+        DimensionEnvironmentController.Instance?.RefreshActiveEnvironment();
+        RefreshAtmosphereReadout();
+    }
+
+    public void AdjustAmbientMultiplier(float delta)
+    {
+        var prof = GetActiveEnvironmentProfile();
+        if (prof == null) return;
+        prof.ambientMultiplier = Mathf.Clamp(prof.ambientMultiplier + delta, 0.1f, 2.5f);
+        DimensionEnvironmentController.Instance?.RefreshActiveEnvironment();
+        RefreshAtmosphereReadout();
+    }
+
+    public void AdjustFogFraction(float delta)
+    {
+        var prof = GetActiveEnvironmentProfile();
+        if (prof == null) return;
+        prof.fogEndViewDistanceFraction = Mathf.Clamp(prof.fogEndViewDistanceFraction + delta, 0.35f, 0.90f);
+        DimensionEnvironmentController.Instance?.RefreshActiveEnvironment();
+        RefreshAtmosphereReadout();
+    }
+
+    public void ResetActiveAtmosphereDefaults()
+    {
+        var prof = GetActiveEnvironmentProfile();
+        if (prof == null) return;
+        prof.colorTemperature = 0.15f;
+        prof.voxelLightIntensity = 1.2f;
+        prof.ambientMultiplier = 1.0f;
+        prof.fogEndViewDistanceFraction = 0.72f;
+        DimensionEnvironmentController.Instance?.RefreshActiveEnvironment();
+        RefreshAtmosphereReadout();
+    }
+
+    private void RefreshAtmosphereReadout()
+    {
+        if (_atmosphereReadoutText == null) return;
+        var prof = GetActiveEnvironmentProfile();
+        if (prof == null)
+        {
+            _atmosphereReadoutText.text = "<color=#888888>No active DimensionEnvironmentProfile</color>";
+            return;
+        }
+        _atmosphereReadoutText.text =
+            $"<color=#55FFFF><b>Lighting & Temperature:</b></color>  " +
+            $"<color=#AAAAAA>Temp:</color> <color=#FFD700>{prof.colorTemperature:+0.00;-0.00;0.00}</color>  " +
+            $"<color=#AAAAAA>Light:</color> <color=#55FF55>{prof.voxelLightIntensity:F2}x</color>  " +
+            $"<color=#AAAAAA>Amb:</color> <color=#FFFFFF>{prof.ambientMultiplier:F2}x</color>  " +
+            $"<color=#AAAAAA>Fog:</color> <color=#94A3B8>{prof.fogEndViewDistanceFraction * 100f:F0}%</color>";
+    }
+
+    public void ToggleDimensionBlockBreaking()
+    {
+        var wm = VoxelWorldManager.Instance;
+        var profile = wm != null ? wm.CurrentDimensionProfile : (DimensionManager.Instance != null ? DimensionManager.Instance.CurrentDimension : null);
+        if (profile == null) return;
+
+        profile.allowBlockBreaking = !profile.allowBlockBreaking;
+        RefreshBlockBreakingButton();
+        if (_bottomStatusText != null)
+        {
+            _bottomStatusText.text = profile.allowBlockBreaking
+                ? $"<color=#55FF55>Block Breaking ON in {profile.dimensionName}</color>"
+                : $"<color=#FF5555>Block Breaking LOCKED in {profile.dimensionName}</color>";
+        }
+    }
+
+    private void RefreshBlockBreakingButton()
+    {
+        if (_toggleBreakingBtnTxt == null) return;
+        var wm = VoxelWorldManager.Instance;
+        var profile = wm != null ? wm.CurrentDimensionProfile : (DimensionManager.Instance != null ? DimensionManager.Instance.CurrentDimension : null);
+        bool allowed = profile == null || profile.allowBlockBreaking;
+        _toggleBreakingBtnTxt.text = allowed
+            ? "<color=#55FF55>Block Breaking: ON</color>"
+            : "<color=#FF5555>Block Breaking: OFF (Locked)</color>";
     }
 
     // ═══════════════════════════════════════════════════════════════════════════
@@ -759,12 +870,19 @@ public class DevMenuController : MonoBehaviour
                     _diagSb.Append("• <color=#AAAAAA>View Distance:</color> <color=#55FF55>").Append(wm.Settings.viewDistanceInChunks).Append(" chunks</color>\n");
                     _diagSb.Append("• <color=#AAAAAA>Debug Ores Only:</color> ").Append(wm.Settings.debugOresOnly ? "<color=#55FF55>ON</color>" : "<color=#FF5555>OFF</color>").Append("\n");
                 }
+                var dimProf = wm.CurrentDimensionProfile;
+                if (dimProf != null)
+                {
+                    _diagSb.Append("• <color=#AAAAAA>Block Breaking:</color> ").Append(dimProf.allowBlockBreaking ? "<color=#55FF55>ON</color>" : "<color=#FF5555>LOCKED</color>").Append("\n");
+                }
             }
             else
             {
                 _diagSb.Append("<color=#FF5555>VoxelWorldManager not found in scene</color>\n");
             }
             _worldDiagnosticsText.text = _diagSb.ToString();
+            RefreshBlockBreakingButton();
+            RefreshAtmosphereReadout();
         }
     }
 
@@ -1339,7 +1457,7 @@ public class DevMenuController : MonoBehaviour
         _worldDiagnosticsText.text = "<color=#AAAAAA>Loading world data...</color>";
 
         // ── Card 2: World Actions ───────────────────────────────────────────
-        GameObject card2 = CreateCard(parent, "WorldActionsCard", 120f);
+        GameObject card2 = CreateCard(parent, "WorldActionsCard", 152f);
         var wLabel = CreateTMPText(card2.transform, "Label", 12f, TextAlignmentOptions.MidlineLeft);
         wLabel.rectTransform.anchorMin = new Vector2(0f, 1f);
         wLabel.rectTransform.anchorMax = new Vector2(1f, 1f);
@@ -1385,6 +1503,82 @@ public class DevMenuController : MonoBehaviour
         CreatePillButton(row2.transform, "View Dist +1", 90f, 24f, () => AdjustViewDistance(+1));
         CreatePillButton(row2.transform, "Toggle F3 HUD", 110f, 24f, ToggleF3HUD);
         CreatePillButton(row2.transform, "Toggle Python IDE", 110f, 24f, ToggleIDE);
+
+        // Row 3: Dimension Gameplay Rules
+        GameObject row3 = new GameObject("Row3", typeof(RectTransform), typeof(HorizontalLayoutGroup));
+        row3.transform.SetParent(card2.transform, false);
+        RectTransform r3Rt = row3.GetComponent<RectTransform>();
+        r3Rt.anchorMin = new Vector2(0f, 1f);
+        r3Rt.anchorMax = new Vector2(1f, 1f);
+        r3Rt.pivot = new Vector2(0.5f, 1f);
+        r3Rt.anchoredPosition = new Vector2(0f, -102f);
+        r3Rt.sizeDelta = new Vector2(-24f, 26f);
+
+        HorizontalLayoutGroup h3 = row3.GetComponent<HorizontalLayoutGroup>();
+        h3.spacing = 8f;
+        h3.childControlWidth = true;
+        h3.childControlHeight = true;
+
+        CreatePillButton(row3.transform, "Block Breaking: ON", 220f, 24f, ToggleDimensionBlockBreaking);
+        var breakBtnTr = row3.transform.Find("Btn_Block Breaking: ON/Label");
+        if (breakBtnTr != null) _toggleBreakingBtnTxt = breakBtnTr.GetComponent<TextMeshProUGUI>();
+        RefreshBlockBreakingButton();
+
+        // ── Card 3: Lighting, Color Temperature & Fog ───────────────────────
+        GameObject card3 = CreateCard(parent, "AtmosphereCard", 136f);
+        _atmosphereReadoutText = CreateTMPText(card3.transform, "AtmosReadout", 11f, TextAlignmentOptions.MidlineLeft);
+        _atmosphereReadoutText.rectTransform.anchorMin = new Vector2(0f, 1f);
+        _atmosphereReadoutText.rectTransform.anchorMax = new Vector2(1f, 1f);
+        _atmosphereReadoutText.rectTransform.pivot = new Vector2(0.5f, 1f);
+        _atmosphereReadoutText.rectTransform.anchoredPosition = new Vector2(0f, -8f);
+        _atmosphereReadoutText.rectTransform.sizeDelta = new Vector2(-24f, 20f);
+        RefreshAtmosphereReadout();
+
+        // Atmos Row 1: Color Temperature presets & nudges
+        GameObject aRow1 = new GameObject("AtmosRow1", typeof(RectTransform), typeof(HorizontalLayoutGroup));
+        aRow1.transform.SetParent(card3.transform, false);
+        RectTransform ar1Rt = aRow1.GetComponent<RectTransform>();
+        ar1Rt.anchorMin = new Vector2(0f, 1f); ar1Rt.anchorMax = new Vector2(1f, 1f);
+        ar1Rt.pivot = new Vector2(0.5f, 1f);
+        ar1Rt.anchoredPosition = new Vector2(0f, -34f); ar1Rt.sizeDelta = new Vector2(-24f, 24f);
+        var ah1 = aRow1.GetComponent<HorizontalLayoutGroup>();
+        ah1.spacing = 6f; ah1.childControlWidth = true; ah1.childControlHeight = true;
+
+        CreatePillButton(aRow1.transform, "Cool", 62f, 22f, () => SetEnvironmentTemperature(-0.55f));
+        CreatePillButton(aRow1.transform, "Neutral", 66f, 22f, () => SetEnvironmentTemperature(0f));
+        CreatePillButton(aRow1.transform, "Warm", 62f, 22f, () => SetEnvironmentTemperature(0.20f));
+        CreatePillButton(aRow1.transform, "Amber", 62f, 22f, () => SetEnvironmentTemperature(0.60f));
+        CreatePillButton(aRow1.transform, "Temp -", 62f, 22f, () => AdjustEnvironmentTemperature(-0.15f));
+        CreatePillButton(aRow1.transform, "Temp +", 62f, 22f, () => AdjustEnvironmentTemperature(+0.15f));
+
+        // Atmos Row 2: Fluorescent Light & Ambient Brightness
+        GameObject aRow2 = new GameObject("AtmosRow2", typeof(RectTransform), typeof(HorizontalLayoutGroup));
+        aRow2.transform.SetParent(card3.transform, false);
+        RectTransform ar2Rt = aRow2.GetComponent<RectTransform>();
+        ar2Rt.anchorMin = new Vector2(0f, 1f); ar2Rt.anchorMax = new Vector2(1f, 1f);
+        ar2Rt.pivot = new Vector2(0.5f, 1f);
+        ar2Rt.anchoredPosition = new Vector2(0f, -66f); ar2Rt.sizeDelta = new Vector2(-24f, 24f);
+        var ah2 = aRow2.GetComponent<HorizontalLayoutGroup>();
+        ah2.spacing = 6f; ah2.childControlWidth = true; ah2.childControlHeight = true;
+
+        CreatePillButton(aRow2.transform, "Light -", 90f, 22f, () => AdjustVoxelLightIntensity(-0.15f));
+        CreatePillButton(aRow2.transform, "Light +", 90f, 22f, () => AdjustVoxelLightIntensity(+0.15f));
+        CreatePillButton(aRow2.transform, "Amb -", 90f, 22f, () => AdjustAmbientMultiplier(-0.15f));
+        CreatePillButton(aRow2.transform, "Amb +", 90f, 22f, () => AdjustAmbientMultiplier(+0.15f));
+
+        // Atmos Row 3: Fog Range & Reset
+        GameObject aRow3 = new GameObject("AtmosRow3", typeof(RectTransform), typeof(HorizontalLayoutGroup));
+        aRow3.transform.SetParent(card3.transform, false);
+        RectTransform ar3Rt = aRow3.GetComponent<RectTransform>();
+        ar3Rt.anchorMin = new Vector2(0f, 1f); ar3Rt.anchorMax = new Vector2(1f, 1f);
+        ar3Rt.pivot = new Vector2(0.5f, 1f);
+        ar3Rt.anchoredPosition = new Vector2(0f, -98f); ar3Rt.sizeDelta = new Vector2(-24f, 24f);
+        var ah3 = aRow3.GetComponent<HorizontalLayoutGroup>();
+        ah3.spacing = 6f; ah3.childControlWidth = true; ah3.childControlHeight = true;
+
+        CreatePillButton(aRow3.transform, "Fog Closer", 120f, 22f, () => AdjustFogFraction(-0.08f));
+        CreatePillButton(aRow3.transform, "Fog Farther", 120f, 22f, () => AdjustFogFraction(+0.08f));
+        CreatePillButton(aRow3.transform, "Reset Defaults", 120f, 22f, ResetActiveAtmosphereDefaults);
     }
 
     // ─────────────────────────────────────────────────────────────────────────

@@ -17,7 +17,7 @@ MonoBehaviour:
   allowedZones:
   - {fileID: 11400000, guid: e4a1b2c3d4e5f60718293a4b5c6d7e04, type: 2}
   - {fileID: 11400000, guid: e1a1b2c3d4e5f60718293a4b5c6d7e01, type: 2}
-  - {fileID: 11400000, guid: e3a1b2c3d4e5f60718293a4b5c6d7e03, type: 2}
+  - {fileID: 11400000, guid: e6a1b2c3d4e5f60718293a4b5c6d7e06, type: 2}
   borderWallBlock: {fileID: 11400000, guid: a4b5c6d7e8f90a1b2c3d4e5f60718004, type: 2}
   gatewaysPerEdge: 2
   gatewayWidth: 3

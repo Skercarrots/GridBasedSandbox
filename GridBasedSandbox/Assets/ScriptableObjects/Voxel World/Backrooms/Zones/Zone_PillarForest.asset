@@ -22,7 +22,7 @@ MonoBehaviour:
   openingWidthMin: 8
   openingWidthMax: 12
   halfWallHeight: 1
-  beamDrop: 0
+  beamDrop: 1
   beamThickness: 1
   pillarSpacing: 5
   pillarSize: 2

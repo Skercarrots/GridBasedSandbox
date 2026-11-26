@@ -18,7 +18,7 @@ MonoBehaviour:
   isTransparent: 0
   isUnbreakable: 0
   placeholderColor: {r: 0.769, g: 0.765, b: 0.714, a: 1.0}
-  defaultTile: {x: 3, y: 3}
+  defaultTile: {x: 4, y: 2}
   tileTop: {x: -1, y: 0}
   tileBottom: {x: -1, y: 0}
   tileFront: {x: -1, y: 0}

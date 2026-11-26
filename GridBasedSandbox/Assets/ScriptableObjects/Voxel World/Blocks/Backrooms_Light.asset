@@ -17,8 +17,11 @@ MonoBehaviour:
   isSolid: 1
   isTransparent: 0
   isUnbreakable: 0
+  isEmissive: 1
+  lightEmission: 14
+  lightColor: {r: 1.0, g: 0.95, b: 0.78, a: 1.0}
   placeholderColor: {r: 1.0, g: 1.0, b: 0.902, a: 1.0}
-  defaultTile: {x: 3, y: 3}
+  defaultTile: {x: 5, y: 2}
   tileTop: {x: -1, y: 0}
   tileBottom: {x: -1, y: 0}
   tileFront: {x: -1, y: 0}

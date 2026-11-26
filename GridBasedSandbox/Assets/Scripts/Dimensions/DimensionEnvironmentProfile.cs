@@ -42,5 +42,32 @@ public class DimensionEnvironmentProfile : ScriptableObject
 
     [Tooltip("Brightness multiplier during a flicker dip (0.45 = 55% drop).")]
     [Range(0.1f, 0.9f)] public float flickerBrightness = 0.45f;
+
+    [Header("Voxel Lighting & Color Temperature")]
+    [Tooltip("Multiplier applied to baked emissive voxel block lights (fluorescent troffers, red lights).")]
+    [Range(0.2f, 2.0f)] public float voxelLightIntensity = 1.15f;
+
+    [Tooltip("-1 = cold clinical blue-white, 0 = neutral, +1 = warm sickly yellow-amber.")]
+    [Range(-1.0f, 1.0f)] public float colorTemperature = 0.15f;
+
+    [Tooltip("Overall ambient brightness multiplier.")]
+    [Range(0.1f, 2.5f)] public float ambientMultiplier = 1.0f;
+
+    [Tooltip("When skyboxMaterial is null, forces camera ClearFlags=SolidColor matching fogColor so skybox never shows at chunk horizon.")]
+    public bool matchCameraBackgroundToFog = true;
+
+    [Tooltip("Auto-scales Linear fogEndDistance inside viewDistance so distant chunk edges are 100% hidden in haze.")]
+    public bool autoFitFogToViewDistance = true;
+
+    [Tooltip("Fraction of view distance where fog reaches 100% opacity when autoFitFogToViewDistance is enabled.")]
+    [Range(0.35f, 0.90f)] public float fogEndViewDistanceFraction = 0.72f;
+
+    /// <summary>Converts [-1..+1] color temperature into an RGB multiplier tint.</summary>
+    public static Color EvaluateTemperatureTint(float temperature)
+    {
+        if (temperature >= 0f)
+            return Color.Lerp(Color.white, new Color(1.12f, 0.96f, 0.68f, 1f), Mathf.Clamp01(temperature));
+        return Color.Lerp(Color.white, new Color(0.78f, 0.96f, 1.16f, 1f), Mathf.Clamp01(-temperature));
+    }
 }
 

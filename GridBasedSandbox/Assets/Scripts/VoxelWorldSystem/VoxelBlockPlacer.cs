@@ -107,7 +107,15 @@ public class VoxelBlockPlacer : MonoBehaviour
             }
         }
 
-        if (!IsBlockBreakable(settings.blockRegistry, existingId)) return;
+        VoxelWorldSettings activeSettings = (worldManager != null && worldManager.Settings != null)
+            ? worldManager.Settings
+            : settings;
+        VoxelBlockRegistry registry = activeSettings != null ? activeSettings.blockRegistry : null;
+        DimensionProfile activeDimension = worldManager != null
+            ? worldManager.CurrentDimensionProfile
+            : (DimensionManager.Instance != null ? DimensionManager.Instance.CurrentDimension : null);
+
+        if (!IsBlockBreakable(registry, existingId, activeDimension)) return;
 
         worldManager.TrySetBlock(blockPos.x, blockPos.y, blockPos.z, 0);
     }
@@ -116,9 +124,11 @@ public class VoxelBlockPlacer : MonoBehaviour
 
     /// <summary>Returns true if the block with the given id can be broken.
     /// Use this from robot mine_* calls before attempting removal.</summary>
-    public static bool IsBlockBreakable(VoxelBlockRegistry registry, byte blockId)
+    public static bool IsBlockBreakable(VoxelBlockRegistry registry, byte blockId, DimensionProfile dimension = null)
     {
+        if (dimension != null && !dimension.allowBlockBreaking) return false;
         if (blockId == 0) return false; // air — nothing to break
+        if (registry == null) return true;
         VoxelBlockType def = registry.GetBlock(blockId);
         return def == null || !def.isUnbreakable;
     }

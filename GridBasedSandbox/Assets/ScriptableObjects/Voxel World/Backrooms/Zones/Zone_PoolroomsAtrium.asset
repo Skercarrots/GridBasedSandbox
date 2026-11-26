@@ -1,0 +1,43 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: c1d2e3f4a5b6c7d8e9f01a2b3c4d5e01, type: 3}
+  m_Name: Zone_PoolroomsAtrium
+  m_EditorClassIdentifier: Assembly-CSharp::BackroomsZoneProfile
+  zoneName: Tiled Poolrooms Atrium
+  selectionWeight: 0.9
+  layout: {fileID: 11400000, guid: e1d2c3b4a5f60718293a4b5c6d7e0001, type: 2}
+  hallSize: 24
+  hallSizeJitter: 0.1
+  fullWallProbability: 0.25
+  halfWallProbability: 0.15
+  openingWidthMin: 6
+  openingWidthMax: 10
+  halfWallHeight: 1
+  beamDrop: 1
+  beamThickness: 1
+  pillarSpacing: 7
+  pillarSize: 2
+  pillarProbability: 0.5
+  pillarClearance: 3
+  islandProbability: 0.15
+  islandLengthMin: 4
+  islandLengthMax: 7
+  lightSpacing: 5
+  penumbraProbability: 0.02
+  penumbraSize: 16
+  missingCeilingProbability: 0
+  customCarpet: {fileID: 11400000, guid: a5b6c7d8e9f001122334455667788904, type: 2}
+  customWallpaper: {fileID: 11400000, guid: a5b6c7d8e9f001122334455667788903, type: 2}
+  customCeiling: {fileID: 11400000, guid: a5b6c7d8e9f001122334455667788903, type: 2}
+  customLight: {fileID: 0}
+  temperatureOffset: -0.55
+  humVolumeMultiplier: 0.4

@@ -30,6 +30,7 @@ public class BackroomsLightingFlicker : MonoBehaviour
     private Light _attachedLight;
     private float _baseLightIntensity = 1f;
     private Coroutine _flickerRoutine;
+    private static readonly int BlockLightDimProp = Shader.PropertyToID("_VoxelBlockLightDim");
 
     private void Awake()
     {
@@ -99,8 +100,9 @@ public class BackroomsLightingFlicker : MonoBehaviour
             _attachedLight.intensity = _baseLightIntensity * drop;
         }
 
-        // Modulate scene ambient light slightly
+        // Modulate scene ambient light slightly and pulse fluorescent voxel light pools
         RenderSettings.ambientLight = baseColor * drop;
+        Shader.SetGlobalFloat(BlockLightDimProp, Mathf.Clamp01(1f - drop) * 0.65f);
     }
 
     private void RestoreBaseLighting()
@@ -111,5 +113,6 @@ public class BackroomsLightingFlicker : MonoBehaviour
         }
 
         RenderSettings.ambientLight = baseColor;
+        Shader.SetGlobalFloat(BlockLightDimProp, 0f);
     }
 }

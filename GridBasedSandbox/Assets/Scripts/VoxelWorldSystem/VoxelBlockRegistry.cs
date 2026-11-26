@@ -23,6 +23,9 @@ public class VoxelBlockRegistry : ScriptableObject
     // Built at runtime from the list above — O(1) lookup.
     private Dictionary<byte, VoxelBlockType> _lookup;
 
+    /// <summary>True if at least one registered block emits light (lightEmission > 0).</summary>
+    public bool HasEmissiveBlocks { get; private set; }
+
     // ── Singleton-style accessor (runtime only) ───────────────────────────────
     private static VoxelBlockRegistry _instance;
     public static VoxelBlockRegistry Instance => _instance;
@@ -32,6 +35,7 @@ public class VoxelBlockRegistry : ScriptableObject
     {
         _instance = this;
         _lookup   = new Dictionary<byte, VoxelBlockType>(blocks.Count);
+        HasEmissiveBlocks = false;
 
         foreach (var block in blocks)
         {
@@ -43,6 +47,8 @@ public class VoxelBlockRegistry : ScriptableObject
                 continue;
             }
             _lookup[block.blockId] = block;
+            if (block.lightEmission > 0)
+                HasEmissiveBlocks = true;
         }
 
         if (!_lookup.ContainsKey(0))

@@ -20,6 +20,17 @@ public class DimensionEnvironmentController : MonoBehaviour
     private BackroomsAudioHum _proceduralHum;
     private BackroomsLightingFlicker _flicker;
     private Coroutine _blendCoroutine;
+    private DimensionEnvironmentProfile _activeProfile;
+    private float _zoneTempOffset;
+    private float _zoneHumMult = 1f;
+    private Light[] _cachedDirectionalLights;
+    private Camera _lastSyncedCamera;
+
+    private static readonly int DisableMainLightProp    = Shader.PropertyToID("_VoxelDisableMainLight");
+    private static readonly int BlockLightIntensityProp = Shader.PropertyToID("_VoxelBlockLightIntensity");
+    private static readonly int LightTintProp           = Shader.PropertyToID("_VoxelLightTint");
+
+    public DimensionEnvironmentProfile ActiveProfile => _activeProfile;
 
     private void Awake()
     {
@@ -30,24 +41,7 @@ public class DimensionEnvironmentController : MonoBehaviour
         }
 
         Instance = this;
-
-        if (sceneDirectionalLight == null)
-        {
-            if (RenderSettings.sun != null)
-                sceneDirectionalLight = RenderSettings.sun;
-            else
-            {
-                var lights = FindObjectsByType<Light>(FindObjectsSortMode.None);
-                for (int i = 0; i < lights.Length; i++)
-                {
-                    if (lights[i].type == LightType.Directional)
-                    {
-                        sceneDirectionalLight = lights[i];
-                        break;
-                    }
-                }
-            }
-        }
+        RefreshDirectionalLightCache();
 
         if (ambientAudioSource == null)
         {
@@ -62,6 +56,43 @@ public class DimensionEnvironmentController : MonoBehaviour
         {
             _proceduralHum = gameObject.AddComponent<BackroomsAudioHum>();
         }
+
+        if (GetComponent<BackroomsZoneAtmosphere>() == null)
+        {
+            gameObject.AddComponent<BackroomsZoneAtmosphere>();
+        }
+    }
+
+    private void LateUpdate()
+    {
+        if (_activeProfile == null || !_activeProfile.matchCameraBackgroundToFog || _activeProfile.skyboxMaterial != null)
+            return;
+
+        Camera mainCam = Camera.main;
+        if (mainCam != null && (mainCam != _lastSyncedCamera || mainCam.clearFlags != CameraClearFlags.SolidColor || mainCam.backgroundColor != RenderSettings.fogColor))
+        {
+            SyncCameraBackground();
+        }
+    }
+
+    private void RefreshDirectionalLightCache()
+    {
+        var allLights = FindObjectsByType<Light>(FindObjectsSortMode.None);
+        var dirList = new System.Collections.Generic.List<Light>();
+        for (int i = 0; i < allLights.Length; i++)
+        {
+            if (allLights[i] != null && allLights[i].type == LightType.Directional)
+                dirList.Add(allLights[i]);
+        }
+        _cachedDirectionalLights = dirList.ToArray();
+
+        if (sceneDirectionalLight == null)
+        {
+            if (RenderSettings.sun != null)
+                sceneDirectionalLight = RenderSettings.sun;
+            else if (_cachedDirectionalLights.Length > 0)
+                sceneDirectionalLight = _cachedDirectionalLights[0];
+        }
     }
 
     /// <summary>
@@ -71,8 +102,14 @@ public class DimensionEnvironmentController : MonoBehaviour
     {
         if (profile == null) return;
 
+        _activeProfile = profile;
+        _zoneTempOffset = 0f;
+        _zoneHumMult = 1f;
+
         if (_blendCoroutine != null)
             StopCoroutine(_blendCoroutine);
+
+        RefreshDirectionalLightCache();
 
         // Must run BEFORE applying the new ambient: disabling the previous dimension's flicker
         // restores its baseline colour, which the new ambient then correctly overwrites.
@@ -90,6 +127,77 @@ public class DimensionEnvironmentController : MonoBehaviour
         UpdateAudio(profile);
     }
 
+    /// <summary>Re-applies the active profile immediately (e.g. after live temperature, brightness, or view-distance edits).</summary>
+    public void RefreshActiveEnvironment()
+    {
+        if (_activeProfile == null) return;
+        ConfigureFlicker(_activeProfile);
+        ApplyInstant(_activeProfile);
+        UpdateAudio(_activeProfile);
+    }
+
+    /// <summary>Smoothly adjusts color temperature offset and audio hum multiplier per Backrooms sub-zone.</summary>
+    public void SetZoneAtmosphereModulation(float tempOffset, float humMultiplier)
+    {
+        if (_activeProfile == null) return;
+        if (Mathf.Approximately(_zoneTempOffset, tempOffset) && Mathf.Approximately(_zoneHumMult, humMultiplier))
+            return;
+
+        _zoneTempOffset = tempOffset;
+        _zoneHumMult = Mathf.Clamp(humMultiplier, 0.1f, 2.0f);
+        ApplyInstant(_activeProfile);
+        ConfigureFlicker(_activeProfile);
+
+        if (_activeProfile.useProcedural60HzHum && _proceduralHum != null)
+            _proceduralHum.SetVolume(_activeProfile.ambientAudioVolume * _zoneHumMult);
+    }
+
+    /// <summary>Ensures camera clear flags match fog color in enclosed dimensions with no skybox.</summary>
+    public void SyncCameraBackground()
+    {
+        if (_activeProfile == null) return;
+
+        bool useSolidFogBg = _activeProfile.matchCameraBackgroundToFog && _activeProfile.skyboxMaterial == null;
+        Color targetBg = RenderSettings.fogColor;
+
+        void ApplyToCam(Camera cam)
+        {
+            if (cam == null) return;
+            if (useSolidFogBg)
+            {
+                cam.clearFlags = CameraClearFlags.SolidColor;
+                cam.backgroundColor = targetBg;
+            }
+            else if (_activeProfile.skyboxMaterial != null)
+            {
+                cam.clearFlags = CameraClearFlags.Skybox;
+            }
+        }
+
+        ApplyToCam(Camera.main);
+        if (WorldRaycaster.Instance != null) ApplyToCam(WorldRaycaster.Instance.PlayerCamera);
+        var cams = Camera.allCameras;
+        for (int i = 0; i < cams.Length; i++) ApplyToCam(cams[i]);
+        _lastSyncedCamera = Camera.main;
+    }
+
+    private Color GetEffectiveTint(DimensionEnvironmentProfile profile)
+    {
+        float temp = Mathf.Clamp(profile.colorTemperature + _zoneTempOffset, -1f, 1f);
+        return DimensionEnvironmentProfile.EvaluateTemperatureTint(temp);
+    }
+
+    private Color GetEffectiveAmbient(DimensionEnvironmentProfile profile)
+    {
+        Color tint = GetEffectiveTint(profile);
+        return profile.ambientLightColor * profile.ambientMultiplier * tint;
+    }
+
+    private Color GetEffectiveFogColor(DimensionEnvironmentProfile profile)
+    {
+        return profile.fogColor * GetEffectiveTint(profile);
+    }
+
     private void ConfigureFlicker(DimensionEnvironmentProfile profile)
     {
         if (_flicker == null)
@@ -101,7 +209,7 @@ public class DimensionEnvironmentController : MonoBehaviour
 
         if (profile.enableLightFlicker)
         {
-            _flicker.Configure(profile.ambientLightColor, profile.flickerIntervalRange, profile.flickerBrightness);
+            _flicker.Configure(GetEffectiveAmbient(profile), profile.flickerIntervalRange, profile.flickerBrightness);
             _flicker.enabled = true;
         }
         else
@@ -112,23 +220,61 @@ public class DimensionEnvironmentController : MonoBehaviour
 
     private void ApplyInstant(DimensionEnvironmentProfile profile)
     {
+        Color tint = GetEffectiveTint(profile);
+        Color effFog = GetEffectiveFogColor(profile);
+        Color effAmbient = GetEffectiveAmbient(profile);
+
         RenderSettings.fog = profile.enableFog;
-        RenderSettings.fogColor = profile.fogColor;
-        RenderSettings.fogMode = profile.fogMode;
-        RenderSettings.fogDensity = profile.fogDensity;
-        RenderSettings.fogStartDistance = profile.linearFogStart;
-        RenderSettings.fogEndDistance = profile.linearFogEnd;
+        RenderSettings.fogColor = effFog;
+
+        if (profile.enableFog && profile.autoFitFogToViewDistance)
+        {
+            var wm = VoxelWorldManager.Instance;
+            float maxViewDist = (wm != null && wm.Settings != null)
+                ? wm.Settings.viewDistanceInChunks * wm.Settings.chunkWidth
+                : 80f;
+            float fogStart = Mathf.Clamp(profile.linearFogStart, 0f, maxViewDist * 0.25f);
+            float fogEnd = Mathf.Max(fogStart + 12f, maxViewDist * profile.fogEndViewDistanceFraction);
+            RenderSettings.fogMode = FogMode.Linear;
+            RenderSettings.fogStartDistance = fogStart;
+            RenderSettings.fogEndDistance = fogEnd;
+        }
+        else
+        {
+            RenderSettings.fogMode = profile.fogMode;
+            RenderSettings.fogDensity = profile.fogDensity;
+            RenderSettings.fogStartDistance = profile.linearFogStart;
+            RenderSettings.fogEndDistance = profile.linearFogEnd;
+        }
 
         RenderSettings.ambientMode = UnityEngine.Rendering.AmbientMode.Flat;
-        RenderSettings.ambientLight = profile.ambientLightColor;
+        RenderSettings.ambientLight = effAmbient;
         RenderSettings.skybox = profile.skyboxMaterial;
 
+        Shader.SetGlobalFloat(DisableMainLightProp, profile.enableDirectionalLight ? 0f : 1f);
+        Shader.SetGlobalFloat(BlockLightIntensityProp, profile.voxelLightIntensity);
+        Shader.SetGlobalColor(LightTintProp, tint);
+
+        if (_cachedDirectionalLights != null)
+        {
+            for (int i = 0; i < _cachedDirectionalLights.Length; i++)
+            {
+                var dl = _cachedDirectionalLights[i];
+                if (dl == null) continue;
+                dl.enabled = profile.enableDirectionalLight;
+                dl.color = profile.directionalLightColor;
+                dl.intensity = profile.directionalLightIntensity;
+            }
+        }
         if (sceneDirectionalLight != null)
         {
             sceneDirectionalLight.enabled = profile.enableDirectionalLight;
             sceneDirectionalLight.color = profile.directionalLightColor;
             sceneDirectionalLight.intensity = profile.directionalLightIntensity;
         }
+        RenderSettings.sun = profile.enableDirectionalLight ? sceneDirectionalLight : null;
+
+        SyncCameraBackground();
     }
 
     private IEnumerator BlendEnvironmentCoroutine(DimensionEnvironmentProfile target, float duration)
@@ -177,7 +323,7 @@ public class DimensionEnvironmentController : MonoBehaviour
                 ambientAudioSource.Stop();
 
             if (_proceduralHum != null)
-                _proceduralHum.SetHumActive(true, profile.ambientAudioVolume);
+                _proceduralHum.SetHumActive(true, profile.ambientAudioVolume * _zoneHumMult);
         }
         else
         {

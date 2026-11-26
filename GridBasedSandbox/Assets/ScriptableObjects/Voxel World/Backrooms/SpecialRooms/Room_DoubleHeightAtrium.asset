@@ -1,0 +1,72 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: d1e2f3a4b5c6d7e8f9a01b2c3d4e5f02, type: 3}
+  m_Name: Room_DoubleHeightAtrium
+  m_EditorClassIdentifier: Assembly-CSharp::BackroomsFeatureRoom
+  roomName: Double-Height Atrium
+  width: 24
+  length: 24
+  rarityWeight: 0.75
+  carveAccessCorridors: 1
+  accessCorridorLength: 20
+  accessCorridorWidth: 3
+  extraCeilingHeight: 4
+  brushes:
+  - label: Carve Double-Height Interior
+    layer: 0
+    offset: {x: 1, y: 0, z: 1}
+    size: {x: 22, y: 1, z: 22}
+    repeat: {x: 1, y: 1}
+    spacing: {x: 4, y: 4}
+    block: {fileID: 0}
+  - label: South Entrance Portal
+    layer: 1
+    offset: {x: 10, y: 0, z: 0}
+    size: {x: 4, y: 3, z: 1}
+    repeat: {x: 1, y: 1}
+    spacing: {x: 4, y: 4}
+    block: {fileID: 0}
+  - label: North Entrance Portal
+    layer: 1
+    offset: {x: 10, y: 0, z: 23}
+    size: {x: 4, y: 3, z: 1}
+    repeat: {x: 1, y: 1}
+    spacing: {x: 4, y: 4}
+    block: {fileID: 0}
+  - label: West Mezzanine Gallery Ledge
+    layer: 1
+    offset: {x: 1, y: 4, z: 2}
+    size: {x: 2, y: 1, z: 20}
+    repeat: {x: 1, y: 1}
+    spacing: {x: 4, y: 4}
+    block: {fileID: 11400000, guid: 2694d1c7a473493980da364f8501dfe9, type: 2}
+  - label: East Mezzanine Gallery Ledge
+    layer: 1
+    offset: {x: 21, y: 4, z: 2}
+    size: {x: 2, y: 1, z: 20}
+    repeat: {x: 1, y: 1}
+    spacing: {x: 4, y: 4}
+    block: {fileID: 11400000, guid: 2694d1c7a473493980da364f8501dfe9, type: 2}
+  - label: Monumental Atrium Columns
+    layer: 0
+    offset: {x: 5, y: 0, z: 5}
+    size: {x: 2, y: 1, z: 2}
+    repeat: {x: 2, y: 2}
+    spacing: {x: 12, y: 12}
+    block: {fileID: 11400000, guid: 2694d1c7a473493980da364f8501dfe9, type: 2}
+  - label: High Ceiling Skylight Grid
+    layer: 2
+    offset: {x: 5, y: 0, z: 5}
+    size: {x: 2, y: 1, z: 2}
+    repeat: {x: 3, y: 3}
+    spacing: {x: 6, y: 6}
+    block: {fileID: 11400000, guid: c0d49bc9f04e45fd92e1bb85605ed270, type: 2}

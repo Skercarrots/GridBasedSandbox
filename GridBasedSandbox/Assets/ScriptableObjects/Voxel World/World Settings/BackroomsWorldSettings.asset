@@ -13,19 +13,19 @@ MonoBehaviour:
   m_Name: BackroomsWorldSettings
   m_EditorClassIdentifier: Assembly-CSharp::VoxelWorldSettings
   blockRegistry: {fileID: 11400000, guid: 086929fa0ab26074e95c94d89c18621d, type: 2}
-  waterBlock: {fileID: 0}
+  waterBlock: {fileID: 11400000, guid: b88339c5424085349a2f6499cb7d0574, type: 2}
   stoneBlock: {fileID: 11400000, guid: 2694d1c7a473493980da364f8501dfe9, type: 2}
   seaLevel: -100
   chunkWidth: 16
   minHeight: 0
   maxHeight: 15
-  viewDistanceInChunks: 4
+  viewDistanceInChunks: 5
   maxChunkBuildsPerFrame: 4
   seed: 0
   maxConcurrentChunkGenerations: 0
-  atlasSize: 4
-  chunkMaterial: {fileID: 2100000, guid: 92a8bfdf16072aa4f81477ace86f7829, type: 2}
-  waterMaterial: {fileID: 0}
+  atlasSize: 8
+  chunkMaterial: {fileID: 2100000, guid: b0a1c2d3e4f5a6b7c8d9e0f1a2b3c402, type: 2}
+  waterMaterial: {fileID: 2100000, guid: c4b1239856de4aa398217bbcc546871a, type: 2}
   waterHeight: 0.875
   debugOresOnly: 0
   debugOreBlockIds: 

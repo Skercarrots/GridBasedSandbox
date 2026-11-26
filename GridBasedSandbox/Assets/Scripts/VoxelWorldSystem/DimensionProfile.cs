@@ -53,4 +53,8 @@ public class DimensionProfile : ScriptableObject
 
     [Tooltip("Dimension the return rift leads to.")]
     public string returnDimensionId = "overworld";
+
+    [Header("Gameplay Rules")]
+    [Tooltip("If true, players and devices can break blocks in this dimension (still respecting each block's isUnbreakable flag). Set false to lock terrain unbreakable in this dimension.")]
+    public bool allowBlockBreaking = true;
 }

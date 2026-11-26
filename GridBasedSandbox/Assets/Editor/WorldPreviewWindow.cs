@@ -153,7 +153,7 @@ public class WorldPreviewWindow : EditorWindow
                     "Assets/ScriptableObjects/Voxel World/World Settings/BackroomsWorldSettings.asset");
             else
                 _settings = AssetDatabase.LoadAssetAtPath<VoxelWorldSettings>(
-                    "Assets/ScriptableObjects/Voxel World/World Settings/VoxelWorldSettings.asset");
+                    "Assets/ScriptableObjects/Voxel World/World Settings/WorldSettings.asset");
         }
     }
 
@@ -490,9 +490,6 @@ public class WorldPreviewWindow : EditorWindow
         Color32[] pixels = new Color32[size * size];
         int half = size / 2;
 
-        int contSize = 256;
-        float warpScale = 0.006f;
-
         for (int pz = 0; pz < size; pz++)
         {
             if (token.IsCancellationRequested) return null;
@@ -504,76 +501,72 @@ public class WorldPreviewWindow : EditorWindow
             for (int px = 0; px < size; px++)
             {
                 int wx = px - half;
+                var cell = gen.EvaluateCell(wx, wz, seed, includeSpecialRooms: true);
 
                 // 1. Continents Mode
                 if (mode == BackroomsVisMode.Continents)
                 {
-                    int warpX = (int)((Mathf.PerlinNoise((wx + seed * 11) * warpScale + 123.4f, (wz + seed * 17) * warpScale + 567.8f) - 0.5f) * 44f);
-                    int warpZ = (int)((Mathf.PerlinNoise((wx - seed * 23) * warpScale + 789.1f, (wz - seed * 29) * warpScale + 234.5f) - 0.5f) * 44f);
-                    int cCoordX = wx + warpX;
-                    int cCoordZ = wz + warpZ;
-
-                    int cX = cCoordX >= 0 ? cCoordX / contSize : (cCoordX - contSize + 1) / contSize;
-                    int cZ = cCoordZ >= 0 ? cCoordZ / contSize : (cCoordZ - contSize + 1) / contSize;
-                    int lx = cCoordX % contSize; if (lx < 0) lx += contSize;
-                    int lz = cCoordZ % contSize; if (lz < 0) lz += contSize;
-
-                    bool onBorder = (lx < 3 || lx >= contSize - 3 || lz < 3 || lz >= contSize - 3);
-                    if (onBorder)
+                    if (cell.isSolidWall && gen.EnableContinentalBulkheads && cell.continent != null &&
+                        cell.spec.customWallBlock == cell.continent.GetEffectiveBorderWall(gen.WallpaperId))
                     {
-                        // Check gate
-                        int gateZ = 32 + (DeterministicRng.Hash(seed, cX, cZ, 7000) & 0x7FFFFFFF) % (contSize - 64);
-                        int gateX = 32 + (DeterministicRng.Hash(seed, cX, cZ, 8000) & 0x7FFFFFFF) % (contSize - 64);
-                        if (Mathf.Abs(lz - gateZ) <= 2 || Mathf.Abs(lx - gateX) <= 2)
-                        {
-                            pixels[rowOffset + px] = new Color32(0, 240, 255, 255); // Cyan Gateway
-                            continue;
-                        }
-
-                        pixels[rowOffset + px] = new Color32(20, 22, 26, 255); // Dark Bulkhead
+                        pixels[rowOffset + px] = new Color32(20, 22, 26, 255);
                         continue;
                     }
 
-                    int contHash = Mathf.Abs(DeterministicRng.Hash(seed, cX, cZ, 44444));
-                    pixels[rowOffset + px] = ContinentPalette[contHash % ContinentPalette.Length];
+                    int cIdx = GetContinentIndex(gen, cell.continent);
+                    Color32 baseCol = ContinentPalette[cIdx % ContinentPalette.Length];
+                    if (cell.isSolidWall)
+                    {
+                        baseCol = new Color32((byte)(baseCol.r * 0.65f), (byte)(baseCol.g * 0.65f), (byte)(baseCol.b * 0.65f), 255);
+                    }
+                    pixels[rowOffset + px] = baseCol;
                     continue;
                 }
 
                 // 2. Sub-Zones Mode
                 if (mode == BackroomsVisMode.SubZones)
                 {
-                    int secSize = 48;
-                    int sX = wx >= 0 ? wx / secSize : (wx - secSize + 1) / secSize;
-                    int sZ = wz >= 0 ? wz / secSize : (wz - secSize + 1) / secSize;
-                    int pickHash = Mathf.Abs(DeterministicRng.Hash(seed, sX, sZ, 55555));
-                    pixels[rowOffset + px] = ZonePalette[pickHash % ZonePalette.Length];
+                    int zIdx = GetZoneIndex(gen, cell.zone);
+                    Color32 zCol = ZonePalette[zIdx % ZonePalette.Length];
+                    if (cell.isSpecialRoom)
+                    {
+                        zCol = new Color32(130, 195, 210, 255);
+                    }
+                    else if (cell.isSolidWall)
+                    {
+                        zCol = new Color32((byte)(zCol.r * 0.55f), (byte)(zCol.g * 0.55f), (byte)(zCol.b * 0.55f), 255);
+                    }
+                    pixels[rowOffset + px] = zCol;
                     continue;
                 }
 
                 // 3. Lighting Mode
                 if (mode == BackroomsVisMode.Lighting)
                 {
-                    int penCellX = wx >= 0 ? wx / 12 : (wx - 11) / 12;
-                    int penCellZ = wz >= 0 ? wz / 12 : (wz - 11) / 12;
+                    if (cell.isSolidWall)
+                    {
+                        pixels[rowOffset + px] = new Color32(40, 35, 25, 255);
+                        continue;
+                    }
+
+                    int penSize = cell.zone != null ? Mathf.Max(6, cell.zone.penumbraSize) : 12;
+                    int penCellX = wx >= 0 ? wx / penSize : (wx - penSize + 1) / penSize;
+                    int penCellZ = wz >= 0 ? wz / penSize : (wz - penSize + 1) / penSize;
                     float penRoll = (DeterministicRng.Hash(seed, penCellX, penCellZ, 606) & 0xFFFF) / 65536f;
-                    bool inDarkPocket = penRoll < 0.12f;
+                    float penProb = cell.zone != null ? cell.zone.penumbraProbability : 0.08f;
+                    bool inDarkPocket = penRoll < penProb && !cell.isArrivalRoom;
 
                     if (inDarkPocket)
-                    {
-                        pixels[rowOffset + px] = new Color32(22, 18, 14, 255); // Dark unlit pocket
-                    }
+                        pixels[rowOffset + px] = new Color32(22, 18, 14, 255);
+                    else if (cell.isLight)
+                        pixels[rowOffset + px] = new Color32(255, 255, 240, 255);
                     else
-                    {
-                        bool isLight = (wx % 6 == 0 && wz % 6 == 0);
-                        pixels[rowOffset + px] = isLight
-                            ? new Color32(255, 255, 240, 255)
-                            : new Color32(180, 160, 90, 255);
-                    }
+                        pixels[rowOffset + px] = new Color32(180, 160, 90, 255);
                     continue;
                 }
 
-                // 4. Floor Plan Mode (Architecture)
-                pixels[rowOffset + px] = SampleBackroomsFloorPlan(gen, seed, wx, wz, contSize, warpScale);
+                // 4. Floor Plan Mode (Architecture + Special Rooms)
+                pixels[rowOffset + px] = SampleBackroomsFloorPlan(cell);
             }
         }
 
@@ -581,10 +574,24 @@ public class WorldPreviewWindow : EditorWindow
         return pixels;
     }
 
-    private static Color32 SampleBackroomsFloorPlan(BackroomsGenerator gen, int seed, int wx, int wz, int contSize, float warpScale)
+    private static int GetContinentIndex(BackroomsGenerator gen, BackroomsContinentProfile c)
     {
-        var cell = gen.EvaluateCell(wx, wz, seed);
+        if (c == null || gen.Continents == null) return 0;
+        for (int i = 0; i < gen.Continents.Count; i++)
+            if (gen.Continents[i] == c) return i;
+        return 0;
+    }
 
+    private static int GetZoneIndex(BackroomsGenerator gen, BackroomsZoneProfile z)
+    {
+        if (z == null || gen.Zones == null) return 0;
+        for (int i = 0; i < gen.Zones.Count; i++)
+            if (gen.Zones[i] == z) return i;
+        return 0;
+    }
+
+    private static Color32 SampleBackroomsFloorPlan(in BackroomsCellInfo cell)
+    {
         if (cell.isSolidWall)
             return new Color32(48, 42, 28, 255);
 
@@ -595,7 +602,10 @@ public class WorldPreviewWindow : EditorWindow
             return new Color32(255, 255, 240, 255);
 
         if (cell.spec.wallHeight > 0 && cell.spec.wallIsHalf)
-            return new Color32(255, 160, 40, 255);
+            return new Color32(165, 130, 65, 255);
+
+        if (cell.isSpecialRoom)
+            return cell.isCorridor ? new Color32(215, 198, 115, 255) : new Color32(130, 195, 210, 255);
 
         if (cell.isCorridor)
             return new Color32(215, 198, 115, 255);

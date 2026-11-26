@@ -26,3 +26,12 @@ MonoBehaviour:
   ambientAudioClip: {fileID: 0}
   ambientAudioVolume: 0.5
   useProcedural60HzHum: 0
+  enableLightFlicker: 0
+  flickerIntervalRange: {x: 3, y: 12}
+  flickerBrightness: 0.45
+  voxelLightIntensity: 1
+  colorTemperature: 0
+  ambientMultiplier: 1
+  matchCameraBackgroundToFog: 0
+  autoFitFogToViewDistance: 0
+  fogEndViewDistanceFraction: 0.85

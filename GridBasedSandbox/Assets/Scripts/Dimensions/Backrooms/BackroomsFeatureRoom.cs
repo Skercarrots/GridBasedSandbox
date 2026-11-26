@@ -28,7 +28,8 @@ public enum LandmarkLayer
     FullFreeHeight,
     FreeVolume,
     CeilingLayer,
-    FloorLayer
+    FloorLayer,
+    PlenumLayer
 }
 
 [Serializable]
@@ -72,6 +73,21 @@ public class BackroomsFeatureRoom : ScriptableObject
     [Tooltip("Relative weight among the generator's landmarks.")]
     [Range(0.1f, 5.0f)] public float rarityWeight = 1.0f;
 
+    [Header("Connectivity")]
+    [Tooltip("Automatically carves North & South approach corridors (with T-crossbars) so the landmark always connects into the surrounding maze.")]
+    public bool carveAccessCorridors = true;
+
+    [Range(0, 24)]
+    public int accessCorridorLength = 20;
+
+    [Range(2, 4)]
+    public int accessCorridorWidth = 3;
+
+    [Header("Vertical Override (Optional)")]
+    [Tooltip("Raises the room ceiling above the dimension's default height (e.g., 4 for a double-height atrium), while keeping a sealed 1-block plenum and roof bedrock cap.")]
+    [Range(0, 6)]
+    public int extraCeilingHeight = 0;
+
     [Header("Brushes (applied in order)")]
     public LandmarkBrush[] brushes = new LandmarkBrush[0];
 
@@ -91,13 +107,52 @@ public class BackroomsFeatureRoom : ScriptableObject
     /// Paints the landmark into a chunk. Deterministic and chunk-border safe: every chunk overlapping the
     /// footprint paints only its own slice. carpetLocalY = chunk-local Y of the carpet layer.
     /// </summary>
-    public void Stamp(VoxelChunkData chunk, int roomOriginX, int roomOriginZ, int carpetLocalY, int freeHeight)
+    public void Stamp(
+        VoxelChunkData chunk,
+        int roomOriginX,
+        int roomOriginZ,
+        int carpetLocalY,
+        int freeHeight,
+        byte defaultCarpetId = 20,
+        byte defaultCeilingId = 22,
+        byte defaultLightId = 23,
+        byte defaultWallpaperId = 21,
+        byte defaultBedrockId = 6)
     {
         if (brushes == null || brushes.Length == 0) return;
         if (_blockIds == null || _blockIds.Length != brushes.Length) Bake();
 
         int firstAirY = carpetLocalY + 1;
-        int ceilingY = carpetLocalY + 1 + freeHeight;
+        int baseCeilingY = carpetLocalY + 1 + freeHeight;
+        int extraH = Mathf.Max(0, extraCeilingHeight);
+        int ceilingY = extraH > 0 ? Mathf.Min(chunk.Height - 3, baseCeilingY + extraH) : baseCeilingY;
+
+        // Carve guaranteed North/South approach tunnels + East-West T-crossbars before room brushes run
+        if (carveAccessCorridors && accessCorridorLength > 0)
+        {
+            StampAccessCorridors(chunk, roomOriginX, roomOriginZ, carpetLocalY, firstAirY, baseCeilingY,
+                defaultCarpetId, defaultCeilingId, defaultLightId);
+        }
+
+        // For double-height atriums, clear the old base ceiling/plenum/bedrock inside the footprint,
+        // enclose upper perimeter walls above baseCeilingY, and cap cleanly with a 1-block plenum + bedrock.
+        if (extraH > 0)
+        {
+            int x0 = roomOriginX, x1 = roomOriginX + width;
+            int z0 = roomOriginZ, z1 = roomOriginZ + length;
+            FillBox(chunk, x0, x1, z0, z1, baseCeilingY, ceilingY - 1, 0);
+
+            // Seal upper perimeter walls above baseCeilingY so players never see into the surrounding plenum
+            FillBox(chunk, x0, x0 + 1, z0, z1, baseCeilingY, ceilingY - 1, defaultWallpaperId);
+            FillBox(chunk, x1 - 1, x1, z0, z1, baseCeilingY, ceilingY - 1, defaultWallpaperId);
+            FillBox(chunk, x0, x1, z0, z0 + 1, baseCeilingY, ceilingY - 1, defaultWallpaperId);
+            FillBox(chunk, x0, x1, z1 - 1, z1, baseCeilingY, ceilingY - 1, defaultWallpaperId);
+
+            // 1-block non-walkable plenum + unbreakable roof bedrock cap
+            FillBox(chunk, x0, x1, z0, z1, ceilingY, ceilingY, defaultCeilingId);
+            FillBox(chunk, x0, x1, z0, z1, ceilingY + 1, ceilingY + 1, 0);
+            FillBox(chunk, x0, x1, z0, z1, ceilingY + 2, ceilingY + 2, defaultBedrockId);
+        }
 
         for (int b = 0; b < brushes.Length; b++)
         {
@@ -117,6 +172,9 @@ public class BackroomsFeatureRoom : ScriptableObject
                     break;
                 case LandmarkLayer.CeilingLayer:
                     yMin = yMax = ceilingY;
+                    break;
+                case LandmarkLayer.PlenumLayer:
+                    yMin = yMax = ceilingY + 1;
                     break;
                 default: // FloorLayer
                     yMin = yMax = carpetLocalY;
@@ -139,6 +197,138 @@ public class BackroomsFeatureRoom : ScriptableObject
                 }
             }
         }
+    }
+
+    private void StampAccessCorridors(
+        VoxelChunkData chunk, int roomOriginX, int roomOriginZ,
+        int carpetLocalY, int firstAirY, int ceilingY,
+        byte carpetId, byte ceilingId, byte lightId)
+    {
+        int corrW = Mathf.Clamp(accessCorridorWidth, 2, 4);
+        int corrLen = Mathf.Max(1, accessCorridorLength);
+        int cx0 = roomOriginX + (width - corrW) / 2;
+        int cx1 = cx0 + corrW;
+        int tunnelTopY = Mathf.Min(ceilingY - 1, firstAirY + 2); // 3 blocks tall doorway/tunnel
+
+        // South stem: [roomOriginZ - corrLen, roomOriginZ)
+        CarveTunnelBox(chunk, cx0, cx1, roomOriginZ - corrLen, roomOriginZ, carpetLocalY, firstAirY, tunnelTopY, ceilingY, carpetId, ceilingId, lightId);
+        // North stem: [roomOriginZ + length, roomOriginZ + length + corrLen)
+        CarveTunnelBox(chunk, cx0, cx1, roomOriginZ + length, roomOriginZ + length + corrLen, carpetLocalY, firstAirY, tunnelTopY, ceilingY, carpetId, ceilingId, lightId);
+
+        // East-West T-crossbars at stem tips (36 blocks wide guarantees intersecting vertical corridors)
+        int centerX = roomOriginX + width / 2;
+        int crossX0 = centerX - 18;
+        int crossX1 = centerX + 18;
+
+        int southTipZ0 = roomOriginZ - corrLen;
+        CarveTunnelBox(chunk, crossX0, crossX1, southTipZ0, southTipZ0 + corrW, carpetLocalY, firstAirY, tunnelTopY, ceilingY, carpetId, ceilingId, lightId);
+
+        int northTipZ0 = roomOriginZ + length + corrLen - corrW;
+        CarveTunnelBox(chunk, crossX0, crossX1, northTipZ0, northTipZ0 + corrW, carpetLocalY, firstAirY, tunnelTopY, ceilingY, carpetId, ceilingId, lightId);
+    }
+
+    private static void CarveTunnelBox(
+        VoxelChunkData chunk, int x0, int x1, int z0, int z1,
+        int carpetLocalY, int firstAirY, int tunnelTopY, int ceilingY,
+        byte carpetId, byte ceilingId, byte lightId)
+    {
+        FillBox(chunk, x0, x1, z0, z1, carpetLocalY, carpetLocalY, carpetId);
+        FillBox(chunk, x0, x1, z0, z1, firstAirY, tunnelTopY, 0);
+        FillBox(chunk, x0, x1, z0, z1, ceilingY, ceilingY, ceilingId);
+
+        // Periodic fluorescent lights down the approach tunnel
+        int chunkMinX = chunk.WorldOriginX;
+        int chunkMinZ = chunk.WorldOriginZ;
+        int startX = Mathf.Max(x0, chunkMinX);
+        int endX   = Mathf.Min(x1, chunkMinX + chunk.Width);
+        int startZ = Mathf.Max(z0, chunkMinZ);
+        int endZ   = Mathf.Min(z1, chunkMinZ + chunk.Width);
+        if (ceilingY >= 0 && ceilingY < chunk.Height)
+        {
+            for (int wx = startX; wx < endX; wx++)
+            {
+                for (int wz = startZ; wz < endZ; wz++)
+                {
+                    int m = (wx + wz) % 6;
+                    if (m < 0) m += 6;
+                    if (m == 0)
+                        chunk.SetBlock(wx - chunkMinX, ceilingY, wz - chunkMinZ, lightId);
+                }
+            }
+        }
+    }
+
+    /// <summary>
+    /// Evaluates whether (wx, wz) falls inside this landmark's footprint or its carved access corridors
+    /// for map & editor preview visualization.
+    /// </summary>
+    public bool TryEvaluateMapCell(int roomOriginX, int roomOriginZ, int wx, int wz, out bool isWall, out bool isFloor, out bool isAccessCorridor)
+    {
+        isWall = false;
+        isFloor = false;
+        isAccessCorridor = false;
+
+        int lx = wx - roomOriginX;
+        int lz = wz - roomOriginZ;
+
+        if (lx >= 0 && lx < width && lz >= 0 && lz < length)
+        {
+            if (brushes != null)
+            {
+                for (int i = 0; i < brushes.Length; i++)
+                {
+                    var b = brushes[i];
+                    if (b == null || (b.layer != LandmarkLayer.FullFreeHeight && b.layer != LandmarkLayer.FreeVolume))
+                        continue;
+
+                    int repX = Mathf.Max(1, b.repeat.x);
+                    int repZ = Mathf.Max(1, b.repeat.y);
+                    int sx = Mathf.Max(1, b.size.x);
+                    int sz = Mathf.Max(1, b.size.z);
+
+                    for (int rx = 0; rx < repX; rx++)
+                    {
+                        for (int rz = 0; rz < repZ; rz++)
+                        {
+                            int bx0 = b.offset.x + rx * b.spacing.x;
+                            int bz0 = b.offset.y * 0 + b.offset.z + rz * b.spacing.y;
+                            if (lx >= bx0 && lx < bx0 + sx && lz >= bz0 && lz < bz0 + sz)
+                            {
+                                bool solid = b.block != null;
+                                isWall = solid;
+                                isFloor = !solid;
+                            }
+                        }
+                    }
+                }
+            }
+            if (!isWall) isFloor = true;
+            return true;
+        }
+
+        if (carveAccessCorridors && accessCorridorLength > 0)
+        {
+            int corrW = Mathf.Clamp(accessCorridorWidth, 2, 4);
+            int corrLen = Mathf.Max(1, accessCorridorLength);
+            int cx0 = roomOriginX + (width - corrW) / 2;
+            int cx1 = cx0 + corrW;
+            int centerX = roomOriginX + width / 2;
+            int crossX0 = centerX - 18;
+            int crossX1 = centerX + 18;
+
+            bool inSouthStem = wx >= cx0 && wx < cx1 && wz >= roomOriginZ - corrLen && wz < roomOriginZ;
+            bool inNorthStem = wx >= cx0 && wx < cx1 && wz >= roomOriginZ + length && wz < roomOriginZ + length + corrLen;
+            bool inSouthCross = wx >= crossX0 && wx < crossX1 && wz >= roomOriginZ - corrLen && wz < roomOriginZ - corrLen + corrW;
+            bool inNorthCross = wx >= crossX0 && wx < crossX1 && wz >= roomOriginZ + length + corrLen - corrW && wz < roomOriginZ + length + corrLen;
+
+            if (inSouthStem || inNorthStem || inSouthCross || inNorthCross)
+            {
+                isAccessCorridor = true;
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /// <summary>Fills the part of [x0,x1) × [z0,z1) × [yMin,yMax] that falls inside this chunk.</summary>

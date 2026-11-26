@@ -39,8 +39,8 @@ public class WallRiftPortal : MonoBehaviour
     {
         var col = GetComponent<BoxCollider>();
         col.isTrigger = true;
-        col.size = new Vector3(0.6f, 2.6f, 0.6f);
-        col.center = new Vector3(0f, 1.3f, 0f);
+        col.size = new Vector3(0.8f, 3.0f, 0.8f);
+        col.center = new Vector3(0f, 1.5f, 0f);
 
         SetupVisuals();
     }
@@ -52,7 +52,7 @@ public class WallRiftPortal : MonoBehaviour
         {
             var lightObj = new GameObject("RiftLight");
             lightObj.transform.SetParent(transform, false);
-            lightObj.transform.localPosition = new Vector3(0f, 1.3f, 0f);
+            lightObj.transform.localPosition = new Vector3(0f, 1.5f, 0.35f);
 
             seamLight = lightObj.AddComponent<Light>();
             seamLight.type = LightType.Point;

@@ -1,0 +1,43 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: c1d2e3f4a5b6c7d8e9f01a2b3c4d5e01, type: 3}
+  m_Name: Zone_OfficeCubicles
+  m_EditorClassIdentifier: Assembly-CSharp::BackroomsZoneProfile
+  zoneName: Office Cubicle Suites
+  selectionWeight: 1.2
+  layout: {fileID: 11400000, guid: e1d2c3b4a5f60718293a4b5c6d7e0008, type: 2}
+  hallSize: 16
+  hallSizeJitter: 0
+  fullWallProbability: 0.4
+  halfWallProbability: 0.3
+  openingWidthMin: 3
+  openingWidthMax: 3
+  halfWallHeight: 1
+  beamDrop: 1
+  beamThickness: 1
+  pillarSpacing: 8
+  pillarSize: 1
+  pillarProbability: 0
+  pillarClearance: 3
+  islandProbability: 0.5
+  islandLengthMin: 4
+  islandLengthMax: 6
+  lightSpacing: 4
+  penumbraProbability: 0.08
+  penumbraSize: 16
+  missingCeilingProbability: 0.01
+  customCarpet: {fileID: 0}
+  customWallpaper: {fileID: 0}
+  customCeiling: {fileID: 0}
+  customLight: {fileID: 0}
+  temperatureOffset: 0.05
+  humVolumeMultiplier: 0.95

@@ -302,14 +302,28 @@ public class VoxelDebugHUD : MonoBehaviour
                 string contName = continent != null ? continent.continentName : "Starting Sector";
                 var zone = backroomsGen.GetZoneAt(bx, bz, seed);
                 string zoneName = zone != null ? zone.zoneName : "Standard Modular Lobby";
+                var dimProf = worldManager != null ? worldManager.CurrentDimensionProfile : null;
+                bool canBreak = dimProf == null || dimProf.allowBlockBreaking;
 
                 _leftSb.Append("<color=#AAAAAA>Continent:</color> <color=#00FFFF><b>").Append(contName).AppendLine("</b></color>");
                 _leftSb.Append("<color=#AAAAAA>Sub-Zone (Biome):</color> <color=#FFD700><b>").Append(zoneName).AppendLine("</b></color>");
                 if (zone != null)
                 {
-                    _leftSb.Append("<color=#AAAAAA>Modularity:</color> Grid ").Append(zone.hallSize).Append("x").Append(zone.hallSize)
-                           .Append(" | Walls: ").Append((zone.fullWallProbability * 100f).ToString("F0")).Append("%")
-                           .Append(" | Pillars: ").Append((zone.pillarProbability * 100f).ToString("F0")).AppendLine("%");
+                    string layoutName = zone.layout != null ? zone.layout.GetType().Name : "Default";
+                    _leftSb.Append("<color=#AAAAAA>Layout:</color> <color=#FFFFFF>").Append(layoutName).Append("</color>");
+                    if (zone.layout is OpenPlanLayout)
+                    {
+                        _leftSb.Append(" | Hall ").Append(zone.hallSize).Append("x").Append(zone.hallSize)
+                               .Append(" | Walls: ").Append((zone.fullWallProbability * 100f).ToString("F0")).Append("%")
+                               .Append(" | Pillars: ").Append((zone.pillarProbability * 100f).ToString("F0")).Append("%");
+                    }
+                    else if (zone.layout is CorridorMazeLayout cm)
+                    {
+                        _leftSb.Append(" | Grid ").Append(cm.corridorGridSize)
+                               .Append(" | Width: ").Append(cm.corridorWidth)
+                               .Append(" | Door H: ").Append(cm.doorHeight);
+                    }
+                    _leftSb.Append(" | Breaking: ").Append(canBreak ? "<color=#55FF55>ON</color>" : "<color=#FF5555>LOCKED</color>").AppendLine();
                 }
             }
         }
@@ -445,6 +459,8 @@ public class VoxelDebugHUD : MonoBehaviour
         int tly = settings != null ? settings.WorldYToLocal(targetPos.y) : targetPos.y;
         int tlz = targetPos.z - tcz * chunkWidth;
 
+        bool dimLocked = worldManager != null && worldManager.CurrentDimensionProfile != null && !worldManager.CurrentDimensionProfile.allowBlockBreaking;
+
         sb.Append("<color=#55FFFF><b>Targeted Block:</b></color>").AppendLine();
         sb.Append("  <color=#AAAAAA>Name:</color> <color=#FFFF55><b>").Append(blockName).Append("</b></color>")
           .Append(" <color=#888888>(ID: ").Append(blockId).AppendLine(")</color>");
@@ -453,8 +469,15 @@ public class VoxelDebugHUD : MonoBehaviour
           .Append(tlx).Append(", ").Append(tly).Append(", ").Append(tlz).AppendLine("]");
         sb.Append("  <color=#AAAAAA>Face:</color> <color=#55FF55>").Append(GetFaceName(hitNormal)).AppendLine("</color>");
         sb.Append("  <color=#AAAAAA>Distance:</color> <color=#FFFFFF>").Append(distance.ToString("F2")).AppendLine("m</color>");
-        sb.Append("  <color=#AAAAAA>Breakable:</color> ")
-          .Append(isBreakable ? "<color=#55FF55>True</color>" : "<color=#FF5555>False (Unbreakable)</color>").AppendLine();
+        if (dimLocked)
+        {
+            sb.Append("  <color=#AAAAAA>Breakable:</color> <color=#FF5555>False (Dimension Locked)</color>").AppendLine();
+        }
+        else
+        {
+            sb.Append("  <color=#AAAAAA>Breakable:</color> ")
+              .Append(isBreakable ? "<color=#55FF55>True</color>" : "<color=#FF5555>False (Unbreakable)</color>").AppendLine();
+        }
 
         if (overworldGen != null)
         {

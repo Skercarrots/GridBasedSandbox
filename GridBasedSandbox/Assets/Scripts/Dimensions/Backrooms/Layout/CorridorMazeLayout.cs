@@ -24,9 +24,9 @@ using UnityEngine;
 public class CorridorMazeLayout : BackroomsLayoutStrategy
 {
     [Header("Macro Grid & Distances")]
-    [Tooltip("Distance in blocks between sector node centers (recommended: 36 to 48). Higher = rooms farther apart.")]
-    [Range(28, 64)]
-    public int corridorGridSize = 38;
+    [Tooltip("Distance in blocks between sector node centers (24 divides 48-block macro sectors evenly).")]
+    [Range(16, 48)]
+    public int corridorGridSize = 24;
 
     [Tooltip("Width of corridors in blocks (user requested: 3).")]
     [Range(2, 4)]
@@ -42,12 +42,12 @@ public class CorridorMazeLayout : BackroomsLayoutStrategy
     public int roomMinSize = 8;
 
     [Tooltip("Maximum room dimension in blocks.")]
-    [Range(14, 28)]
-    public int roomMaxSize = 20;
+    [Range(10, 28)]
+    public int roomMaxSize = 16;
 
     [Header("Corridor Network & Winding")]
-    [Tooltip("Chance of connecting to adjacent neighbors (creates branching loops and turns).")]
-    [Range(0.5f, 0.95f)]
+    [Tooltip("Chance of connecting extra loop edges beyond the guaranteed spanning tree.")]
+    [Range(0.4f, 0.95f)]
     public float corridorBranchChance = 0.75f;
 
     [Tooltip("Chance of an optional dead-end corridor branching off (cul-de-sac).")]
@@ -55,16 +55,16 @@ public class CorridorMazeLayout : BackroomsLayoutStrategy
     public float deadEndBranchChance = 0.20f;
 
     [Header("Doorways & Clearances")]
-    [Tooltip("Height in blocks of doorway openings (user requested: 2).")]
+    [Tooltip("Height in blocks of doorway openings (3 on 4-block walls leaves a 1-block header).")]
     [Range(2, 3)]
-    public int doorHeight = 2;
+    public int doorHeight = 3;
 
     [Tooltip("Width of doorway openings in blocks (user requested: 3).")]
     [Range(2, 4)]
     public int doorWidth = 3;
 
-    [Tooltip("Base chance that a room perimeter wall has an additional doorway opening.")]
-    [Range(0.2f, 0.8f)]
+    [Tooltip("Base chance that a room cell adds a secondary side-alcove / doorway spur.")]
+    [Range(0.0f, 0.8f)]
     public float roomDoorProbability = 0.45f;
 
     [Header("Variety & Lore Features")]
@@ -77,7 +77,7 @@ public class CorridorMazeLayout : BackroomsLayoutStrategy
     [Header("Deformities & Diagonal Architecture (Non-Euclidean Lore)")]
     [Tooltip("Chance that a generated room has diagonal, slanted, or trapezoidal walls (0 = only straight orthogonal rooms, 1 = all rooms deformed).")]
     [Range(0f, 1f)]
-    public float diagonalRoomChance = 0.35f;
+    public float diagonalRoomChance = 0.15f;
 
     [Tooltip("How strongly the diagonal walls slope (wedge angle intensity, 0.2 = gentle slope, 0.7 = sharp diagonal wedge).")]
     [Range(0.2f, 0.8f)]
@@ -89,36 +89,57 @@ public class CorridorMazeLayout : BackroomsLayoutStrategy
         int wz = ctx.wz;
         int seed = ctx.seed;
 
-        int C = Mathf.Max(28, corridorGridSize);
-        int W = Mathf.Clamp(corridorWidth, 2, 4);
-        int halfW = W / 2;
-        int dH = Mathf.Clamp(doorHeight, 2, 3);
-        int dW = Mathf.Clamp(doorWidth, 2, W);
+        int C = Mathf.Max(16, corridorGridSize);
+
+        // Read zone profile overrides so different CorridorMaze zones feel genuinely distinct
+        int effW = Mathf.Clamp(corridorWidth, 2, 4);
+        float effRoomProb = roomProbability;
+        int effMinSize = Mathf.Max(6, roomMinSize);
+        int effMaxSize = Mathf.Max(effMinSize + 2, roomMaxSize);
+        float effDeadEnd = deadEndBranchChance;
+        int effDoorH = Mathf.Clamp(doorHeight, 2, 3);
+        bool effPillars = enablePillarsInLargeRooms;
+
+        if (ctx.zone != null)
+        {
+            if (ctx.zone.openingWidthMax <= 2 || ctx.zone.hallSize <= 18)
+            {
+                // Tight claustrophobic office maze
+                effW = 2;
+                effDoorH = 2;
+                effRoomProb = Mathf.Max(roomProbability, 0.48f);
+                effMinSize = 6;
+                effMaxSize = 12;
+                effDeadEnd = Mathf.Max(deadEndBranchChance, 0.30f);
+            }
+            else if (ctx.zone.pillarProbability <= 0.08f)
+            {
+                // Endless winding 3x3 corridors with sparse rooms
+                effW = Mathf.Clamp(corridorWidth, 2, 4);
+                effRoomProb = roomProbability * 0.55f;
+                effDeadEnd = Mathf.Max(deadEndBranchChance, 0.25f);
+                effPillars = false;
+            }
+        }
+
+        int minOff = -((effW - 1) / 2);
+        int maxOff = effW / 2;
+        int dW = Mathf.Clamp(doorWidth, 2, effW);
 
         // ── Special Spawn / Arrival Chamber at (0, 0) ────────────────────────
         if (wx >= 0 && wx <= 6 && wz >= 0 && wz <= 6)
         {
-            // West wall (holding the Kane Pixels Wall Rift Portal)
-            if (wx == 0 && wz >= 1 && wz <= 5)
+            if (wx == 0 && wz >= 0 && wz <= 6)
                 return BackroomsColumnSpec.FullWall;
-
-            // East exit into the maze
             if (wx == 6 && wz >= 2 && wz <= 4)
-                return BackroomsColumnSpec.Doorway(dH);
-
-            // North exit into the maze
+                return BackroomsColumnSpec.Doorway(effDoorH);
             if (wz == 6 && wx >= 2 && wx <= 4)
-                return BackroomsColumnSpec.Doorway(dH);
-
-            // South exit
+                return BackroomsColumnSpec.Doorway(effDoorH);
             if (wz == 0 && wx >= 2 && wx <= 4)
-                return BackroomsColumnSpec.Doorway(dH);
-
-            // Perimeter walls of the spawn chamber
-            if (wx == 0 || wx == 6 || wz == 0 || wz == 6)
+                return BackroomsColumnSpec.Doorway(effDoorH);
+            if (wx == 6 || wz == 0 || wz == 6)
                 return BackroomsColumnSpec.FullWall;
 
-            // Interior air
             return BackroomsColumnSpec.Open;
         }
 
@@ -137,7 +158,7 @@ public class CorridorMazeLayout : BackroomsLayoutStrategy
             {
                 int kcz = curCellZ + dz;
 
-                EvaluateCellRoom(seed, kcx, kcz, C, wx, wz, dW, dH,
+                EvaluateCellRoom(seed, kcx, kcz, C, wx, wz, effRoomProb, effMinSize, effMaxSize, effPillars,
                     out bool inside, out bool perim, out bool pillar);
 
                 if (pillar) isRoomPillar = true;
@@ -157,7 +178,7 @@ public class CorridorMazeLayout : BackroomsLayoutStrategy
             {
                 int kcz = curCellZ + dz;
 
-                if (EvaluateCellCorridors(seed, kcx, kcz, C, halfW, wx, wz, out bool beam))
+                if (EvaluateCellCorridors(seed, kcx, kcz, C, minOff, maxOff, effRoomProb, effDeadEnd, wx, wz, out bool beam))
                 {
                     inCorridor = true;
                     if (beam) isCorridorTransverseBeam = true;
@@ -166,29 +187,21 @@ public class CorridorMazeLayout : BackroomsLayoutStrategy
         }
 
         // ── Step 3: Resolve Block Placement ──────────────────────────────────
-        // A. Support pillars inside rooms
-        if (isRoomPillar)
-        {
-            return BackroomsColumnSpec.FullWall;
-        }
-
-        // B. Room perimeter walls
-        if (onRoomPerimeter)
-        {
-            // Where a corridor intersects a room perimeter, it forms a GUARANTEED DOORWAY!
-            if (inCorridor)
-            {
-                return BackroomsColumnSpec.Doorway(dH);
-            }
-
-            // Solid drywall wall of the room
-            return BackroomsColumnSpec.FullWall;
-        }
-
-        // C. Inside room interior
+        // A. Room interior (evaluated before perimeter so adjacent overlapping rooms merge cleanly)
         if (inRoomInterior)
         {
+            if (isRoomPillar && !inCorridor)
+                return BackroomsColumnSpec.FullWall;
             return BackroomsColumnSpec.Open;
+        }
+
+        // B. Room perimeter walls (corridors carve guaranteed framed doorways)
+        if (onRoomPerimeter)
+        {
+            if (inCorridor)
+                return BackroomsColumnSpec.Doorway(effDoorH);
+
+            return BackroomsColumnSpec.FullWall;
         }
 
         // D. Inside corridor
@@ -204,8 +217,6 @@ public class CorridorMazeLayout : BackroomsLayoutStrategy
         }
 
         // E. Negative Space (Solid wall mass / drywall void between rooms)
-        // This is the core aesthetic of Backrooms lore: you are walking through
-        // a complex of corridors carved into an infinite solid mass!
         return BackroomsColumnSpec.FullWall;
     }
 
@@ -214,7 +225,8 @@ public class CorridorMazeLayout : BackroomsLayoutStrategy
     // ─────────────────────────────────────────────────────────────────────────
 
     private void EvaluateCellRoom(
-        int seed, int kcx, int kcz, int C, int wx, int wz, int dW, int dH,
+        int seed, int kcx, int kcz, int C, int wx, int wz,
+        float effRoomProb, int minS, int maxS, bool effPillars,
         out bool inside, out bool onPerimeter, out bool isPillar)
     {
         inside = false;
@@ -227,20 +239,17 @@ public class CorridorMazeLayout : BackroomsLayoutStrategy
         // Check if this cell spawned a room (sparse distribution)
         int rSeed = PosHash(seed, kcx, kcz, 4001);
         float rRoll = (rSeed & 0xFFFF) / 65536f;
-        if (rRoll >= roomProbability) return;
+        if (rRoll >= effRoomProb) return;
 
         // Node center
         GetNodePos(seed, kcx, kcz, C, out int nx, out int nz);
 
-        // Dimensions
-        int minS = Mathf.Max(6, roomMinSize);
-        int maxS = Mathf.Max(minS + 2, roomMaxSize);
+        // Dimensions (keep comfortably within cell so neighboring rooms never collide)
+        int maxAllowed = Mathf.Max(6, C - 10);
         int rw = minS + ((rSeed >> 4) % (maxS - minS + 1));
         int rl = minS + ((rSeed >> 8) % (maxS - minS + 1));
-
-        // Ensure room stays comfortably within cell
-        rw = Mathf.Clamp(rw, 6, C - 10);
-        rl = Mathf.Clamp(rl, 6, C - 10);
+        rw = Mathf.Clamp(rw, 6, maxAllowed);
+        rl = Mathf.Clamp(rl, 6, maxAllowed);
 
         int shapeType = enableIrregularShapes ? ((rSeed >> 16) % 5) : 0;
 
@@ -257,7 +266,7 @@ public class CorridorMazeLayout : BackroomsLayoutStrategy
 
         if (isDiagonal && rw >= 10 && rl >= 10)
         {
-            EvaluateDiagonalRoom(wx, wz, x0, x1, z0, z1, rw, rl, rSeed,
+            EvaluateDiagonalRoom(wx, wz, x0, x1, z0, z1, rw, rl, rSeed, effPillars,
                 out inside, out onPerimeter, out isPillar);
             return;
         }
@@ -278,7 +287,7 @@ public class CorridorMazeLayout : BackroomsLayoutStrategy
 
             case 3:
                 // ── Hypostyle Chamber with Pillars ────────────────────────────
-                EvaluatePillaredRoom(wx, wz, x0, x1, z0, z1, rw, rl,
+                EvaluatePillaredRoom(wx, wz, x0, x1, z0, z1, rw, rl, effPillars,
                     out inside, out onPerimeter, out isPillar);
                 break;
 
@@ -291,83 +300,34 @@ public class CorridorMazeLayout : BackroomsLayoutStrategy
     }
 
     private void EvaluateDiagonalRoom(
-        int wx, int wz, int x0, int x1, int z0, int z1, int rw, int rl, int rSeed,
+        int wx, int wz, int x0, int x1, int z0, int z1, int rw, int rl, int rSeed, bool effPillars,
         out bool inside, out bool onPerimeter, out bool isPillar)
     {
         inside = false;
         onPerimeter = false;
         isPillar = false;
 
-        int variant = (rSeed >> 20) & 3; // 0: Slanted South, 1: Slanted North, 2: Slanted West, 3: Slanted East
+        int variant = (rSeed >> 20) & 3;
         float intensity = Mathf.Clamp(diagonalSlopeIntensity, 0.2f, 0.8f);
 
-        switch (variant)
+        if (!IsInDiagonalBounds(wx, wz, x0, x1, z0, z1, rw, rl, variant, intensity))
+            return;
+
+        // 4-way neighbor check ensures 4-connected walls with no diagonal gaps
+        bool pE = !IsInDiagonalBounds(wx + 1, wz, x0, x1, z0, z1, rw, rl, variant, intensity);
+        bool pW = !IsInDiagonalBounds(wx - 1, wz, x0, x1, z0, z1, rw, rl, variant, intensity);
+        bool pN = !IsInDiagonalBounds(wx, wz + 1, x0, x1, z0, z1, rw, rl, variant, intensity);
+        bool pS = !IsInDiagonalBounds(wx, wz - 1, x0, x1, z0, z1, rw, rl, variant, intensity);
+
+        if (pE || pW || pN || pS)
         {
-            case 0:
-            {
-                // ── Slanted South Wall (Tapered Wedge) ─────────────────────────
-                // Bottom wall slopes upward from left to right: wz >= z0 + dx * dz / rw
-                int dZ = Mathf.Clamp(Mathf.RoundToInt(rl * intensity), 3, rl - 4);
-                int zMin = z0 + ((wx - x0) * dZ) / Mathf.Max(1, rw);
-
-                if (wx >= x0 && wx <= x1 && wz >= zMin && wz <= z1)
-                {
-                    if (wx == x0 || wx == x1 || wz == z1 || wz == zMin)
-                        onPerimeter = true;
-                    else
-                        inside = true;
-                }
-                break;
-            }
-            case 1:
-            {
-                // ── Slanted North Wall ─────────────────────────────────────────
-                int dZ = Mathf.Clamp(Mathf.RoundToInt(rl * intensity), 3, rl - 4);
-                int zMax = z1 - ((wx - x0) * dZ) / Mathf.Max(1, rw);
-
-                if (wx >= x0 && wx <= x1 && wz >= z0 && wz <= zMax)
-                {
-                    if (wx == x0 || wx == x1 || wz == z0 || wz == zMax)
-                        onPerimeter = true;
-                    else
-                        inside = true;
-                }
-                break;
-            }
-            case 2:
-            {
-                // ── Slanted West Wall ──────────────────────────────────────────
-                int dX = Mathf.Clamp(Mathf.RoundToInt(rw * intensity), 3, rw - 4);
-                int xMin = x0 + ((wz - z0) * dX) / Mathf.Max(1, rl);
-
-                if (wz >= z0 && wz <= z1 && wx >= xMin && wx <= x1)
-                {
-                    if (wz == z0 || wz == z1 || wx == x1 || wx == xMin)
-                        onPerimeter = true;
-                    else
-                        inside = true;
-                }
-                break;
-            }
-            default:
-            {
-                // ── Slanted East Wall ──────────────────────────────────────────
-                int dX = Mathf.Clamp(Mathf.RoundToInt(rw * intensity), 3, rw - 4);
-                int xMax = x1 - ((wz - z0) * dX) / Mathf.Max(1, rl);
-
-                if (wz >= z0 && wz <= z1 && wx >= x0 && wx <= xMax)
-                {
-                    if (wz == z0 || wz == z1 || wx == x0 || wx == xMax)
-                        onPerimeter = true;
-                    else
-                        inside = true;
-                }
-                break;
-            }
+            onPerimeter = true;
+            return;
         }
 
-        // Support pillars inside larger diagonal halls
-        if (inside && enablePillarsInLargeRooms && rw >= 14 && rl >= 12)
+        inside = true;
+
+        if (effPillars && rw >= 14 && rl >= 12)
         {
             int pX1 = x0 + rw / 3;
             int pX2 = x0 + 2 * rw / 3;
@@ -377,6 +337,39 @@ public class CorridorMazeLayout : BackroomsLayoutStrategy
             if ((wx == pX1 || wx == pX2) && (wz == pZ1 || wz == pZ2))
             {
                 isPillar = true;
+            }
+        }
+    }
+
+    private static bool IsInDiagonalBounds(int wx, int wz, int x0, int x1, int z0, int z1, int rw, int rl, int variant, float intensity)
+    {
+        if (wx < x0 || wx > x1 || wz < z0 || wz > z1) return false;
+
+        switch (variant)
+        {
+            case 0:
+            {
+                int dZ = Mathf.Clamp(Mathf.RoundToInt(rl * intensity), 3, rl - 4);
+                int zMin = z0 + ((wx - x0) * dZ) / Mathf.Max(1, rw);
+                return wz >= zMin;
+            }
+            case 1:
+            {
+                int dZ = Mathf.Clamp(Mathf.RoundToInt(rl * intensity), 3, rl - 4);
+                int zMax = z1 - ((wx - x0) * dZ) / Mathf.Max(1, rw);
+                return wz <= zMax;
+            }
+            case 2:
+            {
+                int dX = Mathf.Clamp(Mathf.RoundToInt(rw * intensity), 3, rw - 4);
+                int xMin = x0 + ((wz - z0) * dX) / Mathf.Max(1, rl);
+                return wx >= xMin;
+            }
+            default:
+            {
+                int dX = Mathf.Clamp(Mathf.RoundToInt(rw * intensity), 3, rw - 4);
+                int xMax = x1 - ((wz - z0) * dX) / Mathf.Max(1, rl);
+                return wx <= xMax;
             }
         }
     }
@@ -461,26 +454,18 @@ public class CorridorMazeLayout : BackroomsLayoutStrategy
         inside = false;
         onPerimeter = false;
 
-        // Main chamber
-        bool inMain = (wx >= x0 && wx <= x1 && wz >= z0 && wz <= z1);
+        // Carve two corner notches out of [x0..x1, z0..z1] so the T-shape stays strictly inside its cell
+        int wingW = Mathf.Max(3, rw / 3);
+        int stemL = Mathf.Max(4, rl / 2);
+        bool stemNorth = ((rSeed >> 20) & 1) == 0;
 
-        // Attached alcove
-        int alcoveW = Mathf.Max(4, rw / 2);
-        int alcoveL = Mathf.Max(4, rl / 3);
-        int ax0 = x0 + (rw - alcoveW) / 2;
-        int ax1 = ax0 + alcoveW - 1;
-        int az0 = z1 + 1;
-        int az1 = az0 + alcoveL - 1;
-
-        bool inAlcove = (wx >= ax0 && wx <= ax1 && wz >= az0 && wz <= az1);
-        bool inT = inMain || inAlcove;
-
+        bool inT = IsInTBounds(wx, wz, x0, x1, z0, z1, wingW, stemL, stemNorth);
         if (!inT) return;
 
-        bool pE = !IsInTBounds(wx + 1, wz, x0, x1, z0, z1, ax0, ax1, az0, az1);
-        bool pW = !IsInTBounds(wx - 1, wz, x0, x1, z0, z1, ax0, ax1, az0, az1);
-        bool pN = !IsInTBounds(wx, wz + 1, x0, x1, z0, z1, ax0, ax1, az0, az1);
-        bool pS = !IsInTBounds(wx, wz - 1, x0, x1, z0, z1, ax0, ax1, az0, az1);
+        bool pE = !IsInTBounds(wx + 1, wz, x0, x1, z0, z1, wingW, stemL, stemNorth);
+        bool pW = !IsInTBounds(wx - 1, wz, x0, x1, z0, z1, wingW, stemL, stemNorth);
+        bool pN = !IsInTBounds(wx, wz + 1, x0, x1, z0, z1, wingW, stemL, stemNorth);
+        bool pS = !IsInTBounds(wx, wz - 1, x0, x1, z0, z1, wingW, stemL, stemNorth);
 
         if (pE || pW || pN || pS)
         {
@@ -492,15 +477,24 @@ public class CorridorMazeLayout : BackroomsLayoutStrategy
         }
     }
 
-    private static bool IsInTBounds(int wx, int wz, int x0, int x1, int z0, int z1, int ax0, int ax1, int az0, int az1)
+    private static bool IsInTBounds(int wx, int wz, int x0, int x1, int z0, int z1, int wingW, int stemL, bool stemNorth)
     {
-        if (wx >= x0 && wx <= x1 && wz >= z0 && wz <= z1) return true;
-        if (wx >= ax0 && wx <= ax1 && wz >= az0 && wz <= az1) return true;
-        return false;
+        if (wx < x0 || wx > x1 || wz < z0 || wz > z1) return false;
+        if (stemNorth)
+        {
+            // Wide crossbar on South half, narrower stem on North half
+            if (wz > z0 + stemL && (wx < x0 + wingW || wx > x1 - wingW)) return false;
+        }
+        else
+        {
+            // Wide crossbar on North half, narrower stem on South half
+            if (wz < z1 - stemL && (wx < x0 + wingW || wx > x1 - wingW)) return false;
+        }
+        return true;
     }
 
     private void EvaluatePillaredRoom(
-        int wx, int wz, int x0, int x1, int z0, int z1, int rw, int rl,
+        int wx, int wz, int x0, int x1, int z0, int z1, int rw, int rl, bool effPillars,
         out bool inside, out bool onPerimeter, out bool isPillar)
     {
         inside = false;
@@ -517,7 +511,7 @@ public class CorridorMazeLayout : BackroomsLayoutStrategy
 
         inside = true;
 
-        if (enablePillarsInLargeRooms && rw >= 14 && rl >= 14)
+        if (effPillars && rw >= 12 && rl >= 12)
         {
             int pX1 = x0 + rw / 3;
             int pX2 = x0 + 2 * rw / 3;
@@ -533,41 +527,55 @@ public class CorridorMazeLayout : BackroomsLayoutStrategy
     }
 
     // ─────────────────────────────────────────────────────────────────────────
-    //  Corridor Network (Winding Orthogonal Doglegs)
+    //  Corridor Network (2x2 Macro-Block Spanning Tree + Winding Doglegs)
     // ─────────────────────────────────────────────────────────────────────────
 
     private bool EvaluateCellCorridors(
-        int seed, int kcx, int kcz, int C, int halfW, int wx, int wz,
+        int seed, int kcx, int kcz, int C, int minOff, int maxOff,
+        float effRoomProb, float effDeadEnd, int wx, int wz,
         out bool isBeam)
     {
         isBeam = false;
 
         GetNodePos(seed, kcx, kcz, C, out int nxA, out int nzA);
 
+        // 2x2 macro-block coordinates (aligns with 48x48 sectors when C = 24)
+        int bx = FloorDiv(kcx, 2);
+        int bz = FloorDiv(kcz, 2);
+        int lx = Mod(kcx, 2);
+        int lz = Mod(kcz, 2);
+
+        // Deterministic spanning-tree guarantees:
+        // Within every 2x2 block, at most 1 of the 4 internal cycle edges can be omitted.
+        // Between adjacent 2x2 blocks, at least 1 of the 2 bridging edges is forced.
+        int skippedInternal = PosHash(seed, bx, bz, 1501) & 3;
+        int forcedEastZ = PosHash(seed, bx, bz, 1502) & 1;
+        int forcedNorthX = PosHash(seed, bx, bz, 1503) & 1;
+
         // 1. East Corridor: connects (kcx, kcz) to (kcx + 1, kcz)
         int eastHash = PosHash(seed, kcx, kcz, 1001);
-        bool hasEast = (kcx == 0 && kcz == 0) || ((eastHash & 0xFF) < (corridorBranchChance * 255f));
+        bool eastMandatory = (kcx == 0 && kcz == 0)
+            || (lx == 0 && lz == 0 && skippedInternal != 0)
+            || (lx == 0 && lz == 1 && skippedInternal != 1)
+            || (lx == 1 && lz == forcedEastZ);
+        bool hasEast = eastMandatory || ((eastHash & 0xFF) < (corridorBranchChance * 255f));
 
         if (hasEast)
         {
             GetNodePos(seed, kcx + 1, kcz, C, out int nxB, out int nzB);
 
-            // Intermediate orthogonal turn X
             int turnX = nxA + (nxB - nxA) / 2 + ((eastHash >> 8) % 5 - 2);
 
-            // Segment 1: from nxA to turnX at nzA
-            if (IsInSegment(wx, wz, nxA, nzA, turnX, nzA, halfW))
+            if (IsInSegment(wx, wz, nxA, nzA, turnX, nzA, minOff, maxOff))
             {
                 if (wx == turnX && (eastHash & 0x10) != 0) isBeam = true;
                 return true;
             }
-            // Segment 2: from nzA to nzB at turnX
-            if (IsInSegment(wx, wz, turnX, nzA, turnX, nzB, halfW))
+            if (IsInSegment(wx, wz, turnX, nzA, turnX, nzB, minOff, maxOff))
             {
                 return true;
             }
-            // Segment 3: from turnX to nxB at nzB
-            if (IsInSegment(wx, wz, turnX, nzB, nxB, nzB, halfW))
+            if (IsInSegment(wx, wz, turnX, nzB, nxB, nzB, minOff, maxOff))
             {
                 return true;
             }
@@ -575,80 +583,81 @@ public class CorridorMazeLayout : BackroomsLayoutStrategy
 
         // 2. North Corridor: connects (kcx, kcz) to (kcx, kcz + 1)
         int northHash = PosHash(seed, kcx, kcz, 2001);
-        bool hasNorth = (kcx == 0 && kcz == 0) || ((northHash & 0xFF) < (corridorBranchChance * 255f));
+        bool northMandatory = (kcx == 0 && kcz == 0)
+            || (kcx == 0 && kcz == -1) // Guarantees Arrival Room South doorway connects!
+            || (lz == 0 && lx == 0 && skippedInternal != 2)
+            || (lz == 0 && lx == 1 && skippedInternal != 3)
+            || (lz == 1 && lx == forcedNorthX);
+        bool hasNorth = northMandatory || ((northHash & 0xFF) < (corridorBranchChance * 255f));
 
         if (hasNorth)
         {
             GetNodePos(seed, kcx, kcz + 1, C, out int nxC, out int nzC);
 
-            // Intermediate orthogonal turn Z
             int turnZ = nzA + (nzC - nzA) / 2 + ((northHash >> 8) % 5 - 2);
 
-            // Segment 1: from nzA to turnZ at nxA
-            if (IsInSegment(wx, wz, nxA, nzA, nxA, turnZ, halfW))
+            if (IsInSegment(wx, wz, nxA, nzA, nxA, turnZ, minOff, maxOff))
             {
                 if (wz == turnZ && (northHash & 0x10) != 0) isBeam = true;
                 return true;
             }
-            // Segment 2: from nxA to nxC at turnZ
-            if (IsInSegment(wx, wz, nxA, turnZ, nxC, turnZ, halfW))
+            if (IsInSegment(wx, wz, nxA, turnZ, nxC, turnZ, minOff, maxOff))
             {
                 return true;
             }
-            // Segment 3: from turnZ to nzC at nxC
-            if (IsInSegment(wx, wz, nxC, turnZ, nxC, nzC, halfW))
+            if (IsInSegment(wx, wz, nxC, turnZ, nxC, nzC, minOff, maxOff))
             {
                 return true;
             }
         }
 
-        // 3. Optional Dead-End Cul-de-Sac branch (Film & Lore exploration tension)
-        if (deadEndBranchChance > 0f)
+        // 3. Optional Dead-End Cul-de-Sac / Secondary Room Alcove Spur
+        int deadHash = PosHash(seed, kcx, kcz, 3001);
+        float deadRoll = (deadHash & 0xFF) / 255f;
+        bool hasRoom = ((PosHash(seed, kcx, kcz, 4001) & 0xFFFF) / 65536f) < effRoomProb;
+
+        if (deadRoll < effDeadEnd || (hasRoom && roomDoorProbability > 0f && ((deadHash >> 16) & 0xFF) < roomDoorProbability * 255f))
         {
-            int deadHash = PosHash(seed, kcx, kcz, 3001);
-            if (((deadHash & 0xFF) / 255f) < deadEndBranchChance)
+            int dir = (deadHash >> 8) & 3; // 0: East, 1: West, 2: North, 3: South
+            int deadLen = 6 + (deadHash >> 12) % 8; // 6 to 13 blocks
+
+            int dX0 = nxA, dZ0 = nzA;
+            int dX1 = nxA, dZ1 = nzA;
+
+            switch (dir)
             {
-                int dir = (deadHash >> 8) & 3; // 0: East, 1: West, 2: North, 3: South
-                int deadLen = 8 + (deadHash >> 12) % 10; // 8 to 17 blocks
-
-                int dX0 = nxA, dZ0 = nzA;
-                int dX1 = nxA, dZ1 = nzA;
-
-                switch (dir)
-                {
-                    case 0: dX1 += deadLen; break;
-                    case 1: dX1 -= deadLen; break;
-                    case 2: dZ1 += deadLen; break;
-                    case 3: dZ1 -= deadLen; break;
-                }
-
-                if (IsInSegment(wx, wz, dX0, dZ0, dX1, dZ1, halfW))
-                    return true;
+                case 0: dX1 += deadLen; break;
+                case 1: dX1 -= deadLen; break;
+                case 2: dZ1 += deadLen; break;
+                case 3: dZ1 -= deadLen; break;
             }
+
+            if (IsInSegment(wx, wz, dX0, dZ0, dX1, dZ1, minOff, maxOff))
+                return true;
         }
 
         return false;
     }
 
-    private static bool IsInSegment(int wx, int wz, int x1, int z1, int x2, int z2, int halfW)
+    private static bool IsInSegment(int wx, int wz, int x1, int z1, int x2, int z2, int minOff, int maxOff)
     {
         // Horizontal segment: z1 == z2
         if (z1 == z2)
         {
-            if (Mathf.Abs(wz - z1) <= halfW)
+            if (wz >= z1 + minOff && wz <= z1 + maxOff)
             {
-                int minX = Mathf.Min(x1, x2) - halfW;
-                int maxX = Mathf.Max(x1, x2) + halfW;
+                int minX = Mathf.Min(x1, x2) + minOff;
+                int maxX = Mathf.Max(x1, x2) + maxOff;
                 if (wx >= minX && wx <= maxX) return true;
             }
         }
         // Vertical segment: x1 == x2
         else if (x1 == x2)
         {
-            if (Mathf.Abs(wx - x1) <= halfW)
+            if (wx >= x1 + minOff && wx <= x1 + maxOff)
             {
-                int minZ = Mathf.Min(z1, z2) - halfW;
-                int maxZ = Mathf.Max(z1, z2) + halfW;
+                int minZ = Mathf.Min(z1, z2) + minOff;
+                int maxZ = Mathf.Max(z1, z2) + maxOff;
                 if (wz >= minZ && wz <= maxZ) return true;
             }
         }

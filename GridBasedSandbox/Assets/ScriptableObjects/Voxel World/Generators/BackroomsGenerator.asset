@@ -31,6 +31,7 @@ MonoBehaviour:
   - {fileID: 11400000, guid: c0a1b2c3d4e5f60718293a4b5c6d0001, type: 2}
   - {fileID: 11400000, guid: c0a1b2c3d4e5f60718293a4b5c6d0002, type: 2}
   - {fileID: 11400000, guid: c0a1b2c3d4e5f60718293a4b5c6d0003, type: 2}
+  - {fileID: 11400000, guid: c0a1b2c3d4e5f60718293a4b5c6d0004, type: 2}
   macroSectorSize: 48
   zones:
   - {fileID: 11400000, guid: e1a1b2c3d4e5f60718293a4b5c6d7e01, type: 2}
@@ -38,6 +39,10 @@ MonoBehaviour:
   - {fileID: 11400000, guid: e3a1b2c3d4e5f60718293a4b5c6d7e03, type: 2}
   - {fileID: 11400000, guid: e4a1b2c3d4e5f60718293a4b5c6d7e04, type: 2}
   - {fileID: 11400000, guid: e5a1b2c3d4e5f60718293a4b5c6d7e05, type: 2}
+  - {fileID: 11400000, guid: e6a1b2c3d4e5f60718293a4b5c6d7e06, type: 2}
+  - {fileID: 11400000, guid: e7a1b2c3d4e5f60718293a4b5c6d7e07, type: 2}
+  - {fileID: 11400000, guid: e8a1b2c3d4e5f60718293a4b5c6d7e08, type: 2}
+  - {fileID: 11400000, guid: e9a1b2c3d4e5f60718293a4b5c6d7e09, type: 2}
   specialRoomRegionSize: 64
   specialRoomChance: 0.35
   specialRooms:
@@ -46,4 +51,8 @@ MonoBehaviour:
   - {fileID: 11400000, guid: f3a1b2c3d4e5f60718293a4b5c6d7f03, type: 2}
   - {fileID: 11400000, guid: f4a1b2c3d4e5f60718293a4b5c6d7f04, type: 2}
   - {fileID: 11400000, guid: f5a1b2c3d4e5f60718293a4b5c6d7f05, type: 2}
-  freeHeight: 3
+  - {fileID: 11400000, guid: f6a1b2c3d4e5f60718293a4b5c6d7f06, type: 2}
+  - {fileID: 11400000, guid: f7a1b2c3d4e5f60718293a4b5c6d7f07, type: 2}
+  - {fileID: 11400000, guid: f8a1b2c3d4e5f60718293a4b5c6d7f08, type: 2}
+  freeHeight: 4
+  plenumHeight: 1

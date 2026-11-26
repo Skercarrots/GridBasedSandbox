@@ -32,8 +32,8 @@ MonoBehaviour:
     spacing: {x: 4, y: 4}
     block: {fileID: 0}
   - label: Suspended Duct Run
-    layer: 1
-    offset: {x: 5, y: 3, z: 5}
+    layer: 4
+    offset: {x: 5, y: 0, z: 5}
     size: {x: 6, y: 1, z: 1}
     repeat: {x: 1, y: 1}
     spacing: {x: 4, y: 4}

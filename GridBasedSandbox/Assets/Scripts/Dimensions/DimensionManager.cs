@@ -69,11 +69,19 @@ public class DimensionManager : MonoBehaviour
         if (FindFirstObjectByType<DimensionManager>() == null)
         {
             GameObject managerGo = new GameObject("DimensionManager");
-            managerGo.AddComponent<DimensionManager>();
+            // Add DimensionEnvironmentController first so DimensionManager.Awake() finds it immediately
             managerGo.AddComponent<DimensionEnvironmentController>();
+            managerGo.AddComponent<DimensionManager>();
             DontDestroyOnLoad(managerGo);
             Debug.Log("[DimensionManager] Auto-initialized DimensionManager in scene.");
         }
+    }
+
+    private DimensionEnvironmentController ResolveEnvironmentController()
+    {
+        if (environmentController == null)
+            environmentController = DimensionEnvironmentController.Instance ?? FindFirstObjectByType<DimensionEnvironmentController>();
+        return environmentController;
     }
 
     private void Awake()
@@ -110,9 +118,10 @@ public class DimensionManager : MonoBehaviour
             CurrentDimension = dimensionRegistry.GetDimension(startingDimensionId);
         }
 
-        if (CurrentDimension != null && environmentController != null && CurrentDimension.environmentProfile != null)
+        var env = ResolveEnvironmentController();
+        if (CurrentDimension != null && env != null && CurrentDimension.environmentProfile != null)
         {
-            environmentController.ApplyEnvironment(CurrentDimension.environmentProfile, immediate: true);
+            env.ApplyEnvironment(CurrentDimension.environmentProfile, immediate: true);
         }
     }
 
@@ -227,9 +236,10 @@ public class DimensionManager : MonoBehaviour
         }
 
         // 6. Apply environment (fog, lighting, skybox, ambient audio)
-        if (environmentController != null && nextProfile.environmentProfile != null)
+        var env = ResolveEnvironmentController();
+        if (env != null && nextProfile.environmentProfile != null)
         {
-            environmentController.ApplyEnvironment(nextProfile.environmentProfile, immediate: true);
+            env.ApplyEnvironment(nextProfile.environmentProfile, immediate: true);
         }
 
         if (loadingScreen != null) loadingScreen.SetProgress(0.4f);
@@ -310,6 +320,8 @@ public class DimensionManager : MonoBehaviour
             }
         }
 
+        ResolveEnvironmentController()?.SyncCameraBackground();
+
         // 10. Spawn the return rift on the wall anchor provided by the generator.
         //     Which dimensions get one is data (DimensionProfile.spawnReturnPortal), not an id check.
         if (nextProfile.spawnReturnPortal)
@@ -357,8 +369,8 @@ public class DimensionManager : MonoBehaviour
             GameObject visual = GameObject.CreatePrimitive(PrimitiveType.Cube);
             visual.name = "RiftVisualBeam";
             visual.transform.SetParent(portalObj.transform, false);
-            visual.transform.localScale = new Vector3(0.2f, 2.6f, 0.08f);
-            visual.transform.localPosition = new Vector3(0f, 1.3f, 0f);
+            visual.transform.localScale = new Vector3(0.22f, 3.0f, 0.08f);
+            visual.transform.localPosition = new Vector3(0f, 1.5f, 0f);
 
             var col = visual.GetComponent<Collider>();
             if (col != null) Destroy(col);

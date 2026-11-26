@@ -1,0 +1,217 @@
+using System;
+using System.Collections.Generic;
+
+// ─────────────────────────────────────────────────────────────────────────────
+//  IProceduralTileGenerator + Catalog + Preview/Atlas Builders
+// ─────────────────────────────────────────────────────────────────────────────
+
+public interface IProceduralTileGenerator
+{
+    string Id { get; }
+    string DisplayName { get; }
+    string Category { get; }
+    bool IsSeamlessExpected { get; }
+    void Generate(ProceduralPixelCanvas canvas, int seed);
+}
+
+public static class ProceduralTileCatalog
+{
+    public static IReadOnlyList<IProceduralTileGenerator> GetBackroomsGenerators()
+    {
+        return new IProceduralTileGenerator[]
+        {
+            new BackroomsWallpaperTileGenerator(),
+            new BackroomsDarkWallpaperTileGenerator(),
+            new BackroomsCarpetTileGenerator(),
+            new BackroomsStainedCarpetTileGenerator(),
+            new BackroomsCeilingTileGenerator(),
+            new BackroomsFluorescentLightTileGenerator(),
+            new BackroomsRedLightTileGenerator(),
+            new BackroomsMetalPanelTileGenerator(),
+            new BackroomsPlenumTileGenerator(),
+            new BackroomsConcreteWallTileGenerator(),
+            new BackroomsIndustrialFloorTileGenerator(),
+            new BackroomsPoolTileGenerator(),
+            new BackroomsPoolFloorTileGenerator(),
+        };
+    }
+
+    /// <summary>
+    /// Canonical 8x8 atlas layout for BackroomsBlockAtlas.png.
+    /// NOTE: Tile (3,3) is intentionally skipped because VoxelBlockType.PlaceholderTile == (3,3).
+    /// Rows 0..1 are reserved for Overworld tiles; (7,7) is pure white placeholder.
+    /// </summary>
+    public static IReadOnlyList<(IProceduralTileGenerator gen, int col, int row)> GetBackroomsAtlasLayout()
+    {
+        return new (IProceduralTileGenerator, int, int)[]
+        {
+            (new BackroomsWallpaperTileGenerator(),        0, 2),
+            (new BackroomsDarkWallpaperTileGenerator(),    1, 2),
+            (new BackroomsCarpetTileGenerator(),           2, 2),
+            (new BackroomsStainedCarpetTileGenerator(),    3, 2),
+            (new BackroomsCeilingTileGenerator(),          4, 2),
+            (new BackroomsFluorescentLightTileGenerator(), 5, 2),
+            (new BackroomsRedLightTileGenerator(),         6, 2),
+            (new BackroomsMetalPanelTileGenerator(),       7, 2),
+            (new BackroomsPlenumTileGenerator(),           0, 3),
+            (new BackroomsConcreteWallTileGenerator(),     1, 3),
+            (new BackroomsIndustrialFloorTileGenerator(),  2, 3),
+            // (3, 3) deliberately reserved/skipped!
+            (new BackroomsPoolTileGenerator(),         4, 3),
+            (new BackroomsPoolFloorTileGenerator(),        5, 3),
+        };
+    }
+}
+
+public static class ProceduralPreviewBuilder
+{
+    /// <summary>
+    /// Builds a zoomed, labeled contact sheet displaying every tile at high magnification.
+    /// </summary>
+    public static ProceduralPixelCanvas BuildContactSheet(
+        IReadOnlyList<IProceduralTileGenerator> generators,
+        int tileSize = 32,
+        int zoom = 6,
+        int cols = 3,
+        int seed = 1337)
+    {
+        int count = generators.Count;
+        int rows = (count + cols - 1) / cols;
+        int tilePx = tileSize * zoom;
+        int cellPad = 16;
+        int labelH = 26;
+        int headerH = 38;
+        int cellW = tilePx + cellPad * 2;
+        int cellH = tilePx + labelH + cellPad * 2;
+
+        var sheet = new ProceduralPixelCanvas(cols * cellW + cellPad, rows * cellH + headerH + cellPad);
+        sheet.Fill(Rgba32.Rgb(20, 22, 26));
+        sheet.DrawText(cellPad, 12, $"BACKROOMS PROCEDURAL TILES {tileSize}X{tileSize} (SEED {seed})", Rgba32.Rgb(235, 215, 130), 2);
+
+        for (int i = 0; i < count; i++)
+        {
+            var gen = generators[i];
+            int col = i % cols;
+            int row = i / cols;
+
+            int cx = cellPad + col * cellW;
+            int cy = headerH + row * cellH;
+
+            sheet.FillRect(cx, cy, cellW - cellPad, cellH - cellPad, Rgba32.Rgb(32, 35, 42));
+            sheet.StrokeRect(cx, cy, cellW - cellPad, cellH - cellPad, 1, Rgba32.Rgb(60, 66, 78));
+
+            var tile = new ProceduralPixelCanvas(tileSize, tileSize);
+            gen.Generate(tile, seed);
+            var zoomed = tile.UpscaleNearest(zoom);
+            sheet.Blit(zoomed, cx + cellPad / 2, cy + 6);
+
+            sheet.DrawText(cx + cellPad / 2, cy + 12 + tilePx, gen.DisplayName, Rgba32.Rgb(220, 226, 235), 1);
+        }
+
+        return sheet;
+    }
+
+    /// <summary>
+    /// Builds a 3x3 tiled sheet for every generator to visually expose any tiling seams.
+    /// </summary>
+    public static ProceduralPixelCanvas BuildTilingVerificationSheet(
+        IReadOnlyList<IProceduralTileGenerator> generators,
+        int tileSize = 32,
+        int zoom = 2,
+        int cols = 3,
+        int seed = 1337)
+    {
+        int count = generators.Count;
+        int rows = (count + cols - 1) / cols;
+        int tiledPx = tileSize * 3 * zoom;
+        int pad = 14;
+        int labelH = 22;
+        int headerH = 38;
+        int cellW = tiledPx + pad * 2;
+        int cellH = tiledPx + labelH + pad * 2;
+
+        var sheet = new ProceduralPixelCanvas(cols * cellW + pad, rows * cellH + headerH + pad);
+        sheet.Fill(Rgba32.Rgb(18, 20, 24));
+        sheet.DrawText(pad, 12, "3X3 SEAMLESS TILING CHECK", Rgba32.Rgb(120, 220, 240), 2);
+
+        for (int i = 0; i < count; i++)
+        {
+            var gen = generators[i];
+            int col = i % cols;
+            int row = i / cols;
+
+            int cx = pad + col * cellW;
+            int cy = headerH + row * cellH;
+
+            sheet.FillRect(cx, cy, cellW - pad, cellH - pad, Rgba32.Rgb(28, 31, 37));
+
+            var tile = new ProceduralPixelCanvas(tileSize, tileSize);
+            gen.Generate(tile, seed);
+            var tiled = tile.Tile(3, 3).UpscaleNearest(zoom);
+            sheet.Blit(tiled, cx + pad / 2, cy + 6);
+
+            string tag = gen.IsSeamlessExpected ? "SEAMLESS" : "FRAMED";
+            sheet.DrawText(cx + pad / 2, cy + 10 + tiledPx, $"{gen.DisplayName} ({tag})", Rgba32.Rgb(200, 208, 220), 1);
+        }
+
+        return sheet;
+    }
+
+    /// <summary>
+    /// Packs selected generators into a square N x N tile atlas while reserving (N-1, N-1) as pure white placeholder.
+    /// </summary>
+    public static ProceduralPixelCanvas BuildAtlas(
+        IReadOnlyList<(IProceduralTileGenerator gen, int col, int row)> layout,
+        int atlasGridSize = 4,
+        int tileSize = 32,
+        int seed = 1337)
+    {
+        int totalPx = atlasGridSize * tileSize;
+        var atlas = new ProceduralPixelCanvas(totalPx, totalPx);
+        atlas.Fill(Rgba32.Rgb(255, 255, 255));
+
+        foreach (var (gen, col, row) in layout)
+        {
+            if (gen == null) continue;
+            var tile = new ProceduralPixelCanvas(tileSize, tileSize);
+            gen.Generate(tile, seed);
+            atlas.Blit(tile, col * tileSize, row * tileSize);
+        }
+
+        // Guarantee reserved bottom-right placeholder tile stays pure white
+        atlas.FillRect((atlasGridSize - 1) * tileSize, (atlasGridSize - 1) * tileSize, tileSize, tileSize, Rgba32.Rgb(255, 255, 255));
+        return atlas;
+    }
+
+    /// <summary>
+    /// Builds the full 8x8 BackroomsBlockAtlas (256x256 at 32px/tile), optionally preserving Overworld
+    /// tiles from an existing 4x4 atlas canvas in rows 0..1 and placing all 13 Backrooms tiles in rows 2..3.
+    /// </summary>
+    public static ProceduralPixelCanvas BuildBackrooms8x8Atlas(ProceduralPixelCanvas overworld4x4 = null, int tileSize = 32, int seed = 1337)
+    {
+        var atlas = BuildAtlas(ProceduralTileCatalog.GetBackroomsAtlasLayout(), atlasGridSize: 8, tileSize: tileSize, seed: seed);
+
+        if (overworld4x4 != null)
+        {
+            int srcTileW = Math.Max(1, overworld4x4.Width / 4);
+            int srcTileH = Math.Max(1, overworld4x4.Height / 4);
+            int scale = Math.Max(1, tileSize / srcTileW);
+
+            // Copy rows 0..1 (cols 0..3) from 4x4 Overworld atlas so Overworld blocks still render if placed
+            for (int r = 0; r < 2; r++)
+            for (int c = 0; c < 4; c++)
+            {
+                var sub = new ProceduralPixelCanvas(srcTileW, srcTileH);
+                for (int y = 0; y < srcTileH; y++)
+                for (int x = 0; x < srcTileW; x++)
+                    sub.SetPixel(x, y, overworld4x4.GetPixel(c * srcTileW + x, r * srcTileH + y));
+                atlas.Blit(sub.UpscaleNearest(scale), c * tileSize, r * tileSize);
+            }
+        }
+
+        // Keep (3,3) white too just in case anything queries PlaceholderTile=4
+        atlas.FillRect(3 * tileSize, 3 * tileSize, tileSize, tileSize, Rgba32.Rgb(255, 255, 255));
+        atlas.FillRect(7 * tileSize, 7 * tileSize, tileSize, tileSize, Rgba32.Rgb(255, 255, 255));
+        return atlas;
+    }
+}

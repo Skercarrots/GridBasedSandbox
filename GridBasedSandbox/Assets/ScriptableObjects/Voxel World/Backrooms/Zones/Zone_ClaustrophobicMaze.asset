@@ -19,8 +19,8 @@ MonoBehaviour:
   hallSizeJitter: 0.1
   fullWallProbability: 0.5
   halfWallProbability: 0
-  openingWidthMin: 3
-  openingWidthMax: 3
+  openingWidthMin: 2
+  openingWidthMax: 2
   halfWallHeight: 1
   beamDrop: 0
   beamThickness: 1

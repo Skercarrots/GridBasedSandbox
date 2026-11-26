@@ -30,6 +30,7 @@ public struct BackroomsCellInfo
     public bool isDoorway;
     public bool isCorridor;
     public bool isArrivalRoom;
+    public bool isSpecialRoom;
     public BackroomsContinentProfile continent;
     public BackroomsZoneProfile zone;
 }
@@ -103,9 +104,34 @@ public class BackroomsGenerator : WorldGenerator
     [SerializeField] private List<BackroomsFeatureRoom> specialRooms = new List<BackroomsFeatureRoom>();
 
     [Header("Vertical Metrics")]
-    [Tooltip("Number of free air blocks between carpet and ceiling (reference: 3 blocks for 3x3 corridors, 4 for halls).")]
+    [Tooltip("Number of free air blocks between carpet and ceiling (4 blocks = ~3.6m commercial Backrooms ceiling).")]
     [Range(3, 6)]
-    [SerializeField] private int freeHeight = 3;
+    [SerializeField] private int freeHeight = 4;
+
+    [Tooltip("Air/duct space between ceiling and bedrock roof (1 block = non-walkable by 1.8m player).")]
+    [Range(1, 3)]
+    [SerializeField] private int plenumHeight = 1;
+
+    // Read-only accessors for map, editor preview, and automated verification
+    public int FreeHeight => Mathf.Clamp(freeHeight, 3, 6);
+    public int PlenumHeight => Mathf.Clamp(plenumHeight, 1, 3);
+    public int MacroSectorSize => Mathf.Max(24, macroSectorSize);
+    public int ContinentSize => Mathf.Max(128, continentSize);
+    public bool EnableContinentalBulkheads => enableContinentalBulkheads;
+    public int ContinentBorderThickness => Mathf.Max(0, continentBorderThickness);
+    public float ContinentalWarpAmplitude => Mathf.Max(0f, continentalWarpAmplitude);
+    public float ContinentalWarpScale => Mathf.Clamp(continentalWarpScale, 0.001f, 0.03f);
+    public int SpecialRoomRegionSize => Mathf.Max(32, specialRoomRegionSize);
+    public float SpecialRoomChance => specialRoomChance;
+    public IReadOnlyList<BackroomsContinentProfile> Continents => continents;
+    public IReadOnlyList<BackroomsZoneProfile> Zones => zones;
+    public IReadOnlyList<BackroomsFeatureRoom> SpecialRooms => specialRooms;
+    public byte CarpetId => _carpetId;
+    public byte WallpaperId => _wallpaperId;
+    public byte CeilingId => _ceilingId;
+    public byte LightId => _lightId;
+    public byte PlenumId => _plenumId;
+    public byte BedrockId => _bedrockId;
 
     // Cached block IDs for high-performance off-thread generation
     private byte _carpetId      = 20;
@@ -143,7 +169,7 @@ public class BackroomsGenerator : WorldGenerator
             for (int i = 0; i < continents.Count; i++)
             {
                 if (continents[i] != null)
-                    continents[i].Prepare(_carpetId, _wallpaperId, _ceilingId);
+                    continents[i].Prepare(_carpetId, _wallpaperId, _ceilingId, _lightId);
             }
         }
 
@@ -153,7 +179,7 @@ public class BackroomsGenerator : WorldGenerator
             {
                 if (zones[i] != null)
                 {
-                    zones[i].CacheIds(_carpetId, _wallpaperId, _ceilingId);
+                    zones[i].CacheIds(_carpetId, _wallpaperId, _ceilingId, _lightId);
                     if (zones[i].layout != null)
                         zones[i].layout.Prepare();
                 }
@@ -179,7 +205,9 @@ public class BackroomsGenerator : WorldGenerator
         {
             position = new Vector3(3.5f, floorY + 1f, 3.5f),
             hasReturnAnchor = true,
-            returnAnchorPosition = new Vector3(0.55f, floorY + 1f, 3.5f),
+            // West wall is voxel wx = 0 (x in [0, 1]); interior East face is x = 1.0.
+            // Place rift flush on the interior wall surface so it is visible and touchable.
+            returnAnchorPosition = new Vector3(1.06f, floorY + 1f, 3.5f),
             returnAnchorYaw = 90f // faces +X (into the room)
         };
         return true;
@@ -190,32 +218,20 @@ public class BackroomsGenerator : WorldGenerator
     /// Used identically by chunk voxel generation, the in-game radar/map, and the Editor preview.
     /// Thread-safe, deterministic, and allocation-free.
     /// </summary>
-    public BackroomsCellInfo EvaluateCell(int wx, int wz, int seed)
+    public BackroomsCellInfo EvaluateCell(int wx, int wz, int seed, bool includeSpecialRooms = false)
     {
         if (!_isPrepared) Prepare();
 
         int sectorSize = Mathf.Max(24, macroSectorSize);
-        int secX = FloorDiv(wx, sectorSize);
-        int secZ = FloorDiv(wz, sectorSize);
-        int localSecX = Mod(wx, sectorSize);
-        int localSecZ = Mod(wz, sectorSize);
-
-        // Continental Coordinates with Domain Warping
         int contS = Mathf.Max(128, continentSize);
         float warpScale = Mathf.Clamp(continentalWarpScale, 0.001f, 0.03f);
         float warpAmp = Mathf.Max(0f, continentalWarpAmplitude);
-        int warpX = (int)((Mathf.PerlinNoise((wx + seed * 11) * warpScale + 123.4f, (wz + seed * 17) * warpScale + 567.8f) - 0.5f) * warpAmp);
-        int warpZ = (int)((Mathf.PerlinNoise((wx - seed * 23) * warpScale + 789.1f, (wz - seed * 29) * warpScale + 234.5f) - 0.5f) * warpAmp);
 
-        int contCoordX = wx + warpX;
-        int contCoordZ = wz + warpZ;
-        int contX = FloorDiv(contCoordX, contS);
-        int contZ = FloorDiv(contCoordZ, contS);
-        int localContX = Mod(contCoordX, contS);
-        int localContZ = Mod(contCoordZ, contS);
-
-        BackroomsContinentProfile continent = PickContinent(seed, contX, contZ);
-        BackroomsZoneProfile zone = PickZoneFromContinent(continent, seed, contX, contZ, secX, secZ);
+        EvaluateContinentAndZone(
+            wx, wz, seed, sectorSize, contS, warpScale, warpAmp,
+            out int secX, out int secZ, out int localSecX, out int localSecZ,
+            out int contX, out int contZ, out int localContX, out int localContZ,
+            out BackroomsContinentProfile continent, out BackroomsZoneProfile zone);
 
         byte curCarpet    = zone != null ? zone.GetEffectiveCarpet(_carpetId) : _carpetId;
         byte curWallpaper = zone != null ? zone.GetEffectiveWallpaper(_wallpaperId) : _wallpaperId;
@@ -233,8 +249,8 @@ public class BackroomsGenerator : WorldGenerator
         bool isContinentalGateway = false;
         if (onContinentalBorder)
         {
-            int gateW = Mathf.Max(2, gatewayWidth);
-            int numGates = Mathf.Clamp(gatewaysPerContinentEdge, 1, 4);
+            int gateW = continent != null ? Mathf.Max(2, continent.gatewayWidth) : Mathf.Max(2, gatewayWidth);
+            int numGates = continent != null ? Mathf.Clamp(continent.gatewaysPerEdge, 1, 4) : Mathf.Clamp(gatewaysPerContinentEdge, 1, 4);
 
             if (localContX < borderThick || localContX >= contS - borderThick)
             {
@@ -267,58 +283,96 @@ public class BackroomsGenerator : WorldGenerator
         }
         else
         {
-            BackroomsLayoutStrategy strategy = (zone != null && zone.layout != null) ? zone.layout : _activeDefaultLayout;
-            var ctx = new BackroomsLayoutContext
-            {
-                wx = wx,
-                wz = wz,
-                seed = seed,
-                sectorSize = sectorSize,
-                sectorX = secX,
-                sectorZ = secZ,
-                localX = localSecX,
-                localZ = localSecZ,
-                zone = zone
-            };
-            spec = strategy != null ? strategy.Evaluate(ctx) : BackroomsColumnSpec.Open;
+            spec = EvaluateRawLayout(wx, wz, seed, sectorSize, secX, secZ, localSecX, localSecZ, zone);
         }
 
         // Guaranteed Kane Pixels Spawn / Arrival Room at (0, 0)
-        // West wall (wx = 0, wz = 1..5) holds the glowing Wall Rift portal.
+        // West wall (wx = 0, wz = 0..6) holds the glowing Wall Rift portal at wz = 3.
         // Room interior is 5x5 (wx = 1..5, wz = 1..5).
         // East wall (wx = 6) has doorway at wz = 2..4.
         // North wall (wz = 6) has doorway at wx = 2..4.
-        // South wall (wz = 0) has open corridor connection at wx = 2..4.
-        bool isArrivalZone = (secX == 0 && secZ == 0 && wx >= 0 && wx <= 6 && wz >= 0 && wz <= 6);
+        // South wall (wz = 0) has doorway at wx = 2..4.
+        int arrivalDoorH = Mathf.Min(3, FreeHeight - 1);
+        bool isArrivalZone = (wx >= 0 && wx <= 6 && wz >= 0 && wz <= 6);
         if (isArrivalZone)
         {
-            if (wx == 0 && wz >= 1 && wz <= 5)
+            if (wx == 0 && wz >= 0 && wz <= 6)
             {
                 spec = BackroomsColumnSpec.FullWall;
                 spec.customWallBlock = curWallpaper;
             }
-            else if (wx == 6 && wz >= 1 && wz <= 5)
+            else if (wx == 6 && wz >= 0 && wz <= 6)
             {
-                if (wz >= 2 && wz <= 4)
-                    spec = BackroomsColumnSpec.Doorway(2);
-                else
-                    spec = BackroomsColumnSpec.FullWall;
+                spec = (wz >= 2 && wz <= 4)
+                    ? BackroomsColumnSpec.Doorway(arrivalDoorH)
+                    : BackroomsColumnSpec.FullWall;
             }
-            else if (wz == 6 && wx >= 1 && wx <= 5)
+            else if (wz == 6 && wx >= 0 && wx <= 6)
             {
-                if (wx >= 2 && wx <= 4)
-                    spec = BackroomsColumnSpec.Doorway(2);
-                else
-                    spec = BackroomsColumnSpec.FullWall;
+                spec = (wx >= 2 && wx <= 4)
+                    ? BackroomsColumnSpec.Doorway(arrivalDoorH)
+                    : BackroomsColumnSpec.FullWall;
             }
-            else if (wz == 0 && wx >= 1 && wx <= 5)
+            else if (wz == 0 && wx >= 0 && wx <= 6)
             {
-                if (wx >= 2 && wx <= 4)
-                    spec = BackroomsColumnSpec.Doorway(2);
-                else
-                    spec = BackroomsColumnSpec.FullWall;
+                spec = (wx >= 2 && wx <= 4)
+                    ? BackroomsColumnSpec.Doorway(arrivalDoorH)
+                    : BackroomsColumnSpec.FullWall;
             }
-            else if (wx >= 1 && wx <= 5 && wz >= 1 && wz <= 5)
+            else
+            {
+                spec = BackroomsColumnSpec.Open;
+            }
+        }
+        else if (!onContinentalBorder && spec.wallHeight == BackroomsColumnSpec.FullHeight && spec.wallBottomOffset == 0)
+        {
+            // Zone-Boundary Seam Bridge: when two different zones/layouts meet at a sector edge,
+            // punch a framed doorway wherever walkable space exists on both sides of the seam wall.
+            if (localSecX == 0)
+            {
+                EvaluateContinentAndZone(wx - 1, wz, seed, sectorSize, contS, warpScale, warpAmp,
+                    out int nSecX, out int nSecZ, out int nLocX, out int nLocZ,
+                    out _, out _, out _, out _, out _, out BackroomsZoneProfile leftZone);
+                if (leftZone != zone)
+                {
+                    var leftSpec = EvaluateRawLayout(wx - 1, wz, seed, sectorSize, nSecX, nSecZ, nLocX, nLocZ, leftZone);
+                    var rightSpec = EvaluateRawLayout(wx + 1, wz, seed, sectorSize, secX, secZ, localSecX + 1, localSecZ, zone);
+                    if (IsWalkableColumn(leftSpec) && IsWalkableColumn(rightSpec))
+                    {
+                        spec = BackroomsColumnSpec.Doorway(arrivalDoorH);
+                    }
+                }
+            }
+            if (localSecZ == 0 && spec.wallHeight == BackroomsColumnSpec.FullHeight && spec.wallBottomOffset == 0)
+            {
+                EvaluateContinentAndZone(wx, wz - 1, seed, sectorSize, contS, warpScale, warpAmp,
+                    out int nSecX, out int nSecZ, out int nLocX, out int nLocZ,
+                    out _, out _, out _, out _, out _, out BackroomsZoneProfile southZone);
+                if (southZone != zone)
+                {
+                    var southSpec = EvaluateRawLayout(wx, wz - 1, seed, sectorSize, nSecX, nSecZ, nLocX, nLocZ, southZone);
+                    var northSpec = EvaluateRawLayout(wx, wz + 1, seed, sectorSize, secX, secZ, localSecX, localSecZ + 1, zone);
+                    if (IsWalkableColumn(southSpec) && IsWalkableColumn(northSpec))
+                    {
+                        spec = BackroomsColumnSpec.Doorway(arrivalDoorH);
+                    }
+                }
+            }
+        }
+
+        bool isSpecial = false;
+        if (includeSpecialRooms && !isArrivalZone && TryEvaluateSpecialRoomAt(wx, wz, seed, out bool spWall, out bool spFloor, out bool spCorridor))
+        {
+            isSpecial = true;
+            if (spWall)
+            {
+                spec = BackroomsColumnSpec.FullWall;
+            }
+            else if (spCorridor)
+            {
+                spec = BackroomsColumnSpec.Corridor;
+            }
+            else if (spFloor)
             {
                 spec = BackroomsColumnSpec.Open;
             }
@@ -359,9 +413,62 @@ public class BackroomsGenerator : WorldGenerator
             isDoorway = isDoor,
             isCorridor = isCorridor,
             isArrivalRoom = isArrivalZone,
+            isSpecialRoom = isSpecial,
             continent = continent,
             zone = zone
         };
+    }
+
+    private static bool IsWalkableColumn(in BackroomsColumnSpec spec)
+    {
+        return spec.wallHeight == 0 || (spec.wallHeight == BackroomsColumnSpec.FullHeight && spec.wallBottomOffset >= 2);
+    }
+
+    private void EvaluateContinentAndZone(
+        int wx, int wz, int seed, int sectorSize, int contS, float warpScale, float warpAmp,
+        out int secX, out int secZ, out int localSecX, out int localSecZ,
+        out int contX, out int contZ, out int localContX, out int localContZ,
+        out BackroomsContinentProfile continent, out BackroomsZoneProfile zone)
+    {
+        secX = FloorDiv(wx, sectorSize);
+        secZ = FloorDiv(wz, sectorSize);
+        localSecX = Mod(wx, sectorSize);
+        localSecZ = Mod(wz, sectorSize);
+
+        int warpX = (int)((Mathf.PerlinNoise((wx + seed * 11) * warpScale + 123.4f, (wz + seed * 17) * warpScale + 567.8f) - 0.5f) * warpAmp);
+        int warpZ = (int)((Mathf.PerlinNoise((wx - seed * 23) * warpScale + 789.1f, (wz - seed * 29) * warpScale + 234.5f) - 0.5f) * warpAmp);
+
+        int contCoordX = wx + warpX;
+        int contCoordZ = wz + warpZ;
+        contX = FloorDiv(contCoordX, contS);
+        contZ = FloorDiv(contCoordZ, contS);
+        localContX = Mod(contCoordX, contS);
+        localContZ = Mod(contCoordZ, contS);
+
+        continent = PickContinent(seed, contX, contZ);
+        zone = PickZoneFromContinent(continent, seed, contX, contZ, secX, secZ);
+    }
+
+    private BackroomsColumnSpec EvaluateRawLayout(
+        int wx, int wz, int seed, int sectorSize, int secX, int secZ, int localSecX, int localSecZ,
+        BackroomsZoneProfile zone)
+    {
+        BackroomsLayoutStrategy strategy = (zone != null && zone.layout != null) ? zone.layout : _activeDefaultLayout;
+        if (strategy == null) return BackroomsColumnSpec.Open;
+
+        var ctx = new BackroomsLayoutContext
+        {
+            wx = wx,
+            wz = wz,
+            seed = seed,
+            sectorSize = sectorSize,
+            sectorX = secX,
+            sectorZ = secZ,
+            localX = localSecX,
+            localZ = localSecZ,
+            zone = zone
+        };
+        return strategy.Evaluate(ctx);
     }
 
     public override void Generate(VoxelChunkData data, VoxelWorldSettings settings, int seed)
@@ -372,16 +479,17 @@ public class BackroomsGenerator : WorldGenerator
         int originZ = data.WorldOriginZ;
         int width   = data.Width;
         int hFree   = Mathf.Clamp(freeHeight, 3, 6);
+        int hPlenum = Mathf.Clamp(plenumHeight, 1, 3);
 
-        // Vertical slice indices
+        // Vertical slice indices (default: Floor=0, Carpet=1, Air=2..5, Ceiling=6, Plenum=7, Roof=8)
         int yFloorBedrock = settings.WorldYToLocal(0);
         int yCarpet       = settings.WorldYToLocal(1);
         int yFirstAir     = settings.WorldYToLocal(2);
         int yLastAir      = settings.WorldYToLocal(1 + hFree);
         int yCeiling      = settings.WorldYToLocal(2 + hFree);
         int yPlenumStart  = settings.WorldYToLocal(3 + hFree);
-        int yPlenumEnd    = settings.WorldYToLocal(4 + hFree);
-        int yRoofBedrock  = settings.WorldYToLocal(5 + hFree);
+        int yPlenumEnd    = settings.WorldYToLocal(2 + hFree + hPlenum);
+        int yRoofBedrock  = settings.WorldYToLocal(3 + hFree + hPlenum);
 
         // ── Main Voxel Column Loop ───────────────────────────────────────────
         for (int lx = 0; lx < width; lx++)
@@ -437,7 +545,7 @@ public class BackroomsGenerator : WorldGenerator
                 {
                     if (cell.isLight)
                     {
-                        mainCeilingBlock = _lightId;
+                        mainCeilingBlock = cell.zone != null ? cell.zone.GetEffectiveLight(_lightId) : _lightId;
                     }
                     else if (!cell.isArrivalRoom)
                     {
@@ -488,39 +596,87 @@ public class BackroomsGenerator : WorldGenerator
     {
         if (specialRooms == null || specialRooms.Count == 0 || specialRoomChance <= 0f) return;
 
-        const int maxRoomSize = 32;
         int regSize = Mathf.Max(32, specialRoomRegionSize);
+        int searchPad = regSize;
 
-        int minRegX = FloorDiv(originX - maxRoomSize, regSize);
-        int maxRegX = FloorDiv(originX + width + maxRoomSize, regSize);
-        int minRegZ = FloorDiv(originZ - maxRoomSize, regSize);
-        int maxRegZ = FloorDiv(originZ + width + maxRoomSize, regSize);
+        int minRegX = FloorDiv(originX - searchPad, regSize);
+        int maxRegX = FloorDiv(originX + width + searchPad, regSize);
+        int minRegZ = FloorDiv(originZ - searchPad, regSize);
+        int maxRegZ = FloorDiv(originZ + width + searchPad, regSize);
 
         for (int rx = minRegX; rx <= maxRegX; rx++)
         {
             for (int rz = minRegZ; rz <= maxRegZ; rz++)
             {
-                if (rx == 0 && rz == 0) continue;
+                if (!TryGetSpecialRoomForRegion(seed, rx, rz, regSize, out BackroomsFeatureRoom room, out int roomWorldX, out int roomWorldZ))
+                    continue;
 
-                int regHash = DeterministicRng.Hash(seed, rx, rz, 77777);
-                float roll = ((regHash & 0xFFFF) / 65536f);
-                if (roll >= specialRoomChance) continue;
-
-                BackroomsFeatureRoom room = PickSpecialRoom(seed, rx, rz);
-                if (room == null) continue;
-
-                int maxOffX = Mathf.Max(4, regSize - room.width - 4);
-                int maxOffZ = Mathf.Max(4, regSize - room.length - 4);
-
-                int ox = 4 + (DeterministicRng.Hash(seed, rx, rz, 11111) & 0x7FFF) % maxOffX;
-                int oz = 4 + (DeterministicRng.Hash(seed, rx, rz, 22222) & 0x7FFF) % maxOffZ;
-
-                int roomWorldX = rx * regSize + ox;
-                int roomWorldZ = rz * regSize + oz;
-
-                room.Stamp(data, roomWorldX, roomWorldZ, carpetLocalY, hFree);
+                room.Stamp(data, roomWorldX, roomWorldZ, carpetLocalY, hFree, _carpetId, _ceilingId, _lightId, _wallpaperId, _bedrockId);
             }
         }
+    }
+
+    private bool TryEvaluateSpecialRoomAt(int wx, int wz, int seed, out bool isWall, out bool isFloor, out bool isCorridor)
+    {
+        isWall = false;
+        isFloor = false;
+        isCorridor = false;
+
+        if (specialRooms == null || specialRooms.Count == 0 || specialRoomChance <= 0f) return false;
+
+        int regSize = Mathf.Max(32, specialRoomRegionSize);
+        int baseRx = FloorDiv(wx, regSize);
+        int baseRz = FloorDiv(wz, regSize);
+
+        for (int dx = -1; dx <= 1; dx++)
+        {
+            for (int dz = -1; dz <= 1; dz++)
+            {
+                if (!TryGetSpecialRoomForRegion(seed, baseRx + dx, baseRz + dz, regSize, out BackroomsFeatureRoom room, out int rwx, out int rwz))
+                    continue;
+
+                if (room.TryEvaluateMapCell(rwx, rwz, wx, wz, out isWall, out isFloor, out isCorridor))
+                    return true;
+            }
+        }
+
+        return false;
+    }
+
+    public bool TryGetSpecialRoomForRegion(int seed, int rx, int rz, int regSize, out BackroomsFeatureRoom room, out int roomWorldX, out int roomWorldZ)
+    {
+        room = null;
+        roomWorldX = 0;
+        roomWorldZ = 0;
+
+        if (rx == 0 && rz == 0) return false;
+
+        int regHash = DeterministicRng.Hash(seed, rx, rz, 77777);
+        float roll = ((regHash & 0xFFFF) / 65536f);
+        if (roll >= specialRoomChance) return false;
+
+        room = PickSpecialRoom(seed, rx, rz);
+        if (room == null) return false;
+
+        int maxOffX = Mathf.Max(4, regSize - room.width - 4);
+        int maxOffZ = Mathf.Max(4, regSize - room.length - 4);
+
+        int ox = 4 + (DeterministicRng.Hash(seed, rx, rz, 11111) & 0x7FFF) % maxOffX;
+        int oz = 4 + (DeterministicRng.Hash(seed, rx, rz, 22222) & 0x7FFF) % maxOffZ;
+
+        roomWorldX = rx * regSize + ox;
+        roomWorldZ = rz * regSize + oz;
+
+        // Guard against any overlap with the Arrival Room [0..6, 0..6]
+        int corrPad = room.carveAccessCorridors ? room.accessCorridorLength : 0;
+        int totalMinX = roomWorldX - 2;
+        int totalMaxX = roomWorldX + room.width + 2;
+        int totalMinZ = roomWorldZ - corrPad - 2;
+        int totalMaxZ = roomWorldZ + room.length + corrPad + 2;
+        if (totalMaxX >= -2 && totalMinX <= 8 && totalMaxZ >= -2 && totalMinZ <= 8)
+            return false;
+
+        return true;
     }
 
     public BackroomsContinentProfile GetContinentAt(int wx, int wz, int seed)
@@ -539,11 +695,13 @@ public class BackroomsGenerator : WorldGenerator
 
     public BackroomsZoneProfile GetZoneAt(int wx, int wz, int seed)
     {
-        var continent = GetContinentAt(wx, wz, seed);
         int sectorSize = Mathf.Max(24, macroSectorSize);
-        int secX = FloorDiv(wx, sectorSize);
-        int secZ = FloorDiv(wz, sectorSize);
-        return PickZoneFromContinent(continent, seed, 0, 0, secX, secZ);
+        int contS = Mathf.Max(128, continentSize);
+        float warpScale = Mathf.Clamp(continentalWarpScale, 0.001f, 0.03f);
+        float warpAmp = Mathf.Max(0f, continentalWarpAmplitude);
+        EvaluateContinentAndZone(wx, wz, seed, sectorSize, contS, warpScale, warpAmp,
+            out _, out _, out _, out _, out _, out _, out _, out _, out _, out BackroomsZoneProfile zone);
+        return zone;
     }
 
     private BackroomsContinentProfile PickContinent(int seed, int contX, int contZ)

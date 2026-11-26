@@ -66,7 +66,9 @@ public class VoxelMapController : MonoBehaviour
     private static readonly Color32 ColCorridorFloor = new Color32(215, 198, 115, 255); // Warm carpet
     private static readonly Color32 ColRoomFloor     = new Color32(195, 180, 105, 255); // Room interior carpet
     private static readonly Color32 ColSolidWall     = new Color32(48, 42, 28, 255);    // Dark wallpaper wall
+    private static readonly Color32 ColHalfWall      = new Color32(165, 130, 65, 255);  // Low counter / half-wall
     private static readonly Color32 ColDoorway       = new Color32(255, 160, 40, 255);  // Amber door marker
+    private static readonly Color32 ColSpecialRoom   = new Color32(130, 195, 210, 255); // Unique landmark floor
     private static readonly Color32 ColContinentWall = new Color32(30, 32, 38, 255);    // Metallic perimeter bulkhead
     private static readonly Color32 ColGateway       = new Color32(0, 230, 255, 255);   // Cyan transit gateway
     private static readonly Color32 ColLight         = new Color32(255, 255, 240, 255); // Fluorescent troffer
@@ -191,8 +193,18 @@ public class VoxelMapController : MonoBehaviour
         var player = GetPlayer();
         if (player == null || _playerArrow == null) return;
 
-        // Rotate arrow to match player yaw (UI rotation in Z axis)
-        float yaw = player.eulerAngles.y;
+        // PlayerController rotates its child cameraTransform rather than the root Transform
+        Transform lookTr = null;
+        if (WorldRaycaster.Instance != null && WorldRaycaster.Instance.PlayerCamera != null)
+            lookTr = WorldRaycaster.Instance.PlayerCamera.transform;
+        else
+        {
+            var cam = player.GetComponentInChildren<Camera>();
+            lookTr = cam != null ? cam.transform : (Camera.main != null ? Camera.main.transform : player);
+        }
+
+        // Rotate arrow to match look yaw (UI rotation in Z axis)
+        float yaw = lookTr.eulerAngles.y;
         _playerArrow.localRotation = Quaternion.Euler(0f, 0f, -yaw);
 
         // Update coordinates readout
@@ -279,7 +291,7 @@ public class VoxelMapController : MonoBehaviour
 
     private Color32 SampleBackroomsPixel(BackroomsGenerator gen, VoxelWorldManager vwm, int wx, int wz, int seed)
     {
-        var cell = gen.EvaluateCell(wx, wz, seed);
+        var cell = gen.EvaluateCell(wx, wz, seed, includeSpecialRooms: true);
 
         if (cell.isSolidWall)
             return ColSolidWall;
@@ -291,7 +303,10 @@ public class VoxelMapController : MonoBehaviour
             return ColLight;
 
         if (cell.spec.wallHeight > 0 && cell.spec.wallIsHalf)
-            return ColDoorway;
+            return ColHalfWall;
+
+        if (cell.isSpecialRoom)
+            return cell.isCorridor ? ColCorridorFloor : ColSpecialRoom;
 
         if (cell.isCorridor)
             return ColCorridorFloor;

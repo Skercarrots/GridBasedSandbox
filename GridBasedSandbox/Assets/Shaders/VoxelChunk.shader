@@ -34,6 +34,8 @@ Shader "Universal Render Pipeline/Voxel/Chunk"
 
             #pragma multi_compile _ _MAIN_LIGHT_SHADOWS _MAIN_LIGHT_SHADOWS_CASCADE
             #pragma multi_compile _ _SHADOWS_SOFT
+            #pragma multi_compile _ _ADDITIONAL_LIGHTS_VERTEX _ADDITIONAL_LIGHTS
+            #pragma multi_compile_fragment _ _ADDITIONAL_LIGHT_SHADOWS
             #pragma multi_compile_fog
 
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
@@ -44,6 +46,7 @@ Shader "Universal Render Pipeline/Voxel/Chunk"
                 float4 positionOS   : POSITION;
                 float3 normalOS     : NORMAL;
                 float2 uv           : TEXCOORD0;
+                float4 lightInfo    : TEXCOORD1;
                 float4 color        : COLOR;
             };
 
@@ -53,12 +56,18 @@ Shader "Universal Render Pipeline/Voxel/Chunk"
                 float3 positionWS   : TEXCOORD1;
                 float3 normalWS     : NORMAL;
                 float2 uv           : TEXCOORD0;
+                float4 lightInfo    : TEXCOORD2;
                 float4 color        : COLOR;
                 float fogFactor     : TEXCOORD3;
             };
 
             TEXTURE2D(_BaseMap);
             SAMPLER(sampler_BaseMap);
+
+            float _VoxelBlockLightDim;
+            float _VoxelDisableMainLight;
+            float _VoxelBlockLightIntensity;
+            float4 _VoxelLightTint;
 
             CBUFFER_START(UnityPerMaterial)
                 float4 _BaseMap_ST;
@@ -77,6 +86,7 @@ Shader "Universal Render Pipeline/Voxel/Chunk"
                 output.positionWS = vertexInputs.positionWS;
                 output.normalWS = normalInputs.normalWS;
                 output.uv = TRANSFORM_TEX(input.uv, _BaseMap);
+                output.lightInfo = input.lightInfo;
                 output.color = input.color;
                 output.fogFactor = ComputeFogFactor(vertexInputs.positionCS.z);
 
@@ -88,11 +98,23 @@ Shader "Universal Render Pipeline/Voxel/Chunk"
                 half4 texColor = SAMPLE_TEXTURE2D(_BaseMap, sampler_BaseMap, input.uv);
 
                 // CRITICAL: Always multiply by vertex color.
-                // For textured blocks (grass, stone, sand, dirt), vertex color is (1, 1, 1, 1).
-                // For placeholder blocks (logs, leaves, ores with no texture), vertex color is
-                // the block's placeholderColor (brown for logs, green for leaves) and the atlas
-                // tile is pure white (3, 3), resulting in the proper colored block!
                 half4 albedo = texColor * _BaseColor * input.color;
+                half blockLightScale = saturate(1.0h - (half)_VoxelBlockLightDim);
+                half lightIntensity = (_VoxelBlockLightIntensity <= 0.001) ? 1.0h : (half)_VoxelBlockLightIntensity;
+                half3 lightTint = (_VoxelLightTint.a <= 0.001) ? half3(1.0h, 1.0h, 1.0h) : (half3)_VoxelLightTint.rgb;
+                half mainLightMask = saturate(1.0h - (half)_VoxelDisableMainLight);
+
+                // Emissive self-lit block (a > 1.5, e.g. fluorescent troffers & red hazard lights)
+                if (input.lightInfo.a > 1.5h)
+                {
+                    half3 emissiveCol = albedo.rgb * lightTint * max(0.35h, 1.15h * blockLightScale);
+                    emissiveCol = MixFog(emissiveCol, input.fogFactor);
+                    return half4(emissiveCol, albedo.a);
+                }
+
+                // UV1.a holds directional face shade * vertex AO (fallback 1.0 if unset)
+                half shade = (input.lightInfo.a <= 0.001h) ? 1.0h : input.lightInfo.a;
+                half3 normalWS = normalize(input.normalWS);
 
                 #if defined(_MAIN_LIGHT_SHADOWS) || defined(_MAIN_LIGHT_SHADOWS_CASCADE)
                 float4 shadowCoord = TransformWorldToShadowCoord(input.positionWS);
@@ -101,9 +123,22 @@ Shader "Universal Render Pipeline/Voxel/Chunk"
                 Light mainLight = GetMainLight();
                 #endif
 
-                half NdotL = saturate(dot(input.normalWS, mainLight.direction));
-                half3 ambient = SampleSH(input.normalWS);
-                half3 lighting = ambient + mainLight.color * (NdotL * mainLight.shadowAttenuation);
+                half NdotL = saturate(dot(normalWS, mainLight.direction));
+                half3 ambient = SampleSH(normalWS) * shade;
+                half3 mainContrib = mainLight.color * (NdotL * mainLight.shadowAttenuation * shade * mainLightMask);
+                half3 blockLight = input.lightInfo.rgb * lightTint * (shade * blockLightScale * lightIntensity);
+
+                half3 lighting = ambient + mainContrib + blockLight;
+
+                #if defined(_ADDITIONAL_LIGHTS)
+                uint pixelLightCount = GetAdditionalLightsCount();
+                for (uint li = 0u; li < pixelLightCount; ++li)
+                {
+                    Light addLight = GetAdditionalLight(li, input.positionWS);
+                    half addNdotL = saturate(dot(normalWS, addLight.direction));
+                    lighting += addLight.color * (addNdotL * addLight.distanceAttenuation * addLight.shadowAttenuation * shade);
+                }
+                #endif
 
                 half3 finalColor = albedo.rgb * lighting;
                 finalColor = MixFog(finalColor, input.fogFactor);

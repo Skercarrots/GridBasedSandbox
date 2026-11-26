@@ -35,6 +35,18 @@ public class VoxelBlockType : ScriptableObject
     [Tooltip("If true, this block cannot be broken by the player or robots (e.g. Bedrock).")]
     public bool isUnbreakable = false;
 
+    // ── Lighting ──────────────────────────────────────────────────────────────
+    [Header("Lighting")]
+    [Tooltip("If true, this block renders self-lit (emissive) regardless of surrounding shadows.")]
+    public bool isEmissive = false;
+
+    [Tooltip("Light intensity emitted into neighboring air blocks (0 = none, 15 = max brightness).")]
+    [Range(0, 15)]
+    public byte lightEmission = 0;
+
+    [Tooltip("Color tint of light emitted into surrounding voxels (used when lightEmission > 0).")]
+    public Color lightColor = new Color(1f, 0.96f, 0.84f, 1f);
+
     // ── Placeholder rendering ────────────────────────────────────────────────
     [Header("Placeholder")]
     [Tooltip("Color used for placeholder rendering when no atlas tile is assigned. " +
@@ -97,7 +109,18 @@ public class VoxelBlockType : ScriptableObject
     /// Placeholder blocks always return <see cref="PlaceholderTile"/>.</summary>
     public Vector2Int GetTileForFace(int faceIndex)
     {
-        if (IsPlaceholder) return PlaceholderTile;
+        return GetTileForFace(faceIndex, 4);
+    }
+
+    /// <summary>Returns the resolved tile for a given face index and atlas size.
+    /// Placeholder blocks resolve to the bottom-right tile (atlasSize - 1, atlasSize - 1).</summary>
+    public Vector2Int GetTileForFace(int faceIndex, int atlasSize)
+    {
+        if (IsPlaceholder)
+        {
+            int maxIdx = Mathf.Max(0, atlasSize - 1);
+            return new Vector2Int(maxIdx, maxIdx);
+        }
 
         Vector2Int candidate = faceIndex switch
         {

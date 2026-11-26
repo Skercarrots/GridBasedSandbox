@@ -43,7 +43,7 @@ public class BackroomsContinentProfile : ScriptableObject
     [System.NonSerialized] private byte _cachedBorderWallId;
     [System.NonSerialized] private bool _idsCached;
 
-    public void Prepare(byte defaultCarpet, byte defaultWallpaper, byte defaultCeiling)
+    public void Prepare(byte defaultCarpet, byte defaultWallpaper, byte defaultCeiling, byte defaultLight = 23)
     {
         _cachedBorderWallId = borderWallBlock != null ? borderWallBlock.blockId : defaultWallpaper;
         _idsCached = true;
@@ -54,7 +54,7 @@ public class BackroomsContinentProfile : ScriptableObject
             {
                 if (allowedZones[i] != null)
                 {
-                    allowedZones[i].CacheIds(defaultCarpet, defaultWallpaper, defaultCeiling);
+                    allowedZones[i].CacheIds(defaultCarpet, defaultWallpaper, defaultCeiling, defaultLight);
                     if (allowedZones[i].layout != null)
                         allowedZones[i].layout.Prepare();
                 }
