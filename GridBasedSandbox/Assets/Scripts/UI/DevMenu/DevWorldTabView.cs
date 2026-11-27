@@ -4,104 +4,108 @@ using TMPro;
 using UnityEngine;
 
 /// <summary>
-/// World diagnostics, rendering commands, and dimension atmosphere controls tab.
+/// Minimalist World & Atmosphere tab using unified UIRowWidgets and zero-alloc telemetry.
 /// </summary>
 public class DevWorldTabView : MonoBehaviour
 {
-    [Header("Theme")]
-    [SerializeField] private UITheme theme;
-
-    [Header("Diagnostics & World Commands")]
+    [Header("Telemetry")]
     [SerializeField] private TMP_Text diagnosticsText;
-    [SerializeField] private UIButtonWidget rebuildChunksBtn;
-    [SerializeField] private UIButtonWidget debugOresBtn;
-    [SerializeField] private UIButtonWidget viewDistMinusBtn;
-    [SerializeField] private UIButtonWidget viewDistPlusBtn;
-    [SerializeField] private UIButtonWidget toggleHudBtn;
-    [SerializeField] private UIButtonWidget toggleIdeBtn;
-    [SerializeField] private UIToggleWidget blockBreakingToggle;
 
-    [Header("Atmosphere & Lighting")]
-    [SerializeField] private TMP_Text atmosphereReadoutText;
-    [SerializeField] private UIButtonWidget tempCoolBtn;
-    [SerializeField] private UIButtonWidget tempNeutralBtn;
-    [SerializeField] private UIButtonWidget tempWarmBtn;
-    [SerializeField] private UIButtonWidget tempAmberBtn;
-    [SerializeField] private UIButtonWidget tempMinusBtn;
-    [SerializeField] private UIButtonWidget tempPlusBtn;
-    [SerializeField] private UIButtonWidget lightMinusBtn;
-    [SerializeField] private UIButtonWidget lightPlusBtn;
-    [SerializeField] private UIButtonWidget ambMinusBtn;
-    [SerializeField] private UIButtonWidget ambPlusBtn;
-    [SerializeField] private UIButtonWidget fogCloserBtn;
-    [SerializeField] private UIButtonWidget fogFartherBtn;
-    [SerializeField] private UIButtonWidget resetAtmosBtn;
+    [Header("World Rows")]
+    [SerializeField] private UIRowWidget viewDistRow;
+    [SerializeField] private UIRowWidget blockBreakingRow;
+    [SerializeField] private UIRowWidget debugOresRow;
+    [SerializeField] private UIRowWidget rebuildChunksRow;
 
-    private readonly StringBuilder _diagSb = new StringBuilder(512);
+    [Header("Atmosphere Rows")]
+    [SerializeField] private UIRowWidget colorTempRow;
+    [SerializeField] private UIRowWidget lightIntensityRow;
+    [SerializeField] private UIRowWidget ambientRow;
+    [SerializeField] private UIRowWidget fogDistRow;
+    [SerializeField] private UIRowWidget resetAtmosRow;
+
+    private readonly UIFocusGroup _focusGroup = new();
+    private readonly StringBuilder _diagSb = new(128);
+    private readonly StringBuilder _valSb = new(32);
     private Action<string> _statusReporter;
 
     public void Initialize(Action<string> statusReporter)
     {
         _statusReporter = statusReporter;
 
-        rebuildChunksBtn?.BindClick(RebuildActiveChunks);
-        debugOresBtn?.BindClick(ToggleDebugOres);
-        viewDistMinusBtn?.BindClick(() => AdjustViewDistance(-1));
-        viewDistPlusBtn?.BindClick(() => AdjustViewDistance(+1));
-        toggleHudBtn?.BindClick(() => VoxelDebugHUD.Instance?.Toggle());
-        toggleIdeBtn?.BindClick(() => InGameIDEController.Instance?.ToggleIDE());
-        blockBreakingToggle?.BindClick(ToggleDimensionBlockBreaking);
+        viewDistRow?.ConfigureChoice("View Distance", AdjustViewDistance, () => AdjustViewDistance(+1));
+        blockBreakingRow?.ConfigureToggle("Block Breaking", ToggleDimensionBlockBreaking);
+        debugOresRow?.ConfigureToggle("Debug Ores", ToggleDebugOres);
+        rebuildChunksRow?.ConfigureAction("Rebuild Chunks", null, RebuildActiveChunks);
 
-        tempCoolBtn?.BindClick(() => SetEnvironmentTemperature(-0.55f));
-        tempNeutralBtn?.BindClick(() => SetEnvironmentTemperature(0f));
-        tempWarmBtn?.BindClick(() => SetEnvironmentTemperature(0.20f));
-        tempAmberBtn?.BindClick(() => SetEnvironmentTemperature(0.60f));
-        tempMinusBtn?.BindClick(() => AdjustEnvironmentTemperature(-0.15f));
-        tempPlusBtn?.BindClick(() => AdjustEnvironmentTemperature(+0.15f));
-        lightMinusBtn?.BindClick(() => AdjustVoxelLightIntensity(-0.15f));
-        lightPlusBtn?.BindClick(() => AdjustVoxelLightIntensity(+0.15f));
-        ambMinusBtn?.BindClick(() => AdjustAmbientMultiplier(-0.15f));
-        ambPlusBtn?.BindClick(() => AdjustAmbientMultiplier(+0.15f));
-        fogCloserBtn?.BindClick(() => AdjustFogFraction(-0.08f));
-        fogFartherBtn?.BindClick(() => AdjustFogFraction(+0.08f));
-        resetAtmosBtn?.BindClick(ResetActiveAtmosphereDefaults);
+        colorTempRow?.ConfigureChoice("Color Temp", dir => AdjustEnvironmentTemperature(dir * 0.15f), () => AdjustEnvironmentTemperature(0.15f));
+        lightIntensityRow?.ConfigureChoice("Light Intensity", dir => AdjustVoxelLightIntensity(dir * 0.15f), () => AdjustVoxelLightIntensity(0.15f));
+        ambientRow?.ConfigureChoice("Ambient", dir => AdjustAmbientMultiplier(dir * 0.15f), () => AdjustAmbientMultiplier(0.15f));
+        fogDistRow?.ConfigureChoice("Fog Distance", dir => AdjustFogFraction(dir * 0.08f), () => AdjustFogFraction(0.08f));
+        resetAtmosRow?.ConfigureAction("Reset Atmosphere", null, ResetActiveAtmosphereDefaults);
+
+        _focusGroup.SetLayout(UIFocusGroup.Orientation.Vertical);
+        _focusGroup.AddItem(viewDistRow != null ? viewDistRow.Focusable : null);
+        _focusGroup.AddItem(blockBreakingRow != null ? blockBreakingRow.Focusable : null);
+        _focusGroup.AddItem(debugOresRow != null ? debugOresRow.Focusable : null);
+        _focusGroup.AddItem(rebuildChunksRow != null ? rebuildChunksRow.Focusable : null);
+        _focusGroup.AddItem(colorTempRow != null ? colorTempRow.Focusable : null);
+        _focusGroup.AddItem(lightIntensityRow != null ? lightIntensityRow.Focusable : null);
+        _focusGroup.AddItem(ambientRow != null ? ambientRow.Focusable : null);
+        _focusGroup.AddItem(fogDistRow != null ? fogDistRow.Focusable : null);
+        _focusGroup.AddItem(resetAtmosRow != null ? resetAtmosRow.Focusable : null);
 
         RefreshStats();
+    }
+
+    public void OnTabActivated()
+    {
+        RefreshStats();
+        _focusGroup.ResetInputState();
+        _focusGroup.FocusIndex(0, scrollToView: false);
+    }
+
+    public void TickInput()
+    {
+        _focusGroup.Tick();
     }
 
     public void RefreshStats()
     {
         var wm = VoxelWorldManager.Instance;
+
         if (diagnosticsText != null)
         {
             _diagSb.Clear();
-            _diagSb.Append("<color=#38BDF8><b>Voxel World Engine</b></color>\n");
             if (wm != null)
             {
-                _diagSb.Append("• <color=#94A3B8>Seed:</color> <color=#F1F5F9>").Append(wm.Seed).Append("</color>\n");
-                _diagSb.Append("• <color=#94A3B8>Active Chunks:</color> <color=#22C55E>").Append(wm.ActiveChunkCount).Append("</color>\n");
-                _diagSb.Append("• <color=#94A3B8>Cached Chunks:</color> <color=#F1F5F9>").Append(wm.CachedChunkCount).Append("</color>\n");
-                _diagSb.Append("• <color=#94A3B8>Rebuild Queue:</color> <color=#FBBF24>").Append(wm.RebuildQueueCount).Append("</color>\n");
-                if (wm.Settings != null)
-                {
-                    _diagSb.Append("• <color=#94A3B8>View Distance:</color> <color=#22C55E>").Append(wm.Settings.viewDistanceInChunks).Append(" chunks</color>\n");
-                    _diagSb.Append("• <color=#94A3B8>Debug Ores Only:</color> ").Append(wm.Settings.debugOresOnly ? "<color=#22C55E>ON</color>" : "<color=#EF4444>OFF</color>").Append('\n');
-                }
-                var dimProf = wm.CurrentDimensionProfile;
-                if (dimProf != null)
-                {
-                    _diagSb.Append("• <color=#94A3B8>Block Breaking:</color> ").Append(dimProf.allowBlockBreaking ? "<color=#22C55E>ON</color>" : "<color=#EF4444>LOCKED</color>").Append('\n');
-                }
+                _diagSb.Append("Seed ").Append(wm.Seed)
+                       .Append("   ·   ").Append(wm.ActiveChunkCount).Append(" active")
+                       .Append("   ·   ").Append(wm.RebuildQueueCount).Append(" queued");
             }
             else
             {
-                _diagSb.Append("<color=#EF4444>VoxelWorldManager not found in scene</color>\n");
+                _diagSb.Append("World manager unavailable");
             }
             diagnosticsText.SetText(_diagSb);
         }
 
-        RefreshBlockBreakingButton();
-        RefreshAtmosphereReadout();
+        if (viewDistRow != null)
+        {
+            int vd = wm != null && wm.Settings != null ? wm.Settings.viewDistanceInChunks : 8;
+            _valSb.Clear();
+            _valSb.Append(vd).Append(" chunks");
+            viewDistRow.SetChoiceText(_valSb);
+        }
+
+        if (debugOresRow != null)
+        {
+            bool ores = wm != null && wm.Settings != null && wm.Settings.debugOresOnly;
+            debugOresRow.SetToggleVisual(ores, "On", "Off");
+        }
+
+        RefreshBlockBreakingRow();
+        RefreshAtmosphereRows();
     }
 
     public void RebuildActiveChunks()
@@ -115,6 +119,8 @@ public class DevWorldTabView : MonoBehaviour
             if (c.gameObject.activeInHierarchy && c.Data != null)
                 wm.EnqueueRebuild(c.Data.ChunkCoord);
         }
+
+        _statusReporter?.Invoke("Queued active chunks for rebuild");
     }
 
     public void ToggleDebugOres()
@@ -146,27 +152,21 @@ public class DevWorldTabView : MonoBehaviour
         if (profile == null) return;
 
         profile.allowBlockBreaking = !profile.allowBlockBreaking;
-        RefreshBlockBreakingButton();
+        RefreshBlockBreakingRow();
 
         _statusReporter?.Invoke(profile.allowBlockBreaking
-            ? $"<color=#22C55E>Block Breaking ON in {profile.dimensionName}</color>"
-            : $"<color=#EF4444>Block Breaking LOCKED in {profile.dimensionName}</color>");
+            ? $"Block Breaking: On ({profile.dimensionName})"
+            : $"Block Breaking: Locked ({profile.dimensionName})");
     }
 
-    private void RefreshBlockBreakingButton()
+    private void RefreshBlockBreakingRow()
     {
-        if (blockBreakingToggle == null) return;
+        if (blockBreakingRow == null) return;
         var wm = VoxelWorldManager.Instance;
         var profile = wm != null ? wm.CurrentDimensionProfile : (DimensionManager.Instance != null ? DimensionManager.Instance.CurrentDimension : null);
         bool allowed = profile == null || profile.allowBlockBreaking;
 
-        Color onBg = theme != null ? theme.buttonBg : new Color(0.12f, 0.15f, 0.21f, 1f);
-        Color offBg = new Color(0.24f, 0.10f, 0.12f, 1f);
-        blockBreakingToggle.SetVisualState(
-            allowed,
-            "<color=#22C55E><b>Block Breaking: ON</b></color>",
-            "<color=#EF4444><b>Block Breaking: OFF (Locked)</b></color>",
-            onBg, offBg, Color.white, Color.white);
+        blockBreakingRow.SetToggleVisual(allowed, "On", "Locked", isDangerWhenOff: true);
     }
 
     private static DimensionEnvironmentProfile GetActiveEnvironmentProfile()
@@ -178,20 +178,13 @@ public class DevWorldTabView : MonoBehaviour
         return wm != null && wm.CurrentDimensionProfile != null ? wm.CurrentDimensionProfile.environmentProfile : null;
     }
 
-    public void SetEnvironmentTemperature(float temp)
-    {
-        var prof = GetActiveEnvironmentProfile();
-        if (prof == null) return;
-        prof.colorTemperature = Mathf.Clamp(temp, -1f, 1f);
-        DimensionEnvironmentController.Instance?.RefreshActiveEnvironment();
-        RefreshAtmosphereReadout();
-    }
-
     public void AdjustEnvironmentTemperature(float delta)
     {
         var prof = GetActiveEnvironmentProfile();
         if (prof == null) return;
-        SetEnvironmentTemperature(prof.colorTemperature + delta);
+        prof.colorTemperature = Mathf.Clamp(prof.colorTemperature + delta, -1f, 1f);
+        DimensionEnvironmentController.Instance?.RefreshActiveEnvironment();
+        RefreshAtmosphereRows();
     }
 
     public void AdjustVoxelLightIntensity(float delta)
@@ -200,7 +193,7 @@ public class DevWorldTabView : MonoBehaviour
         if (prof == null) return;
         prof.voxelLightIntensity = Mathf.Clamp(prof.voxelLightIntensity + delta, 0.2f, 2.0f);
         DimensionEnvironmentController.Instance?.RefreshActiveEnvironment();
-        RefreshAtmosphereReadout();
+        RefreshAtmosphereRows();
     }
 
     public void AdjustAmbientMultiplier(float delta)
@@ -209,7 +202,7 @@ public class DevWorldTabView : MonoBehaviour
         if (prof == null) return;
         prof.ambientMultiplier = Mathf.Clamp(prof.ambientMultiplier + delta, 0.1f, 2.5f);
         DimensionEnvironmentController.Instance?.RefreshActiveEnvironment();
-        RefreshAtmosphereReadout();
+        RefreshAtmosphereRows();
     }
 
     public void AdjustFogFraction(float delta)
@@ -218,7 +211,7 @@ public class DevWorldTabView : MonoBehaviour
         if (prof == null) return;
         prof.fogEndViewDistanceFraction = Mathf.Clamp(prof.fogEndViewDistanceFraction + delta, 0.35f, 0.90f);
         DimensionEnvironmentController.Instance?.RefreshActiveEnvironment();
-        RefreshAtmosphereReadout();
+        RefreshAtmosphereRows();
     }
 
     public void ResetActiveAtmosphereDefaults()
@@ -230,23 +223,54 @@ public class DevWorldTabView : MonoBehaviour
         prof.ambientMultiplier = 1.0f;
         prof.fogEndViewDistanceFraction = 0.72f;
         DimensionEnvironmentController.Instance?.RefreshActiveEnvironment();
-        RefreshAtmosphereReadout();
+        RefreshAtmosphereRows();
+        _statusReporter?.Invoke("Atmosphere reset to defaults");
     }
 
-    private void RefreshAtmosphereReadout()
+    private void RefreshAtmosphereRows()
     {
-        if (atmosphereReadoutText == null) return;
         var prof = GetActiveEnvironmentProfile();
         if (prof == null)
         {
-            atmosphereReadoutText.text = "<color=#64748B>No active DimensionEnvironmentProfile</color>";
+            colorTempRow?.SetChoiceText("--");
+            lightIntensityRow?.SetChoiceText("--");
+            ambientRow?.SetChoiceText("--");
+            fogDistRow?.SetChoiceText("--");
             return;
         }
-        atmosphereReadoutText.text =
-            $"<color=#38BDF8><b>Atmosphere:</b></color> " +
-            $"<color=#94A3B8>Temp</color> <color=#FBBF24>{prof.colorTemperature:+0.00;-0.00;0.00}</color>  " +
-            $"<color=#94A3B8>Light</color> <color=#22C55E>{prof.voxelLightIntensity:F2}x</color>  " +
-            $"<color=#94A3B8>Amb</color> <color=#F1F5F9>{prof.ambientMultiplier:F2}x</color>  " +
-            $"<color=#94A3B8>Fog</color> <color=#CBD5E1>{prof.fogEndViewDistanceFraction * 100f:F0}%</color>";
+
+        if (colorTempRow != null)
+        {
+            _valSb.Clear();
+            UIStringFormat.AppendFixed2(_valSb, prof.colorTemperature, showPlus: true);
+            string tag = prof.colorTemperature <= -0.3f ? " Cool"
+                : (prof.colorTemperature < 0.1f ? " Neutral"
+                : (prof.colorTemperature <= 0.4f ? " Warm" : " Amber"));
+            _valSb.Append(tag);
+            colorTempRow.SetChoiceText(_valSb);
+        }
+
+        if (lightIntensityRow != null)
+        {
+            _valSb.Clear();
+            UIStringFormat.AppendFixed2(_valSb, prof.voxelLightIntensity);
+            _valSb.Append('x');
+            lightIntensityRow.SetChoiceText(_valSb);
+        }
+
+        if (ambientRow != null)
+        {
+            _valSb.Clear();
+            UIStringFormat.AppendFixed2(_valSb, prof.ambientMultiplier);
+            _valSb.Append('x');
+            ambientRow.SetChoiceText(_valSb);
+        }
+
+        if (fogDistRow != null)
+        {
+            _valSb.Clear();
+            _valSb.Append(Mathf.RoundToInt(prof.fogEndViewDistanceFraction * 100f)).Append('%');
+            fogDistRow.SetChoiceText(_valSb);
+        }
     }
 }

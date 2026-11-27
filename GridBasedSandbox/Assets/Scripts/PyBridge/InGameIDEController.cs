@@ -1,48 +1,38 @@
-using System;
-using System.Collections.Generic;
+using System.Text;
 using TMPro;
 using UnityEngine;
 using UnityEngine.EventSystems;
+using UnityEngine.UI;
 using UIButton = UnityEngine.UI.Button;
 
 /// <summary>
-/// Modular, prefab-driven In-Game Python IDE Controller.
-/// Uses pooled tab buttons and file items (no Destroy/Instantiate churn on edits),
-/// UIDraggableWindow for event-driven dragging, and clean UIWindow visibility management.
+/// Minimalist, single-script In-Game Python IDE Controller.
+/// Operates cleanly on main.py with two-mode keyboard navigation:
+/// Edit Mode (typing) <-> Action Bar Mode (Esc once -> Left/Right + Enter, Esc again -> Close).
 /// </summary>
 public class InGameIDEController : UIWindow
 {
     public static InGameIDEController Instance { get; private set; }
 
-    [Serializable]
-    public class ScriptTab
-    {
-        public string fileName;
-        public string content;
-        public bool isDirty;
-    }
-
-    public enum WindowMode { Normal, Maximized, Minimized }
+    private const string ScriptFileName = "main.py";
+    private const string EditModeHint = "F5 Run   F6 Stop   Ctrl+S Save   Ctrl+` Output   Esc Action Bar";
+    private const string ActionBarHint = "Left/Right Select   Enter Activate   Down Edit Code   Esc Close";
 
     [Header("Core References")]
     [Tooltip("Active ScriptRunner executing the code")]
     public ScriptRunner runner;
 
-    [Header("Theme & Dragging")]
+    [Header("Theme & Backdrop")]
     [SerializeField] private UITheme theme;
-    [SerializeField] private UIDraggableWindow draggableHeader;
+    [SerializeField] private UIButton backdropCloseBtn;
 
     [Header("Header Controls")]
+    [SerializeField] private Image statusDot;
+    [SerializeField] private TMP_Text headerTitleText;
     [SerializeField] private UIButtonWidget runButton;
     [SerializeField] private UIButtonWidget stopButton;
-    [SerializeField] private UIButtonWidget filesButton;
     [SerializeField] private UIButtonWidget logButton;
-    [SerializeField] private UIButtonWidget minimizeButton;
     [SerializeField] private UIButtonWidget closeButton;
-    [SerializeField] private UIButtonWidget addTabButton;
-    [SerializeField] private Transform tabBarContainer;
-    [SerializeField] private UITabButtonWidget tabButtonPrefab;
-    [SerializeField] private TMP_Text miniBarLabel;
 
     [Header("Editor & Console")]
     [SerializeField] private RectTransform editorBodyRect;
@@ -57,26 +47,15 @@ public class InGameIDEController : UIWindow
     [SerializeField] private TMP_Text drawerChevronText;
     [SerializeField] private GameObject consoleContentPanel;
     [SerializeField] private UIButtonWidget clearConsoleButton;
+    [SerializeField] private TMP_Text footerHintText;
 
-    [Header("Saved Files Popover")]
-    [SerializeField] private GameObject filesDrawerPanel;
-    [SerializeField] private Transform filesListContainer;
-    [SerializeField] private UIButtonWidget fileItemPrefab;
-
-    [Header("Window Sizes")]
-    [SerializeField] private Vector2 normalSize = new Vector2(560f, 650f);
-    [SerializeField] private Vector2 maximizedSize = new Vector2(1680f, 940f);
-    [SerializeField] private Vector2 minimizedSize = new Vector2(280f, 40f);
-
-    private WindowMode _windowMode = WindowMode.Normal;
-    private Vector2 _savedNormalPos = new Vector2(320f, 0f);
+    private readonly UIFocusGroup _actionBarFocus = new();
+    private readonly StringBuilder _titleSb = new(64);
     private bool _isConsoleDrawerExpanded;
     private bool _lastRunningState;
-
-    private readonly List<ScriptTab> _tabs = new();
-    private int _activeTabIndex;
-    private UIObjectPool<UITabButtonWidget> _tabPool;
-    private UIObjectPool<UIButtonWidget> _filePool;
+    private bool _isDirty;
+    private bool _inActionBarMode;
+    private int _focusInputOnFrame = -1;
 
     public TMP_InputField CodeInputField => codeInputField != null ? codeInputField : (codeEditor != null ? codeEditor.InputField : null);
 
@@ -91,17 +70,8 @@ public class InGameIDEController : UIWindow
         Instance = this;
         base.Awake();
 
-        if (windowRoot != null)
-            _savedNormalPos = windowRoot.anchoredPosition;
-
-        if (tabButtonPrefab != null && tabBarContainer != null)
-            _tabPool = new UIObjectPool<UITabButtonWidget>(tabButtonPrefab, tabBarContainer);
-
-        if (fileItemPrefab != null && filesListContainer != null)
-            _filePool = new UIObjectPool<UIButtonWidget>(fileItemPrefab, filesListContainer);
-
         BindControls();
-        InitializeScriptTabs();
+        LoadSingleScript();
     }
 
     private void OnDestroy()
@@ -110,9 +80,7 @@ public class InGameIDEController : UIWindow
         {
             codeEditor.OnRunShortcut -= RunCode;
             codeEditor.OnStopShortcut -= StopCode;
-            codeEditor.OnSaveShortcut -= SaveCurrentTab;
-            codeEditor.OnNewShortcut -= CreateNewTab;
-            codeEditor.OnCloseTabShortcut -= CloseActiveTab;
+            codeEditor.OnSaveShortcut -= SaveCurrentScript;
             codeEditor.OnToggleConsoleShortcut -= ToggleConsoleDrawer;
             codeEditor.OnContentChanged -= HandleEditorContentChanged;
         }
@@ -124,33 +92,80 @@ public class InGameIDEController : UIWindow
     private void Update()
     {
         if (!IsOpen) return;
+
+        if (_focusInputOnFrame >= 0 && Time.frameCount >= _focusInputOnFrame)
+        {
+            _focusInputOnFrame = -1;
+            var fi = CodeInputField;
+            if (fi != null && !_inActionBarMode)
+            {
+                EventSystem.current?.SetSelectedGameObject(fi.gameObject);
+                fi.ActivateInputField();
+            }
+        }
+
         UpdateRunStateVisuals();
+
+        var input = CodeInputField;
+        if (_inActionBarMode)
+        {
+            if (input != null && input.isFocused)
+            {
+                EnterEditMode(focusField: false);
+                return;
+            }
+
+            if (Input.GetKeyDown(KeyCode.DownArrow))
+            {
+                EnterEditMode(focusField: true);
+                return;
+            }
+
+            HandleGlobalShortcutsInActionMode();
+            _actionBarFocus.Tick();
+        }
     }
 
     private void BindControls()
     {
+        if (backdropCloseBtn != null)
+        {
+            var nav = backdropCloseBtn.navigation;
+            nav.mode = Navigation.Mode.None;
+            backdropCloseBtn.navigation = nav;
+            backdropCloseBtn.onClick.RemoveAllListeners();
+            backdropCloseBtn.onClick.AddListener(Close);
+        }
+
         runButton?.BindClick(RunCode);
         stopButton?.BindClick(StopCode);
-        filesButton?.BindClick(ToggleFilesMenu);
         logButton?.BindClick(ToggleConsoleDrawer);
-        minimizeButton?.BindClick(ToggleMinimize);
-        closeButton?.BindClick(ToggleIDE);
-        addTabButton?.BindClick(CreateNewTab);
+        closeButton?.BindClick(Close);
         clearConsoleButton?.BindClick(() => console?.Clear());
 
         if (previewBarButton != null)
         {
+            var nav = previewBarButton.navigation;
+            nav.mode = Navigation.Mode.None;
+            previewBarButton.navigation = nav;
             previewBarButton.onClick.RemoveAllListeners();
             previewBarButton.onClick.AddListener(ToggleConsoleDrawer);
         }
+
+        _actionBarFocus.SetLayout(UIFocusGroup.Orientation.Horizontal);
+        _actionBarFocus.AllowSpaceSubmit = true;
+
+        WireActionBarButton(runButton);
+        WireActionBarButton(stopButton);
+        WireActionBarButton(logButton);
+        WireActionBarButton(closeButton);
+        _actionBarFocus.SetVisualsActive(false);
 
         if (codeEditor != null)
         {
             codeEditor.OnRunShortcut += RunCode;
             codeEditor.OnStopShortcut += StopCode;
-            codeEditor.OnSaveShortcut += SaveCurrentTab;
-            codeEditor.OnNewShortcut += CreateNewTab;
-            codeEditor.OnCloseTabShortcut += CloseActiveTab;
+            codeEditor.OnSaveShortcut += SaveCurrentScript;
             codeEditor.OnToggleConsoleShortcut += ToggleConsoleDrawer;
             codeEditor.OnContentChanged += HandleEditorContentChanged;
         }
@@ -158,31 +173,58 @@ public class InGameIDEController : UIWindow
         if (console != null)
             console.OnNewMessage += HandleConsoleNewMessage;
 
-        if (filesDrawerPanel != null)
-            filesDrawerPanel.SetActive(false);
-
         if (consoleContentPanel != null)
             consoleContentPanel.SetActive(false);
     }
 
-    private void HandleEditorContentChanged(string content)
+    private void WireActionBarButton(UIButtonWidget btn)
     {
-        if (_activeTabIndex < 0 || _activeTabIndex >= _tabs.Count) return;
+        if (btn == null || btn.Focusable == null) return;
+        btn.Focusable.OnFocusVisualChanged += focused => btn.SetFocused(focused, theme);
+        _actionBarFocus.AddItem(btn.Focusable);
+    }
 
-        var tab = _tabs[_activeTabIndex];
-        tab.content = content;
-        if (!tab.isDirty)
+    private void HandleGlobalShortcutsInActionMode()
+    {
+        bool ctrl = Input.GetKey(KeyCode.LeftControl) || Input.GetKey(KeyCode.RightControl);
+        bool shift = Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift);
+
+        if (Input.GetKeyDown(KeyCode.F5) || (ctrl && (Input.GetKeyDown(KeyCode.Return) || Input.GetKeyDown(KeyCode.KeypadEnter))))
         {
-            tab.isDirty = true;
-            UpdateTabLabelInPlace(_activeTabIndex);
+            RunCode();
+            return;
+        }
+
+        if (Input.GetKeyDown(KeyCode.F6) || (shift && Input.GetKeyDown(KeyCode.F5)))
+        {
+            StopCode();
+            return;
+        }
+
+        if (ctrl && Input.GetKeyDown(KeyCode.S))
+        {
+            SaveCurrentScript();
+            return;
+        }
+
+        if (ctrl && (Input.GetKeyDown(KeyCode.BackQuote) || Input.GetKeyDown(KeyCode.Quote)))
+            ToggleConsoleDrawer();
+    }
+
+    private void HandleEditorContentChanged(string _)
+    {
+        if (!_isDirty)
+        {
+            _isDirty = true;
+            UpdateHeaderTitle();
         }
     }
 
     private void HandleConsoleNewMessage(string msg, bool isError)
     {
         if (bottomPreviewText == null) return;
-        string col = isError ? "#F87171" : "#94A3B8";
-        bottomPreviewText.text = $"<color=#64748B>> </color><color={col}>{msg}</color>";
+        string col = isError ? "#F87171" : "#9CA3AF";
+        bottomPreviewText.text = $"<color=#6B7280>> </color><color={col}>{msg}</color>";
     }
 
     // ── Public API (Backward Compatible) ──────────────────────────────────────
@@ -192,7 +234,7 @@ public class InGameIDEController : UIWindow
         runner = targetRunner;
         if (!IsOpen)
             SetIDEOpen(true);
-        UpdateMiniBarLabel();
+        UpdateHeaderTitle();
     }
 
     public void ToggleIDE() => Toggle();
@@ -201,9 +243,9 @@ public class InGameIDEController : UIWindow
 
     public bool TryConsumeEscape()
     {
-        if (filesDrawerPanel != null && filesDrawerPanel.activeSelf)
+        if (!_inActionBarMode)
         {
-            filesDrawerPanel.SetActive(false);
+            EnterActionBarMode();
             return true;
         }
         return false;
@@ -211,25 +253,22 @@ public class InGameIDEController : UIWindow
 
     protected override void OnAfterOpen()
     {
-        if (codeEditor != null && codeEditor.InputField != null && _windowMode != WindowMode.Minimized)
-        {
-            EventSystem.current?.SetSelectedGameObject(codeEditor.InputField.gameObject);
-            codeEditor.InputField.ActivateInputField();
-        }
-        UpdateMiniBarLabel();
+        EnterEditMode(focusField: true);
+        UpdateHeaderTitle();
         UpdateRunStateVisuals(force: true);
     }
 
     protected override void OnBeforeClose()
     {
-        SaveCurrentTab();
-        if (filesDrawerPanel != null)
-            filesDrawerPanel.SetActive(false);
+        SaveCurrentScript();
+        _focusInputOnFrame = -1;
+        _inActionBarMode = false;
+        _actionBarFocus.SetVisualsActive(false);
     }
 
     public void RunCode()
     {
-        SaveCurrentTab();
+        SaveCurrentScript();
 
         if (runner == null)
             runner = FindAnyObjectByType<ScriptRunner>();
@@ -238,7 +277,7 @@ public class InGameIDEController : UIWindow
         {
             string code = codeEditor.GetText();
             runner.RunScript(code);
-            console?.AddLog($"Running '{GetActiveFileName()}'...", LogType.Log);
+            console?.AddLog($"Running '{ScriptFileName}'...", LogType.Log);
         }
         else
         {
@@ -259,218 +298,76 @@ public class InGameIDEController : UIWindow
 
     public void SanitizeText(string currentText) { }
 
-    // ── Script Tabs Management & Auto-Save ────────────────────────────────────
+    // ── Single Script Loading & Saving ────────────────────────────────────────
 
-    private void InitializeScriptTabs()
+    private void LoadSingleScript()
     {
-        var scripts = ScriptStorageManager.GetAllScripts();
-        if (scripts.Count == 0)
+        string content = ScriptStorageManager.LoadScript(ScriptFileName);
+        if (string.IsNullOrEmpty(content))
         {
-            ScriptStorageManager.SaveScript("main.py", "# main.py\nprint('Robot ready')\nrobot.move(1)\n");
-            scripts = ScriptStorageManager.GetAllScripts();
+            content = "# main.py\nprint('Robot ready')\nrobot.move(1)\n";
+            ScriptStorageManager.SaveScript(ScriptFileName, content);
         }
 
-        _tabs.Clear();
-        foreach (var s in scripts)
-        {
-            string content = ScriptStorageManager.LoadScript(s);
-            _tabs.Add(new ScriptTab { fileName = s, content = content, isDirty = false });
-        }
-
-        if (_tabs.Count == 0)
-            _tabs.Add(new ScriptTab { fileName = "main.py", content = "# Write code here\n", isDirty = false });
-
-        _activeTabIndex = 0;
-        RefreshTabsUI();
-        LoadTabContentIntoEditor(_activeTabIndex);
-        UpdateMiniBarLabel();
+        _isDirty = false;
+        codeEditor?.SetText(content);
+        UpdateHeaderTitle();
     }
 
-    public void OpenOrCreateTab(string fileName)
+    public void SaveCurrentScript()
     {
-        for (int i = 0; i < _tabs.Count; i++)
+        if (codeEditor == null) return;
+
+        string content = codeEditor.GetText();
+        if (ScriptStorageManager.SaveScript(ScriptFileName, content))
         {
-            if (_tabs[i].fileName.Equals(fileName, StringComparison.OrdinalIgnoreCase))
+            if (_isDirty)
             {
-                SwitchToTab(i);
-                return;
-            }
-        }
-
-        string content = ScriptStorageManager.LoadScript(fileName);
-        _tabs.Add(new ScriptTab { fileName = fileName, content = content, isDirty = false });
-        RefreshTabsUI();
-        SwitchToTab(_tabs.Count - 1);
-    }
-
-    public void SwitchToTab(int index)
-    {
-        if (index < 0 || index >= _tabs.Count) return;
-
-        if (_activeTabIndex >= 0 && _activeTabIndex < _tabs.Count && codeEditor != null)
-            _tabs[_activeTabIndex].content = codeEditor.GetText();
-
-        _activeTabIndex = index;
-        RefreshTabSelectionVisuals();
-        LoadTabContentIntoEditor(_activeTabIndex);
-        UpdateMiniBarLabel();
-    }
-
-    private void CloseActiveTab() => CloseTab(_activeTabIndex);
-
-    public void CloseTab(int index)
-    {
-        if (index < 0 || index >= _tabs.Count) return;
-
-        if (_tabs[index].isDirty)
-            ScriptStorageManager.SaveScript(_tabs[index].fileName, _tabs[index].content);
-
-        _tabs.RemoveAt(index);
-
-        if (_tabs.Count == 0)
-        {
-            string newName = ScriptStorageManager.GetNextAvailableScriptName();
-            _tabs.Add(new ScriptTab { fileName = newName, content = "# New Script\n", isDirty = false });
-        }
-
-        _activeTabIndex = Mathf.Clamp(_activeTabIndex, 0, _tabs.Count - 1);
-        RefreshTabsUI();
-        LoadTabContentIntoEditor(_activeTabIndex);
-        UpdateMiniBarLabel();
-    }
-
-    public void CreateNewTab()
-    {
-        string newName = ScriptStorageManager.GetNextAvailableScriptName();
-        string initialContent = $"# {newName}\nprint('Ready')\n";
-        ScriptStorageManager.SaveScript(newName, initialContent);
-
-        _tabs.Add(new ScriptTab { fileName = newName, content = initialContent, isDirty = false });
-        RefreshTabsUI();
-        SwitchToTab(_tabs.Count - 1);
-    }
-
-    public void SaveCurrentTab()
-    {
-        if (_activeTabIndex < 0 || _activeTabIndex >= _tabs.Count || codeEditor == null) return;
-
-        var tab = _tabs[_activeTabIndex];
-        tab.content = codeEditor.GetText();
-        if (ScriptStorageManager.SaveScript(tab.fileName, tab.content))
-        {
-            if (tab.isDirty)
-            {
-                tab.isDirty = false;
-                UpdateTabLabelInPlace(_activeTabIndex);
+                _isDirty = false;
+                UpdateHeaderTitle();
             }
         }
     }
 
-    private void LoadTabContentIntoEditor(int index)
+    // ── Mode Switching & Visuals ──────────────────────────────────────────────
+
+    private void EnterEditMode(bool focusField)
     {
-        if (index < 0 || index >= _tabs.Count || codeEditor == null) return;
-        codeEditor.SetText(_tabs[index].content);
-    }
+        _inActionBarMode = false;
+        _actionBarFocus.SetVisualsActive(false);
 
-    private string GetActiveFileName() =>
-        (_activeTabIndex >= 0 && _activeTabIndex < _tabs.Count) ? _tabs[_activeTabIndex].fileName : "script.py";
-
-    private void RefreshTabsUI()
-    {
-        if (_tabPool == null) return;
-        _tabPool.ReleaseAll();
-
-        for (int i = 0; i < _tabs.Count; i++)
+        if (focusField)
         {
-            int tabIdx = i;
-            var tab = _tabs[i];
-            var widget = _tabPool.Get();
-            string label = tab.isDirty ? tab.fileName + " *" : tab.fileName;
-            widget.Configure(label, () => SwitchToTab(tabIdx), () => CloseTab(tabIdx));
+            EventSystem.current?.SetSelectedGameObject(null);
+            _focusInputOnFrame = Time.frameCount + 1;
         }
 
-        if (addTabButton != null)
-            addTabButton.transform.SetAsLastSibling();
-
-        RefreshTabSelectionVisuals();
+        if (footerHintText != null)
+            footerHintText.text = EditModeHint;
     }
 
-    private void RefreshTabSelectionVisuals()
+    private void EnterActionBarMode()
     {
-        if (_tabPool == null) return;
+        _inActionBarMode = true;
 
-        Color activeBg = theme != null ? theme.tabActive : new Color(0.14f, 0.19f, 0.28f, 1f);
-        Color inactiveBg = theme != null ? theme.tabInactive : new Color(0.08f, 0.10f, 0.14f, 0.7f);
-        Color activeTxt = theme != null ? theme.textPrimary : Color.white;
-        Color inactiveTxt = theme != null ? theme.textMuted : Color.gray;
-        Color indicator = theme != null ? theme.actionAccent : new Color(0.96f, 0.62f, 0.04f, 1f);
+        var input = CodeInputField;
+        if (input != null && input.isFocused)
+            input.DeactivateInputField();
+        EventSystem.current?.SetSelectedGameObject(null);
 
-        var items = _tabPool.Items;
-        for (int i = 0; i < _tabs.Count && i < items.Count; i++)
-            items[i]?.SetActive(i == _activeTabIndex, activeBg, inactiveBg, activeTxt, inactiveTxt, indicator);
-    }
+        _actionBarFocus.ResetInputState();
+        _actionBarFocus.SetVisualsActive(true);
+        _actionBarFocus.FocusIndex(0, scrollToView: false);
 
-    private void UpdateTabLabelInPlace(int index)
-    {
-        if (_tabPool == null || index < 0 || index >= _tabs.Count || index >= _tabPool.ActiveCount) return;
-        var tab = _tabs[index];
-        _tabPool.Items[index]?.SetLabel(tab.isDirty ? tab.fileName + " *" : tab.fileName);
-    }
-
-    // ── Window Modes: Minimize, Maximize ──────────────────────────────────────
-
-    public void ToggleMinimize()
-    {
-        SetWindowMode(_windowMode == WindowMode.Minimized ? WindowMode.Normal : WindowMode.Minimized);
-    }
-
-    public void ToggleMaximize()
-    {
-        SetWindowMode(_windowMode == WindowMode.Maximized ? WindowMode.Normal : WindowMode.Maximized);
-    }
-
-    public void SetWindowMode(WindowMode mode)
-    {
-        if (_windowMode == WindowMode.Normal && windowRoot != null)
-            _savedNormalPos = windowRoot.anchoredPosition;
-
-        _windowMode = mode;
-        if (windowRoot == null) return;
-
-        bool isMin = mode == WindowMode.Minimized;
-        bool isMax = mode == WindowMode.Maximized;
-
-        if (draggableHeader != null)
-            draggableHeader.DragEnabled = !isMax;
-
-        if (isMin)
-            windowRoot.sizeDelta = minimizedSize;
-        else if (isMax)
-        {
-            windowRoot.sizeDelta = maximizedSize;
-            windowRoot.anchoredPosition = Vector2.zero;
-        }
-        else
-        {
-            windowRoot.sizeDelta = normalSize;
-            windowRoot.anchoredPosition = _savedNormalPos;
-        }
-
-        if (editorBodyRect != null) editorBodyRect.gameObject.SetActive(!isMin);
-        if (bottomDrawerRect != null) bottomDrawerRect.gameObject.SetActive(!isMin);
-        if (tabBarContainer != null) tabBarContainer.gameObject.SetActive(!isMin);
-        if (miniBarLabel != null)
-        {
-            miniBarLabel.gameObject.SetActive(isMin);
-            if (isMin) UpdateMiniBarLabel();
-        }
+        if (footerHintText != null)
+            footerHintText.text = ActionBarHint;
     }
 
     private void ToggleConsoleDrawer()
     {
         _isConsoleDrawerExpanded = !_isConsoleDrawerExpanded;
 
-        float bottomHeight = _isConsoleDrawerExpanded ? 136f : 28f;
+        float bottomHeight = _isConsoleDrawerExpanded ? 140f : 28f;
         if (bottomDrawerRect != null)
             bottomDrawerRect.sizeDelta = new Vector2(bottomDrawerRect.sizeDelta.x, bottomHeight);
 
@@ -484,39 +381,7 @@ public class InGameIDEController : UIWindow
             drawerChevronText.text = _isConsoleDrawerExpanded ? "v" : "^";
 
         if (editorBodyRect != null)
-            editorBodyRect.offsetMin = new Vector2(editorBodyRect.offsetMin.x, bottomHeight);
-    }
-
-    private void ToggleFilesMenu()
-    {
-        if (filesDrawerPanel == null) return;
-        bool active = !filesDrawerPanel.activeSelf;
-        filesDrawerPanel.SetActive(active);
-        if (active)
-            PopulateFilesDropdown();
-    }
-
-    private void PopulateFilesDropdown()
-    {
-        if (_filePool == null) return;
-        _filePool.ReleaseAll();
-
-        var scripts = ScriptStorageManager.GetAllScripts();
-        Color itemBg = theme != null ? theme.buttonBg : new Color(0.11f, 0.14f, 0.19f, 0.9f);
-        Color itemTxt = theme != null ? theme.textSecondary : Color.white;
-
-        for (int i = 0; i < scripts.Count; i++)
-        {
-            string fileName = scripts[i];
-            var item = _filePool.Get();
-            item.SetLabel(fileName);
-            item.SetColors(itemBg, itemTxt);
-            item.BindClick(() =>
-            {
-                OpenOrCreateTab(fileName);
-                filesDrawerPanel?.SetActive(false);
-            });
-        }
+            editorBodyRect.offsetMin = new Vector2(editorBodyRect.offsetMin.x, bottomHeight + 22f);
     }
 
     private void UpdateRunStateVisuals(bool force = false)
@@ -525,21 +390,29 @@ public class InGameIDEController : UIWindow
         if (!force && isRunning == _lastRunningState) return;
         _lastRunningState = isRunning;
 
-        Color actionBg = theme != null ? theme.actionAccent : new Color(0.96f, 0.62f, 0.04f, 1f);
-        Color activeRunBg = new Color(1f, 0.72f, 0.2f, 1f);
-        Color darkText = theme != null ? theme.actionTextDark : new Color(0.06f, 0.08f, 0.12f, 1f);
-        Color dangerBg = theme != null ? theme.dangerAccent : new Color(0.85f, 0.25f, 0.25f, 1f);
-        Color darkBtn = theme != null ? theme.buttonBg : new Color(0.14f, 0.17f, 0.23f, 1f);
-        Color mutedText = theme != null ? theme.textMuted : Color.gray;
+        Color actionBg = theme != null ? theme.actionAccent : new Color(0.984f, 0.749f, 0.141f, 1f);
+        Color activeRunBg = new Color(1f, 0.80f, 0.30f, 1f);
+        Color darkText = theme != null ? theme.actionTextDark : new Color(0.043f, 0.059f, 0.090f, 1f);
+        Color dangerBg = theme != null ? theme.dangerAccent : new Color(0.973f, 0.443f, 0.443f, 1f);
+        Color darkBtn = theme != null ? theme.buttonBg : new Color(0.086f, 0.110f, 0.149f, 1f);
+        Color mutedText = theme != null ? theme.textMuted : new Color(0.420f, 0.447f, 0.502f, 1f);
 
         runButton?.SetColors(isRunning ? activeRunBg : actionBg, darkText);
         stopButton?.SetColors(isRunning ? dangerBg : darkBtn, isRunning ? Color.white : mutedText);
+
+        if (statusDot != null)
+            statusDot.color = isRunning ? actionBg : mutedText;
     }
 
-    private void UpdateMiniBarLabel()
+    private void UpdateHeaderTitle()
     {
-        if (miniBarLabel == null) return;
+        if (headerTitleText == null) return;
+
         string device = runner != null ? runner.ActiveDeviceName : "Robot";
-        miniBarLabel.text = $"{GetActiveFileName()} ({device})";
+        _titleSb.Clear();
+        _titleSb.Append(ScriptFileName);
+        if (_isDirty) _titleSb.Append('*');
+        _titleSb.Append("  ·  <color=#6B7280>").Append(device).Append("</color>");
+        headerTitleText.SetText(_titleSb);
     }
 }

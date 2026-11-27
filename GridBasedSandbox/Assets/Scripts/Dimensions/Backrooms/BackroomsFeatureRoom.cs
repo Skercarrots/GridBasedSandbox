@@ -2,7 +2,7 @@ using System;
 using UnityEngine;
 
 // ─────────────────────────────────────────────────────────────────────────────
-//  BackroomsFeatureRoom — A rare, hand-authored landmark ("sala única") stamped
+//  BackroomsFeatureRoom — A rare, hand-authored landmark ("unique room") stamped
 //  into the Backrooms. Fully data-driven: a landmark is a footprint plus an
 //  ordered list of BRUSHES edited in the Inspector. No code needed to add one.
 //

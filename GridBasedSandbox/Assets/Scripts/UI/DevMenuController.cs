@@ -1,22 +1,23 @@
-using System.Text;
 using TMPro;
 using UnityEngine;
+using UIButton = UnityEngine.UI.Button;
 
 /// <summary>
-/// Modular, prefab-driven Developer & Creative Debug Menu.
-/// Coordinates window chrome, minimize dock mode, tab switching, and throttled status updates.
-/// All UI elements are bound from UI_DevMenu.prefab with zero hardcoded runtime UI creation.
+/// Minimalist, keyboard + mouse driven Developer & Creative Menu.
+/// Supports Arrow/Enter/Q/E navigation across 4 clean tabs (Flight, Teleport, World, Items).
 /// </summary>
 public class DevMenuController : UIWindow
 {
     public static DevMenuController Instance { get; private set; }
 
-    public enum WindowMode { Normal, Minimized }
     public enum DevTab { Flight = 0, Teleport = 1, World = 2, Items = 3 }
+
+    private const string DefaultFooterHint = "Up/Down Navigate   Left/Right Adjust   Enter Select   Q/E Tabs   Esc Close";
 
     [Header("Theme & Navigation")]
     [SerializeField] private UITheme theme;
     [SerializeField] private UITabGroup tabGroup;
+    [SerializeField] private UIButton backdropCloseBtn;
 
     [Header("Tab Views")]
     [SerializeField] private DevFlightTabView flightTab;
@@ -25,29 +26,19 @@ public class DevMenuController : UIWindow
     [SerializeField] private DevItemsTabView itemsTab;
 
     [Header("Window Chrome")]
-    [SerializeField] private GameObject tabsContainer;
-    [SerializeField] private GameObject bodyContainer;
-    [SerializeField] private GameObject statusBar;
-    [SerializeField] private GameObject minimizedBar;
-    [SerializeField] private TMP_Text headerFlyBadge;
-    [SerializeField] private TMP_Text statusBarText;
-    [SerializeField] private TMP_Text miniBarLabel;
-    [SerializeField] private UIButtonWidget miniFlyBtn;
-    [SerializeField] private UIButtonWidget minimizeBtn;
+    [SerializeField] private GameObject flyBadgeObj;
+    [SerializeField] private TMP_Text flyBadgeText;
+    [SerializeField] private TMP_Text footerText;
     [SerializeField] private UIButtonWidget closeBtn;
 
-    [Header("Sizing & Update Rate")]
-    [SerializeField] private Vector2 normalSize = new Vector2(580f, 540f);
-    [SerializeField] private Vector2 minimizedSize = new Vector2(340f, 42f);
+    [Header("Update Rate")]
     [Range(0.1f, 1f)]
     [SerializeField] private float statsRefreshInterval = 0.25f;
 
-    private WindowMode _windowMode = WindowMode.Normal;
     private DevTab _currentTab = DevTab.Flight;
     private float _nextStatsTime;
+    private float _feedbackClearTime;
     private int _lastToggleFrame = -1;
-    private Vector2 _savedNormalPos = new Vector2(0f, 40f);
-    private readonly StringBuilder _statusSb = new StringBuilder(192);
     private PlayerController _boundPlayer;
 
     protected override void Awake()
@@ -61,12 +52,16 @@ public class DevMenuController : UIWindow
         Instance = this;
         base.Awake();
 
-        if (windowRoot != null)
-            _savedNormalPos = windowRoot.anchoredPosition;
+        if (backdropCloseBtn != null)
+        {
+            var nav = backdropCloseBtn.navigation;
+            nav.mode = UnityEngine.UI.Navigation.Mode.None;
+            backdropCloseBtn.navigation = nav;
+            backdropCloseBtn.onClick.RemoveAllListeners();
+            backdropCloseBtn.onClick.AddListener(() => SetMenuOpen(false));
+        }
 
-        minimizeBtn?.BindClick(ToggleMinimize);
         closeBtn?.BindClick(() => SetMenuOpen(false));
-        miniFlyBtn?.BindClick(() => flightTab?.ToggleFlightMode());
 
         flightTab?.Initialize();
         teleportTab?.Initialize();
@@ -78,6 +73,8 @@ public class DevMenuController : UIWindow
             tabGroup.OnTabChanged += HandleTabChanged;
             tabGroup.Initialize((int)DevTab.Flight);
         }
+
+        ResetFooterHint();
     }
 
     private void OnDestroy()
@@ -91,6 +88,20 @@ public class DevMenuController : UIWindow
     {
         if (!IsOpen) return;
 
+        bool shift = Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift);
+        if (Input.GetKeyDown(KeyCode.Q) || (shift && Input.GetKeyDown(KeyCode.Tab)))
+            tabGroup?.SelectPrevTab();
+        else if (Input.GetKeyDown(KeyCode.E) || (!shift && Input.GetKeyDown(KeyCode.Tab)))
+            tabGroup?.SelectNextTab();
+
+        TickActiveTabInput();
+
+        if (_feedbackClearTime > 0f && Time.unscaledTime >= _feedbackClearTime)
+        {
+            _feedbackClearTime = 0f;
+            ResetFooterHint();
+        }
+
         if (Time.unscaledTime >= _nextStatsTime)
         {
             _nextStatsTime = Time.unscaledTime + statsRefreshInterval;
@@ -102,9 +113,17 @@ public class DevMenuController : UIWindow
     {
         BindPlayer();
         RefreshHeaderBadges();
-        flightTab?.Refresh();
-        if (_currentTab == DevTab.Items)
-            itemsTab?.RefreshCatalog();
+        ResetFooterHint();
+
+        if (_currentTab == DevTab.Flight)
+            flightTab?.OnTabActivated();
+        else if (_currentTab == DevTab.Teleport)
+            teleportTab?.OnTabActivated();
+        else if (_currentTab == DevTab.World)
+            worldTab?.OnTabActivated();
+        else if (_currentTab == DevTab.Items)
+            itemsTab?.OnTabActivated();
+
         _nextStatsTime = 0f;
         UpdateLiveStats();
     }
@@ -131,37 +150,26 @@ public class DevMenuController : UIWindow
         _currentTab = (DevTab)Mathf.Clamp(index, 0, 3);
 
         if (_currentTab == DevTab.Flight)
-            flightTab?.Refresh();
+            flightTab?.OnTabActivated();
+        else if (_currentTab == DevTab.Teleport)
+            teleportTab?.OnTabActivated();
+        else if (_currentTab == DevTab.World)
+            worldTab?.OnTabActivated();
         else if (_currentTab == DevTab.Items)
-            itemsTab?.RefreshCatalog();
+            itemsTab?.OnTabActivated();
 
         UpdateLiveStats();
     }
 
-    public void ToggleMinimize()
+    private void TickActiveTabInput()
     {
-        SetWindowMode(_windowMode == WindowMode.Minimized ? WindowMode.Normal : WindowMode.Minimized);
-    }
-
-    public void SetWindowMode(WindowMode mode)
-    {
-        _windowMode = mode;
-        if (windowRoot == null) return;
-
-        bool isMin = mode == WindowMode.Minimized;
-        if (isMin)
-            _savedNormalPos = windowRoot.anchoredPosition;
-
-        windowRoot.sizeDelta = isMin ? minimizedSize : normalSize;
-        if (!isMin)
-            windowRoot.anchoredPosition = _savedNormalPos;
-
-        if (tabsContainer != null) tabsContainer.SetActive(!isMin);
-        if (bodyContainer != null) bodyContainer.SetActive(!isMin);
-        if (statusBar != null) statusBar.SetActive(!isMin);
-        if (minimizedBar != null) minimizedBar.SetActive(isMin);
-
-        RefreshHeaderBadges();
+        switch (_currentTab)
+        {
+            case DevTab.Flight: flightTab?.TickInput(); break;
+            case DevTab.Teleport: teleportTab?.TickInput(); break;
+            case DevTab.World: worldTab?.TickInput(); break;
+            case DevTab.Items: itemsTab?.TickInput(); break;
+        }
     }
 
     private void BindPlayer()
@@ -190,55 +198,56 @@ public class DevMenuController : UIWindow
     {
         var player = _boundPlayer ?? (PlayerController.Instance != null ? PlayerController.Instance : FindFirstObjectByType<PlayerController>());
         bool isFlying = player != null && player.IsFlying;
-        float speed = player != null ? player.FlySpeed : 16f;
 
-        if (headerFlyBadge != null)
-            headerFlyBadge.text = isFlying ? "<color=#22C55E><b>[FLY ON]</b></color>" : "<color=#64748B>[FLY OFF]</color>";
-
-        if (miniBarLabel != null)
-            miniBarLabel.text = $"<color=#38BDF8><b>DEV MENU</b></color> <color=#64748B>|</color> {(isFlying ? "<color=#22C55E>FLY ON</color>" : "<color=#94A3B8>FLY OFF</color>")} <color=#FBBF24>{speed:F0}m/s</color>";
-
-        if (miniFlyBtn != null)
-            miniFlyBtn.SetLabel(isFlying ? "<color=#F59E0B><b>FLYING</b></color>" : "<color=#94A3B8>FLY</color>");
+        if (flyBadgeObj != null)
+            flyBadgeObj.SetActive(isFlying);
+        if (flyBadgeText != null)
+            flyBadgeText.text = isFlying ? "Fly On" : string.Empty;
     }
 
-    private void ReportStatus(string richTextMessage)
+    private void ReportStatus(string message)
     {
-        if (statusBarText != null)
-            statusBarText.text = richTextMessage;
+        if (footerText != null)
+        {
+            footerText.text = message;
+            footerText.color = theme != null ? theme.successAccent : new Color(0.204f, 0.827f, 0.600f, 1f);
+            _feedbackClearTime = Time.unscaledTime + 2.5f;
+        }
+    }
+
+    private void ResetFooterHint()
+    {
+        _feedbackClearTime = 0f;
+        if (footerText != null)
+        {
+            footerText.text = DefaultFooterHint;
+            footerText.color = theme != null ? theme.textMuted : new Color(0.420f, 0.447f, 0.502f, 1f);
+        }
     }
 
     private void UpdateLiveStats()
     {
         BindPlayer();
 
-        var player = _boundPlayer;
-        Vector3 pos = player != null ? player.transform.position : Vector3.zero;
-        int bx = Mathf.FloorToInt(pos.x);
-        int by = Mathf.FloorToInt(pos.y);
-        int bz = Mathf.FloorToInt(pos.z);
-
-        var wm = VoxelWorldManager.Instance;
-        int chunkW = wm != null && wm.Settings != null ? wm.Settings.chunkWidth : 16;
-        int cx = Mathf.FloorToInt((float)bx / chunkW);
-        int cz = Mathf.FloorToInt((float)bz / chunkW);
-
-        if (statusBarText != null && _windowMode == WindowMode.Normal)
-        {
-            _statusSb.Clear();
-            _statusSb.Append("<color=#94A3B8>Player:</color> <color=#F1F5F9>")
-                     .Append(pos.x.ToString("F1")).Append(", ")
-                     .Append(pos.y.ToString("F1")).Append(", ")
-                     .Append(pos.z.ToString("F1")).Append("</color>  <color=#64748B>|</color>  ")
-                     .Append("<color=#94A3B8>Chunk:</color> <color=#22C55E>[").Append(cx).Append(", ").Append(cz).Append("]</color>  <color=#64748B>|</color>  ")
-                     .Append("<color=#64748B>[F1/F4] Menu  [F3] HUD</color>");
-            statusBarText.SetText(_statusSb);
-        }
-
         if (_currentTab == DevTab.Teleport)
+        {
+            var player = _boundPlayer;
+            Vector3 pos = player != null ? player.transform.position : Vector3.zero;
+            int bx = Mathf.FloorToInt(pos.x);
+            int by = Mathf.FloorToInt(pos.y);
+            int bz = Mathf.FloorToInt(pos.z);
+
+            var wm = VoxelWorldManager.Instance;
+            int chunkW = wm != null && wm.Settings != null ? wm.Settings.chunkWidth : 16;
+            int cx = Mathf.FloorToInt((float)bx / chunkW);
+            int cz = Mathf.FloorToInt((float)bz / chunkW);
+
             teleportTab?.RefreshStats(pos, bx, by, bz, cx, cz);
+        }
         else if (_currentTab == DevTab.World)
+        {
             worldTab?.RefreshStats();
+        }
     }
 
     // Convenience forwarding methods preserved for external callers

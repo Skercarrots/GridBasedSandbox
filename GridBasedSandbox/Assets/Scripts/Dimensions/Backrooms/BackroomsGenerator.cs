@@ -56,7 +56,7 @@ public class BackroomsGenerator : WorldGenerator
     [Tooltip("Default floor-plan strategy when a zone does not specify one.")]
     [SerializeField] private BackroomsLayoutStrategy defaultLayout;
 
-    [Header("Continents System ('Grandes Blocos')")]
+    [Header("Continents System (Large Blocks)")]
     [Tooltip("Enable structural bulkheads enclosing continents. When disabled (recommended for lore accuracy), continents seamlessly transition without destructive barrier walls.")]
     [SerializeField] private bool enableContinentalBulkheads = false;
 
@@ -96,7 +96,7 @@ public class BackroomsGenerator : WorldGenerator
     [Tooltip("Global fallback list of sub-zones / biomes.")]
     [SerializeField] private List<BackroomsZoneProfile> zones = new List<BackroomsZoneProfile>();
 
-    [Header("Special Feature Rooms ('Salas Únicas e Raras')")]
+    [Header("Special Feature Rooms (Unique & Rare)")]
     [Tooltip("Size of regional cells for rare room distribution (e.g. 64x64 blocks).")]
     [Range(32, 128)]
     [SerializeField] private int specialRoomRegionSize = 64;
@@ -784,7 +784,7 @@ public class BackroomsGenerator : WorldGenerator
             }
         }
 
-        // ── Phase 2: Rare Feature Rooms ('Salas Únicas') ───────────────────────
+        // ── Phase 2: Rare Feature Rooms (Unique Rooms) ───────────────────────
         ApplyNearbySpecialRooms(data, settings, seed, originX, originZ, width, yCarpet, hFree);
     }
 

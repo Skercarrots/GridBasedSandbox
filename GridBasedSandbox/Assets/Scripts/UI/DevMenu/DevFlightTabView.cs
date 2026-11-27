@@ -1,68 +1,39 @@
-using System;
+using System.Text;
 using UnityEngine;
 
 /// <summary>
-/// Flight & locomotion controls tab for the modular Dev Menu.
-/// Binds exclusively to prefab widget references with zero runtime UI creation.
+/// Minimalist Flight & locomotion tab using 5 unified UIRowWidgets and full keyboard+mouse focus.
 /// </summary>
 public class DevFlightTabView : MonoBehaviour
 {
-    [Header("Theme")]
-    [SerializeField] private UITheme theme;
+    [Header("Rows")]
+    [SerializeField] private UIRowWidget flightRow;
+    [SerializeField] private UIRowWidget speedRow;
+    [SerializeField] private UIRowWidget boostRow;
+    [SerializeField] private UIRowWidget noClipRow;
+    [SerializeField] private UIRowWidget flyModeRow;
 
-    [Header("Controls")]
-    [SerializeField] private UIToggleWidget flyToggle;
-    [SerializeField] private TMPro.TMP_Text flyStatusSubtext;
-    [SerializeField] private UISliderWidget speedSlider;
-    [SerializeField] private UIButtonWidget speedMinus5Btn;
-    [SerializeField] private UIButtonWidget speedMinus1Btn;
-    [SerializeField] private UIButtonWidget speedPlus1Btn;
-    [SerializeField] private UIButtonWidget speedPlus5Btn;
-
-    [Header("Speed Presets")]
-    [SerializeField] private UIButtonWidget[] speedPresetButtons;
-    [SerializeField] private float[] speedPresetValues = { 5f, 15f, 30f, 50f, 80f };
-
-    [Header("Sprint Boost")]
-    [SerializeField] private TMPro.TMP_Text boostReadoutText;
-    [SerializeField] private UIButtonWidget[] boostPresetButtons;
+    [Header("Options")]
     [SerializeField] private float[] boostPresetValues = { 1.5f, 2.0f, 3.0f, 4.0f };
 
-    [Header("Flight Modes")]
-    [SerializeField] private UIToggleWidget noClipToggle;
-    [SerializeField] private UIToggleWidget camRelativeToggle;
-
     private PlayerController _boundPlayer;
+    private readonly UIFocusGroup _focusGroup = new();
+    private readonly StringBuilder _sb = new(32);
 
     public void Initialize()
     {
-        flyToggle?.BindClick(ToggleFlightMode);
-        noClipToggle?.BindClick(ToggleNoClip);
-        camRelativeToggle?.BindClick(ToggleCameraRelativeFly);
+        flightRow?.ConfigureToggle("Flight", ToggleFlightMode);
+        speedRow?.ConfigureSlider("Fly Speed", 1f, 80f, 1f, 5f, SetFlightVelocity);
+        boostRow?.ConfigureChoice("Sprint Boost", StepSprintBoost, () => StepSprintBoost(+1));
+        noClipRow?.ConfigureToggle("No-Clip", ToggleNoClip);
+        flyModeRow?.ConfigureChoice("Movement", _ => ToggleCameraRelativeFly(), ToggleCameraRelativeFly);
 
-        speedSlider?.Configure(1f, 80f, SetFlightVelocity);
-        speedMinus5Btn?.BindClick(() => AdjustFlightVelocity(-5f));
-        speedMinus1Btn?.BindClick(() => AdjustFlightVelocity(-1f));
-        speedPlus1Btn?.BindClick(() => AdjustFlightVelocity(+1f));
-        speedPlus5Btn?.BindClick(() => AdjustFlightVelocity(+5f));
-
-        if (speedPresetButtons != null)
-        {
-            for (int i = 0; i < speedPresetButtons.Length && i < speedPresetValues.Length; i++)
-            {
-                float val = speedPresetValues[i];
-                speedPresetButtons[i]?.BindClick(() => SetFlightVelocity(val));
-            }
-        }
-
-        if (boostPresetButtons != null)
-        {
-            for (int i = 0; i < boostPresetButtons.Length && i < boostPresetValues.Length; i++)
-            {
-                float val = boostPresetValues[i];
-                boostPresetButtons[i]?.BindClick(() => SetSprintBoost(val));
-            }
-        }
+        _focusGroup.SetLayout(UIFocusGroup.Orientation.Vertical);
+        _focusGroup.AddItem(flightRow != null ? flightRow.Focusable : null);
+        _focusGroup.AddItem(speedRow != null ? speedRow.Focusable : null);
+        _focusGroup.AddItem(boostRow != null ? boostRow.Focusable : null);
+        _focusGroup.AddItem(noClipRow != null ? noClipRow.Focusable : null);
+        _focusGroup.AddItem(flyModeRow != null ? flyModeRow.Focusable : null);
 
         BindPlayerEvents();
         Refresh();
@@ -71,6 +42,18 @@ public class DevFlightTabView : MonoBehaviour
     private void OnDestroy()
     {
         UnbindPlayerEvents();
+    }
+
+    public void OnTabActivated()
+    {
+        Refresh();
+        _focusGroup.ResetInputState();
+        _focusGroup.FocusIndex(0, scrollToView: false);
+    }
+
+    public void TickInput()
+    {
+        _focusGroup.Tick();
     }
 
     private void BindPlayerEvents()
@@ -109,15 +92,7 @@ public class DevFlightTabView : MonoBehaviour
     {
         var player = ResolvePlayer();
         if (player == null) return;
-        player.FlySpeed = speed;
-        Refresh();
-    }
-
-    public void AdjustFlightVelocity(float delta)
-    {
-        var player = ResolvePlayer();
-        if (player == null) return;
-        player.FlySpeed = Mathf.Clamp(player.FlySpeed + delta, 1f, 100f);
+        player.FlySpeed = Mathf.Round(speed);
         Refresh();
     }
 
@@ -137,11 +112,25 @@ public class DevFlightTabView : MonoBehaviour
         Refresh();
     }
 
-    public void SetSprintBoost(float multiplier)
+    private void StepSprintBoost(int dir)
     {
         var player = ResolvePlayer();
-        if (player == null) return;
-        player.FlySprintMultiplier = multiplier;
+        if (player == null || boostPresetValues == null || boostPresetValues.Length == 0) return;
+
+        int nearestIdx = 0;
+        float bestDiff = float.MaxValue;
+        for (int i = 0; i < boostPresetValues.Length; i++)
+        {
+            float diff = Mathf.Abs(player.FlySprintMultiplier - boostPresetValues[i]);
+            if (diff < bestDiff)
+            {
+                bestDiff = diff;
+                nearestIdx = i;
+            }
+        }
+
+        int nextIdx = (nearestIdx + dir + boostPresetValues.Length) % boostPresetValues.Length;
+        player.FlySprintMultiplier = boostPresetValues[nextIdx];
         Refresh();
     }
 
@@ -156,37 +145,26 @@ public class DevFlightTabView : MonoBehaviour
         bool noClip = player != null && player.NoClip;
         bool camRelative = player != null && player.CameraRelativeFly;
 
-        Color actionBg = theme != null ? theme.actionAccent : new Color(0.96f, 0.62f, 0.04f, 1f);
-        Color darkBtn = theme != null ? theme.buttonBg : new Color(0.12f, 0.15f, 0.21f, 1f);
-        Color darkText = theme != null ? theme.actionTextDark : Color.black;
-        Color lightText = theme != null ? theme.textPrimary : Color.white;
-        Color mutedText = theme != null ? theme.textMuted : Color.gray;
-        Color successBg = theme != null ? theme.successAccent : new Color(0.13f, 0.77f, 0.37f, 1f);
+        flightRow?.SetToggleVisual(isFlying, "On", "Off");
 
-        flyToggle?.SetVisualState(
-            isFlying,
-            "<b>FLY MODE: ENABLED (ON)</b>",
-            "<b>FLY MODE: DISABLED (OFF)</b>",
-            actionBg, darkBtn, darkText, lightText);
-
-        if (flyStatusSubtext != null)
+        if (speedRow != null)
         {
-            flyStatusSubtext.text = isFlying
-                ? "<color=#22C55E>• Flying Active</color> — [WASD] Move, [Space] Up, [Ctrl/C] Down, [Shift] Boost"
-                : "<color=#94A3B8>• Normal Physics</color> — Standard walking and gravity active.";
+            _sb.Clear();
+            UIStringFormat.AppendFixed1(_sb, speed);
+            _sb.Append(" m/s");
+            speedRow.SetSliderValue(speed, _sb);
         }
 
-        if (speedSlider != null)
+        if (boostRow != null)
         {
-            speedSlider.SetValueWithoutNotify(speed);
-            speedSlider.SetValueText($"<color=#22C55E><b>{speed:F1} m/s</b></color> <color=#64748B>(Sprint: {speed * boostMul:F1})</color>");
+            _sb.Clear();
+            UIStringFormat.AppendFixed1(_sb, boostMul);
+            _sb.Append('x');
+            boostRow.SetChoiceText(_sb);
         }
 
-        noClipToggle?.SetVisualState(noClip, "<b>NO-CLIP: ON</b>", "<b>NO-CLIP: OFF</b>", successBg, darkBtn, darkText, mutedText);
-        camRelativeToggle?.SetVisualState(camRelative, "<b>3D LOOK FLY: ON</b>", "<b>PLANAR FLY: ON</b>", successBg, darkBtn, darkText, mutedText);
-
-        if (boostReadoutText != null)
-            boostReadoutText.text = $"<color=#94A3B8>Sprint Boost:</color> <color=#FBBF24><b>{boostMul:F1}x</b></color>";
+        noClipRow?.SetToggleVisual(noClip, "On", "Off");
+        flyModeRow?.SetChoiceText(camRelative ? "Camera 3D" : "Planar");
     }
 
     private static PlayerController ResolvePlayer()

@@ -3,48 +3,116 @@ using TMPro;
 using UnityEngine;
 
 /// <summary>
-/// Teleportation and dimension-travel tab for the modular Dev Menu.
+/// Minimalist Teleport & Dimension Travel tab using unified UIRowWidgets.
 /// </summary>
 public class DevTeleportTabView : MonoBehaviour
 {
+    [Header("Telemetry")]
     [SerializeField] private TMP_Text coordsReadoutText;
-    [SerializeField] private UIButtonWidget safeSurfaceBtn;
-    [SerializeField] private UIButtonWidget originBtn;
-    [SerializeField] private UIButtonWidget nudge10Btn;
-    [SerializeField] private UIButtonWidget nudge50Btn;
-    [SerializeField] private UIButtonWidget resetVelocityBtn;
-    [SerializeField] private UIButtonWidget overworldBtn;
-    [SerializeField] private UIButtonWidget backroomsBtn;
-    [SerializeField] private UIButtonWidget toggleMapBtn;
 
-    private readonly StringBuilder _sb = new StringBuilder(192);
+    [Header("Position Rows")]
+    [SerializeField] private UIRowWidget safeSurfaceRow;
+    [SerializeField] private UIRowWidget originRow;
+    [SerializeField] private UIRowWidget nudgeRow;
+    [SerializeField] private UIRowWidget resetVelocityRow;
+
+    [Header("Dimension Rows")]
+    [SerializeField] private UIRowWidget overworldRow;
+    [SerializeField] private UIRowWidget backroomsRow;
+
+    private readonly UIFocusGroup _focusGroup = new();
+    private readonly StringBuilder _sb = new(96);
+    private int _nudgeAmountIndex;
+    private static readonly float[] NudgeAmounts = { 10f, 50f };
 
     public void Initialize()
     {
-        safeSurfaceBtn?.BindClick(TeleportToSafeSurface);
-        originBtn?.BindClick(TeleportToOrigin);
-        nudge10Btn?.BindClick(() => TeleportNudgeUp(10f));
-        nudge50Btn?.BindClick(() => TeleportNudgeUp(50f));
-        resetVelocityBtn?.BindClick(ResetPlayerVelocity);
-        overworldBtn?.BindClick(TravelToOverworld);
-        backroomsBtn?.BindClick(TravelToBackrooms);
-        toggleMapBtn?.BindClick(ToggleRealtimeMap);
+        safeSurfaceRow?.ConfigureAction("Safe Surface", null, TeleportToSafeSurface);
+        originRow?.ConfigureAction("World Origin", "0, 0", TeleportToOrigin);
+        nudgeRow?.ConfigureChoice("Vertical Nudge", StepNudgeAmount, ExecuteNudge);
+        resetVelocityRow?.ConfigureAction("Reset Velocity", null, ResetPlayerVelocity);
+
+        overworldRow?.ConfigureAction("Overworld", null, TravelToOverworldAndRefresh);
+        backroomsRow?.ConfigureAction("Backrooms · Level 0", null, TravelToBackroomsAndRefresh);
+
+        _focusGroup.SetLayout(UIFocusGroup.Orientation.Vertical);
+        _focusGroup.AddItem(safeSurfaceRow != null ? safeSurfaceRow.Focusable : null);
+        _focusGroup.AddItem(originRow != null ? originRow.Focusable : null);
+        _focusGroup.AddItem(nudgeRow != null ? nudgeRow.Focusable : null);
+        _focusGroup.AddItem(resetVelocityRow != null ? resetVelocityRow.Focusable : null);
+        _focusGroup.AddItem(overworldRow != null ? overworldRow.Focusable : null);
+        _focusGroup.AddItem(backroomsRow != null ? backroomsRow.Focusable : null);
+
+        RefreshNudgeLabel();
+        RefreshDimensionBadges();
+    }
+
+    public void OnTabActivated()
+    {
+        RefreshNudgeLabel();
+        RefreshDimensionBadges();
+        _focusGroup.ResetInputState();
+        _focusGroup.FocusIndex(0, scrollToView: false);
+    }
+
+    public void TickInput()
+    {
+        _focusGroup.Tick();
     }
 
     public void RefreshStats(Vector3 pos, int bx, int by, int bz, int cx, int cz)
     {
-        if (coordsReadoutText == null) return;
+        if (coordsReadoutText != null)
+        {
+            _sb.Clear();
+            _sb.Append("Pos ");
+            UIStringFormat.AppendFixed1(_sb, pos.x);
+            _sb.Append(", ");
+            UIStringFormat.AppendFixed1(_sb, pos.y);
+            _sb.Append(", ");
+            UIStringFormat.AppendFixed1(_sb, pos.z);
+            _sb.Append("   ·   Chunk ").Append(cx).Append(", ").Append(cz);
+            coordsReadoutText.SetText(_sb);
+        }
 
-        _sb.Clear();
-        _sb.Append("<color=#94A3B8>World Coordinates:</color> <color=#F1F5F9>X: ")
-           .Append(pos.x.ToString("F2")).Append("  Y: ")
-           .Append(pos.y.ToString("F2")).Append("  Z: ")
-           .Append(pos.z.ToString("F2")).Append("</color>\n")
-           .Append("<color=#94A3B8>Block Integer:</color> <color=#22C55E>")
-           .Append(bx).Append(' ').Append(by).Append(' ').Append(bz)
-           .Append("</color>  |  <color=#94A3B8>Chunk:</color> [").Append(cx).Append(", ").Append(cz).Append(']');
+        RefreshDimensionBadges();
+    }
 
-        coordsReadoutText.SetText(_sb);
+    private void StepNudgeAmount(int dir)
+    {
+        _nudgeAmountIndex = (_nudgeAmountIndex + dir + NudgeAmounts.Length) % NudgeAmounts.Length;
+        RefreshNudgeLabel();
+    }
+
+    private void RefreshNudgeLabel()
+    {
+        nudgeRow?.SetChoiceText(_nudgeAmountIndex == 0 ? "+10m" : "+50m");
+    }
+
+    private void ExecuteNudge()
+    {
+        TeleportNudgeUp(NudgeAmounts[_nudgeAmountIndex]);
+    }
+
+    private void RefreshDimensionBadges()
+    {
+        string dimId = DimensionManager.Instance != null ? DimensionManager.Instance.CurrentDimensionId : "overworld";
+        bool isBackrooms = !string.IsNullOrEmpty(dimId) && dimId.IndexOf("backrooms", System.StringComparison.OrdinalIgnoreCase) >= 0;
+
+        overworldRow?.SetStatusBadge(!isBackrooms, "Active");
+        backroomsRow?.SetStatusBadge(isBackrooms, "Active");
+    }
+
+    private void TravelToOverworldAndRefresh()
+    {
+        TravelToOverworld();
+        RefreshDimensionBadges();
+    }
+
+    private void TravelToBackroomsAndRefresh()
+    {
+        TravelToBackrooms();
+        RefreshDimensionBadges();
     }
 
     public static void TeleportToSafeSurface()
@@ -100,11 +168,6 @@ public class DevTeleportTabView : MonoBehaviour
             DimensionManager.Instance.SwitchDimension("backrooms_level0");
         else
             Debug.LogWarning("[DevTeleportTabView] DimensionManager not found in scene.");
-    }
-
-    public static void ToggleRealtimeMap()
-    {
-        VoxelMapController.Instance?.ToggleMap();
     }
 
     private static PlayerController ResolvePlayer()

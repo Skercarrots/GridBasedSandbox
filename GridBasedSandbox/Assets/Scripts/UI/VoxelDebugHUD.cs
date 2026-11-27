@@ -4,9 +4,8 @@ using UnityEngine;
 using UnityEngine.Profiling;
 
 /// <summary>
-/// Modular, prefab-driven Minecraft-style (F3) in-game debug screen.
-/// Throttles text rebuilds to refreshInterval (5 Hz default) and caches per-column
-/// biome/zone lookups so idle frames incur near-zero CPU and zero GC allocations.
+/// Minimalist, zero-GC Minecraft-style (F3) in-game debug screen.
+/// Starts hidden; right panel is anchored Bottom-Right so it never collides with the Minimap or Inventory.
 /// </summary>
 public class VoxelDebugHUD : UIWindow
 {
@@ -25,7 +24,6 @@ public class VoxelDebugHUD : UIWindow
     private Camera _playerCamera;
     private Rigidbody _playerRb;
 
-    // Smoothed FPS accumulators
     private float _fpsAccumulator;
     private int _fpsFrames;
     private float _fpsTimer = 0.2f;
@@ -33,7 +31,6 @@ public class VoxelDebugHUD : UIWindow
     private float _currentMs = 16.6f;
     private float _nextRefreshTime;
 
-    // Cached column biome/zone lookup to avoid re-sampling Perlin noise when standing in the same block
     private int _cachedBx = int.MinValue;
     private int _cachedBz = int.MinValue;
     private int _cachedSeed = int.MinValue;
@@ -44,7 +41,6 @@ public class VoxelDebugHUD : UIWindow
     private BackroomsContinentProfile _cachedContinent;
     private BackroomsZoneProfile _cachedZone;
 
-    // Reusable StringBuilders (zero GC allocation per refresh)
     private readonly StringBuilder _leftSb = new StringBuilder(1024);
     private readonly StringBuilder _rightSb = new StringBuilder(1024);
 
@@ -58,6 +54,12 @@ public class VoxelDebugHUD : UIWindow
 
         Instance = this;
         base.Awake();
+
+        if (canvasGroup != null)
+        {
+            canvasGroup.interactable = false;
+            canvasGroup.blocksRaycasts = false;
+        }
     }
 
     protected override void OnAfterOpen()
@@ -139,26 +141,27 @@ public class VoxelDebugHUD : UIWindow
         int chunkWidth = settings != null ? settings.chunkWidth : 16;
         string dimId = DimensionManager.Instance != null ? DimensionManager.Instance.CurrentDimensionId : "overworld";
 
-        // ── LEFT PANEL ────────────────────────────────────────────────────────
+        // ── LEFT PANEL (Top-Left) ─────────────────────────────────────────────
         _leftSb.Clear();
-        _leftSb.Append("<color=#38BDF8><b>Voxel World Debug (F3)</b></color> <color=#64748B>(Unity ").Append(Application.unityVersion).AppendLine(")</color>");
-        _leftSb.Append("<color=#94A3B8>FPS:</color> <color=#22C55E>").Append(Mathf.RoundToInt(_currentFps)).Append("</color>")
-               .Append(" <color=#94A3B8>(").Append(_currentMs.ToString("F1")).AppendLine(" ms)</color>");
+        _leftSb.Append("<color=#F3F4F6><b>DEBUG</b></color>   <color=#34D399>").Append(Mathf.RoundToInt(_currentFps)).Append(" fps</color>")
+               .Append(" <color=#6B7280>(");
+        UIStringFormat.AppendFixed1(_leftSb, _currentMs);
+        _leftSb.AppendLine(" ms)</color>");
 
         if (worldManager != null)
         {
             string dimName = worldManager.CurrentDimensionProfile != null
                 ? worldManager.CurrentDimensionProfile.dimensionName
                 : dimId;
-            _leftSb.Append("<color=#94A3B8>Dimension:</color> <color=#FBBF24><b>").Append(dimName).AppendLine("</b></color>");
-            _leftSb.Append("<color=#94A3B8>Seed:</color> <color=#F1F5F9>").Append(seed).AppendLine("</color>");
-            _leftSb.Append("<color=#94A3B8>Chunks:</color> <color=#22C55E>").Append(worldManager.ActiveChunkCount).Append("</color> active, ")
-                   .Append("<color=#F1F5F9>").Append(worldManager.CachedChunkCount).Append("</color> cached, ")
-                   .Append("<color=#FBBF24>").Append(worldManager.RebuildQueueCount).AppendLine("</color> queued");
+            _leftSb.Append("<color=#9CA3AF>Dimension</color>  <color=#F3F4F6>").Append(dimName).AppendLine("</color>");
+            _leftSb.Append("<color=#9CA3AF>Seed</color>       <color=#F3F4F6>").Append(seed).AppendLine("</color>");
+            _leftSb.Append("<color=#9CA3AF>Chunks</color>     <color=#F3F4F6>").Append(worldManager.ActiveChunkCount)
+                   .Append("</color> <color=#6B7280>active · ").Append(worldManager.CachedChunkCount)
+                   .Append(" cached · ").Append(worldManager.RebuildQueueCount).AppendLine(" queued</color>");
         }
         else
         {
-            _leftSb.AppendLine("<color=#64748B>WorldManager: Not loaded in scene</color>");
+            _leftSb.AppendLine("<color=#6B7280>WorldManager unavailable</color>");
         }
 
         _leftSb.AppendLine();
@@ -176,24 +179,28 @@ public class VoxelDebugHUD : UIWindow
             int ly = settings != null ? settings.WorldYToLocal(by) : by;
             int lz = bz - cz * chunkWidth;
 
-            _leftSb.Append("<color=#94A3B8>XYZ:</color> <color=#F1F5F9>")
-                   .Append(pos.x.ToString("F2")).Append(" / ")
-                   .Append(pos.y.ToString("F2")).Append(" / ")
-                   .Append(pos.z.ToString("F2")).AppendLine("</color>");
+            _leftSb.Append("<color=#9CA3AF>XYZ</color>        <color=#F3F4F6>");
+            UIStringFormat.AppendFixed2(_leftSb, pos.x);
+            _leftSb.Append(" / ");
+            UIStringFormat.AppendFixed2(_leftSb, pos.y);
+            _leftSb.Append(" / ");
+            UIStringFormat.AppendFixed2(_leftSb, pos.z);
+            _leftSb.AppendLine("</color>");
 
-            _leftSb.Append("<color=#94A3B8>Block:</color> <color=#22C55E>")
-                   .Append(bx).Append(' ').Append(by).Append(' ').Append(bz).AppendLine("</color>");
-
-            _leftSb.Append("<color=#94A3B8>Chunk:</color> [").Append(cx).Append(", ").Append(cz).Append("] <color=#94A3B8>local:</color> [")
-                   .Append(lx).Append(", ").Append(ly).Append(", ").Append(lz).AppendLine("]");
+            _leftSb.Append("<color=#9CA3AF>Block</color>      <color=#F3F4F6>")
+                   .Append(bx).Append(' ').Append(by).Append(' ').Append(bz)
+                   .Append("   <color=#6B7280>chunk [").Append(cx).Append(", ").Append(cz)
+                   .Append("] local [").Append(lx).Append(", ").Append(ly).Append(", ").Append(lz).AppendLine("]</color>");
 
             if (_playerRb != null)
             {
                 Vector3 vel = _playerRb.linearVelocity;
                 float hSpeed = new Vector2(vel.x, vel.z).magnitude;
-                _leftSb.Append("<color=#94A3B8>Speed:</color> <color=#F1F5F9>")
-                       .Append(hSpeed.ToString("F1")).Append(" m/s</color> <color=#64748B>(vert: ")
-                       .Append(vel.y.ToString("F1")).AppendLine(" m/s)</color>");
+                _leftSb.Append("<color=#9CA3AF>Speed</color>      <color=#F3F4F6>");
+                UIStringFormat.AppendFixed1(_leftSb, hSpeed);
+                _leftSb.Append(" m/s</color> <color=#6B7280>(v ");
+                UIStringFormat.AppendFixed1(_leftSb, vel.y);
+                _leftSb.AppendLine(")</color>");
             }
 
             Transform lookTr = _playerCamera != null ? _playerCamera.transform : _playerTransform;
@@ -201,8 +208,12 @@ public class VoxelDebugHUD : UIWindow
             float pitch = lookTr.eulerAngles.x;
             if (pitch > 180f) pitch -= 360f;
 
-            _leftSb.Append("<color=#94A3B8>Facing:</color> <color=#F1F5F9>").Append(GetCardinalFacing(yaw)).Append("</color>")
-                   .Append(" <color=#64748B>(Yaw: ").Append(yaw.ToString("F1")).Append(" / Pitch: ").Append(pitch.ToString("F1")).AppendLine(")</color>");
+            _leftSb.Append("<color=#9CA3AF>Facing</color>     <color=#F3F4F6>").Append(GetCardinalFacing(yaw)).Append("</color>")
+                   .Append(" <color=#6B7280>(");
+            UIStringFormat.AppendFixed1(_leftSb, yaw);
+            _leftSb.Append(" / ");
+            UIStringFormat.AppendFixed1(_leftSb, pitch);
+            _leftSb.AppendLine(")</color>");
 
             _leftSb.AppendLine();
 
@@ -235,55 +246,42 @@ public class VoxelDebugHUD : UIWindow
                 string biomeName = _cachedBiome != null ? _cachedBiome.biomeName : "Default";
                 int yOffset = _cachedSurfaceY - by;
 
-                _leftSb.Append("<color=#94A3B8>Biome:</color> <color=#FBBF24><b>").Append(biomeName).AppendLine("</b></color>");
-                _leftSb.Append("<color=#94A3B8>Climate:</color> ")
-                       .Append("<color=#64748B>C:</color><b>").Append(_cachedClimate.Continentalness.ToString("F2")).Append("</b> ")
-                       .Append("<color=#64748B>E:</color><b>").Append(_cachedClimate.Erosion.ToString("F2")).Append("</b> ")
-                       .Append("<color=#64748B>T:</color><b>").Append(_cachedClimate.Temperature.ToString("F2")).Append("</b> ")
-                       .Append("<color=#64748B>H:</color><b>").Append(_cachedClimate.Humidity.ToString("F2")).Append("</b> ")
-                       .Append("<color=#64748B>W:</color><b>").Append(_cachedClimate.Weirdness.ToString("F2")).AppendLine("</b>");
-
-                _leftSb.Append("<color=#94A3B8>Surface Y:</color> <color=#22C55E>").Append(_cachedSurfaceY).Append("</color>")
-                       .Append(" <color=#64748B>(delta: ").Append(yOffset >= 0 ? "+" : "").Append(yOffset).AppendLine(")</color>");
+                _leftSb.Append("<color=#9CA3AF>Biome</color>      <color=#F3F4F6>").Append(biomeName).AppendLine("</color>");
+                _leftSb.Append("<color=#9CA3AF>Surface Y</color>  <color=#F3F4F6>").Append(_cachedSurfaceY)
+                       .Append("</color> <color=#6B7280>(").Append(yOffset >= 0 ? "+" : "").Append(yOffset).AppendLine(")</color>");
             }
             else if (backroomsGen != null)
             {
                 string contName = _cachedContinent != null ? _cachedContinent.continentName : "Starting Sector";
-                string zoneName = _cachedZone != null ? _cachedZone.zoneName : "Standard Modular Lobby";
+                string zoneName = _cachedZone != null ? _cachedZone.zoneName : "Standard Lobby";
                 var dimProf = worldManager != null ? worldManager.CurrentDimensionProfile : null;
                 bool canBreak = dimProf == null || dimProf.allowBlockBreaking;
 
-                _leftSb.Append("<color=#94A3B8>Continent:</color> <color=#38BDF8><b>").Append(contName).AppendLine("</b></color>");
-                _leftSb.Append("<color=#94A3B8>Sub-Zone:</color> <color=#FBBF24><b>").Append(zoneName).AppendLine("</b></color>");
-                if (_cachedZone != null)
-                {
-                    string layoutName = _cachedZone.layout != null ? _cachedZone.layout.GetType().Name : "Default";
-                    _leftSb.Append("<color=#94A3B8>Layout:</color> <color=#F1F5F9>").Append(layoutName).Append("</color>");
-                    _leftSb.Append(" | Breaking: ").Append(canBreak ? "<color=#22C55E>ON</color>" : "<color=#EF4444>LOCKED</color>").AppendLine();
-                }
+                _leftSb.Append("<color=#9CA3AF>Sector</color>     <color=#F3F4F6>").Append(contName).AppendLine("</color>");
+                _leftSb.Append("<color=#9CA3AF>Zone</color>       <color=#F3F4F6>").Append(zoneName).AppendLine("</color>");
+                _leftSb.Append("<color=#9CA3AF>Breaking</color>   ").Append(canBreak ? "<color=#34D399>On</color>" : "<color=#F87171>Locked</color>").AppendLine();
             }
         }
         else
         {
-            _leftSb.AppendLine("<color=#EF4444>Player: Spawning / Not found</color>");
+            _leftSb.AppendLine("<color=#F87171>Player unavailable</color>");
         }
 
         _leftSb.AppendLine();
-        _leftSb.Append("<color=#64748B>[F3] HUD  |  [F1/F4] Dev Menu  |  [M] Map  |  [`] IDE</color>");
+        _leftSb.Append("<color=#6B7280>F3 HUD · M Minimap · F1 Dev · ` IDE · Esc Menu</color>");
 
         if (leftText != null)
             leftText.SetText(_leftSb);
 
-        // ── RIGHT PANEL ───────────────────────────────────────────────────────
+        // ── RIGHT PANEL (Bottom-Right) ────────────────────────────────────────
         _rightSb.Clear();
         PopulateTargetedBlockInfo(_rightSb, worldManager, settings, overworldGen, seed, chunkWidth);
 
         _rightSb.AppendLine();
-        _rightSb.Append("<color=#38BDF8><b>System / Hardware</b></color>").AppendLine();
         long allocatedMem = Profiler.GetTotalAllocatedMemoryLong() / (1024 * 1024);
         long reservedMem = Profiler.GetTotalReservedMemoryLong() / (1024 * 1024);
-        _rightSb.Append("<color=#94A3B8>Resolution:</color> ").Append(Screen.width).Append('x').Append(Screen.height).AppendLine();
-        _rightSb.Append("<color=#94A3B8>Memory:</color> ").Append(allocatedMem).Append("MB alloc / ").Append(reservedMem).AppendLine("MB reserved");
+        _rightSb.Append("<color=#6B7280>").Append(Screen.width).Append('x').Append(Screen.height)
+                .Append("  ·  ").Append(allocatedMem).Append('/').Append(reservedMem).Append(" MB</color>");
 
         if (rightText != null)
             rightText.SetText(_rightSb);
@@ -295,7 +293,6 @@ public class VoxelDebugHUD : UIWindow
         bool hasHit = false;
         Vector3 hitPoint = Vector3.zero;
         Vector3 hitNormal = Vector3.up;
-        Collider hitCollider = null;
         PlacedItem hoveredEntity = null;
 
         if (raycaster != null && raycaster.HasHit)
@@ -303,7 +300,6 @@ public class VoxelDebugHUD : UIWindow
             hasHit = true;
             hitPoint = raycaster.Point;
             hitNormal = raycaster.Normal;
-            hitCollider = raycaster.Collider;
             hoveredEntity = raycaster.HoveredEntity;
         }
         else if (_playerCamera != null)
@@ -315,14 +311,13 @@ public class VoxelDebugHUD : UIWindow
                 hasHit = true;
                 hitPoint = hit.point;
                 hitNormal = hit.normal;
-                hitCollider = hit.collider;
-                hoveredEntity = hitCollider.GetComponentInParent<PlacedItem>();
+                hoveredEntity = hit.collider.GetComponentInParent<PlacedItem>();
             }
         }
 
         if (!hasHit)
         {
-            sb.Append("<color=#64748B><b>Targeted Block:</b> None (Air / Out of range)</color>").AppendLine();
+            sb.AppendLine("<color=#6B7280>TARGET  None</color>");
             return;
         }
 
@@ -331,11 +326,11 @@ public class VoxelDebugHUD : UIWindow
             string entityName = hoveredEntity.ItemData != null ? hoveredEntity.ItemData.itemName : hoveredEntity.gameObject.name;
             float dist = _playerCamera != null ? Vector3.Distance(_playerCamera.transform.position, hitPoint) : 0f;
 
-            sb.Append("<color=#38BDF8><b>Targeted Entity</b></color>").AppendLine();
-            sb.Append("  <color=#94A3B8>Name:</color> <color=#FBBF24><b>").Append(entityName).AppendLine("</b></color>");
-            sb.Append("  <color=#94A3B8>Type:</color> <color=#F1F5F9>").Append(hoveredEntity.GetType().Name).AppendLine("</color>");
-            sb.Append("  <color=#94A3B8>Distance:</color> <color=#F1F5F9>").Append(dist.ToString("F2")).AppendLine("m</color>");
-            sb.Append("  <color=#94A3B8>Interactable:</color> <color=#F1F5F9>").Append(hoveredEntity.IsInteractable).AppendLine("</color>");
+            sb.AppendLine("<color=#F3F4F6><b>TARGET ENTITY</b></color>");
+            sb.Append("<color=#9CA3AF>Name</color>      <color=#F3F4F6>").Append(entityName).AppendLine("</color>");
+            sb.Append("<color=#9CA3AF>Distance</color>  <color=#F3F4F6>");
+            UIStringFormat.AppendFixed2(sb, dist);
+            sb.AppendLine("m</color>");
             return;
         }
 
@@ -372,37 +367,32 @@ public class VoxelDebugHUD : UIWindow
                 }
                 else if (blockId != 0)
                 {
-                    blockName = "Unknown Block";
+                    blockName = "Unknown";
                 }
             }
         }
 
-        int tcx = Mathf.FloorToInt((float)targetPos.x / chunkWidth);
-        int tcz = Mathf.FloorToInt((float)targetPos.z / chunkWidth);
-        int tlx = targetPos.x - tcx * chunkWidth;
-        int tly = settings != null ? settings.WorldYToLocal(targetPos.y) : targetPos.y;
-        int tlz = targetPos.z - tcz * chunkWidth;
         bool dimLocked = worldManager != null && worldManager.CurrentDimensionProfile != null && !worldManager.CurrentDimensionProfile.allowBlockBreaking;
 
-        sb.Append("<color=#38BDF8><b>Targeted Block</b></color>").AppendLine();
-        sb.Append("  <color=#94A3B8>Name:</color> <color=#FBBF24><b>").Append(blockName).Append("</b></color>")
-          .Append(" <color=#64748B>(ID: ").Append(blockId).AppendLine(")</color>");
-        sb.Append("  <color=#94A3B8>Pos:</color> <color=#F1F5F9>").Append(targetPos.x).Append(", ").Append(targetPos.y).Append(", ").Append(targetPos.z).AppendLine("</color>");
-        sb.Append("  <color=#94A3B8>Chunk:</color> [").Append(tcx).Append(", ").Append(tcz).Append("] <color=#94A3B8>local:</color> [")
-          .Append(tlx).Append(", ").Append(tly).Append(", ").Append(tlz).AppendLine("]");
-        sb.Append("  <color=#94A3B8>Face:</color> <color=#22C55E>").Append(GetFaceName(hitNormal)).AppendLine("</color>");
-        sb.Append("  <color=#94A3B8>Distance:</color> <color=#F1F5F9>").Append(distance.ToString("F2")).AppendLine("m</color>");
+        sb.Append("<color=#F3F4F6><b>TARGET</b></color>  <color=#F3F4F6>").Append(blockName)
+          .Append("</color> <color=#6B7280>#").Append(blockId).AppendLine("</color>");
+        sb.Append("<color=#9CA3AF>Pos</color>     <color=#F3F4F6>")
+          .Append(targetPos.x).Append(", ").Append(targetPos.y).Append(", ").Append(targetPos.z).AppendLine("</color>");
+        sb.Append("<color=#9CA3AF>Face</color>    <color=#F3F4F6>").Append(GetFaceName(hitNormal))
+          .Append("</color> <color=#6B7280>(");
+        UIStringFormat.AppendFixed2(sb, distance);
+        sb.AppendLine("m)</color>");
 
         if (dimLocked)
-            sb.AppendLine("  <color=#94A3B8>Breakable:</color> <color=#EF4444>False (Dimension Locked)</color>");
+            sb.AppendLine("<color=#9CA3AF>Break</color>   <color=#F87171>Locked</color>");
         else
-            sb.Append("  <color=#94A3B8>Breakable:</color> ").Append(isBreakable ? "<color=#22C55E>True</color>" : "<color=#EF4444>False (Unbreakable)</color>").AppendLine();
+            sb.Append("<color=#9CA3AF>Break</color>   ").Append(isBreakable ? "<color=#34D399>Yes</color>" : "<color=#F87171>No</color>").AppendLine();
 
         if (overworldGen != null)
         {
             var targetBiome = overworldGen.GetBiome(targetPos.x, targetPos.z, seed);
             if (targetBiome != null)
-                sb.Append("  <color=#94A3B8>Target Biome:</color> <color=#F1F5F9>").Append(targetBiome.biomeName).AppendLine("</color>");
+                sb.Append("<color=#9CA3AF>Biome</color>   <color=#F3F4F6>").Append(targetBiome.biomeName).AppendLine("</color>");
         }
     }
 

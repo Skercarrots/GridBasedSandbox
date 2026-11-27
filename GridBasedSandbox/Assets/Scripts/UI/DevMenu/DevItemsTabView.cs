@@ -1,40 +1,44 @@
 using System;
 using System.Collections.Generic;
-using TMPro;
+using System.Text;
 using UnityEngine;
+using UnityEngine.UI;
 
 /// <summary>
-/// Pooled creative item & block catalog tab for the modular Dev Menu.
-/// Reuses UITabButtonWidget and UIItemTileWidget pools to eliminate Destroy/Instantiate churn.
+/// Minimalist pooled creative item & block catalog tab with 2D keyboard + mouse navigation.
+/// Grants items via InventoryManager without modifying any Inventory scripts.
 /// </summary>
 public class DevItemsTabView : MonoBehaviour
 {
     [Header("Theme")]
     [SerializeField] private UITheme theme;
 
-    [Header("Categories")]
-    [SerializeField] private Transform categoryContainer;
-    [SerializeField] private UITabButtonWidget categoryButtonPrefab;
+    [Header("Filter & Quantity Rows")]
+    [SerializeField] private UIRowWidget categoryRow;
+    [SerializeField] private UIRowWidget qtyRow;
 
     [Header("Item Grid")]
+    [SerializeField] private ScrollRect itemsScrollRect;
     [SerializeField] private Transform itemsGridContainer;
     [SerializeField] private UIItemTileWidget itemTilePrefab;
 
-    [Header("Quantity Controls")]
-    [SerializeField] private UIButtonWidget[] qtyButtons;
+    [Header("Quantity Options")]
     [SerializeField] private int[] qtyValues = { 1, 16, 32, 64 };
-    [SerializeField] private TMP_Text feedbackText;
 
     private DevMenuItemPalette _palette;
-    private string _activeCategory = "ALL";
-    private int _selectedGrantAmount = 64;
+    private readonly List<string> _categories = new();
+    private int _categoryIndex = 0;
+    private int _qtyIndex = 3; // Default 64
     private Sprite _fallbackCubeIcon;
     private readonly Dictionary<byte, ItemData> _runtimeItemDataCache = new();
-    private readonly List<string> _categoryKeys = new();
-    private UIObjectPool<UITabButtonWidget> _categoryPool;
     private UIObjectPool<UIItemTileWidget> _itemPool;
+    private readonly UIFocusGroup _focusGroup = new();
+    private readonly StringBuilder _sb = new(32);
     private Action<string> _statusReporter;
     private bool _initialized;
+
+    private string ActiveCategory => (_categoryIndex >= 0 && _categoryIndex < _categories.Count) ? _categories[_categoryIndex] : "ALL";
+    private int SelectedGrantAmount => (qtyValues != null && _qtyIndex >= 0 && _qtyIndex < qtyValues.Length) ? qtyValues[_qtyIndex] : 64;
 
     public void Initialize(Action<string> statusReporter)
     {
@@ -43,34 +47,57 @@ public class DevItemsTabView : MonoBehaviour
         if (!_initialized)
         {
             _initialized = true;
-            if (categoryButtonPrefab != null && categoryContainer != null)
-                _categoryPool = new UIObjectPool<UITabButtonWidget>(categoryButtonPrefab, categoryContainer);
             if (itemTilePrefab != null && itemsGridContainer != null)
                 _itemPool = new UIObjectPool<UIItemTileWidget>(itemTilePrefab, itemsGridContainer);
 
-            if (qtyButtons != null)
-            {
-                for (int i = 0; i < qtyButtons.Length && i < qtyValues.Length; i++)
-                {
-                    int amt = qtyValues[i];
-                    qtyButtons[i]?.BindClick(() =>
-                    {
-                        _selectedGrantAmount = amt;
-                        UpdateQtyVisuals();
-                    });
-                }
-            }
+            categoryRow?.ConfigureChoice("Category", StepCategory, () => StepCategory(+1));
+            qtyRow?.ConfigureChoice("Quantity", StepQty, () => StepQty(+1));
+
+            _focusGroup.SetLayout(UIFocusGroup.Orientation.Grid, columns: 3, headerRowCount: 2);
+            _focusGroup.SetScrollRect(itemsScrollRect);
         }
 
-        UpdateQtyVisuals();
-        RefreshCatalog();
+        RefreshCatalog(preserveFocus: false);
     }
 
-    public void RefreshCatalog()
+    public void OnTabActivated()
+    {
+        RefreshCatalog(preserveFocus: false);
+        _focusGroup.ResetInputState();
+        int startIdx = _focusGroup.Count > 2 ? 2 : 0;
+        _focusGroup.FocusIndex(startIdx, scrollToView: false);
+    }
+
+    public void TickInput()
+    {
+        if (Input.GetKeyDown(KeyCode.R))
+            StepQty(+1);
+
+        _focusGroup.Tick();
+    }
+
+    public void RefreshCatalog(bool preserveFocus = true)
     {
         EnsurePaletteLoaded();
-        RebuildCategoryButtons();
-        RebuildItemsGrid();
+        RefreshCategoryList();
+        UpdateHeaderVisuals();
+        RebuildItemsGrid(preserveFocus);
+    }
+
+    private void StepCategory(int dir)
+    {
+        if (_categories.Count == 0) return;
+        _categoryIndex = (_categoryIndex + dir + _categories.Count) % _categories.Count;
+        UpdateHeaderVisuals();
+        RebuildItemsGrid(preserveFocus: true);
+        _focusGroup.FocusIndex(0, scrollToView: false);
+    }
+
+    private void StepQty(int dir)
+    {
+        if (qtyValues == null || qtyValues.Length == 0) return;
+        _qtyIndex = (_qtyIndex + dir + qtyValues.Length) % qtyValues.Length;
+        UpdateHeaderVisuals();
     }
 
     private void EnsurePaletteLoaded()
@@ -136,74 +163,58 @@ public class DevItemsTabView : MonoBehaviour
         targetPalette.items.Add(new DevMenuItemEntry { displayName = "Robot", voxelBlockId = 0, isEntity = true, category = "Entities", defaultAmount = 1, isEnabled = true });
     }
 
-    private void RebuildCategoryButtons()
+    private void RefreshCategoryList()
     {
-        if (_categoryPool == null) return;
-        _categoryPool.ReleaseAll();
-        _categoryKeys.Clear();
+        string prev = ActiveCategory;
+        _categories.Clear();
 
-        var categories = _palette != null ? _palette.GetCategories() : new List<string> { "ALL" };
-        for (int i = 0; i < categories.Count; i++)
-        {
-            string catName = categories[i];
-            var btn = _categoryPool.Get();
-            btn.Configure($"<b>{catName}</b>", () =>
-            {
-                _activeCategory = catName;
-                UpdateCategoryVisuals();
-                RebuildItemsGrid();
-            });
-            _categoryKeys.Add(catName);
-        }
+        if (_palette != null)
+            _categories.AddRange(_palette.GetCategories());
+        else
+            _categories.Add("ALL");
 
-        UpdateCategoryVisuals();
+        int idx = _categories.FindIndex(c => string.Equals(c, prev, StringComparison.OrdinalIgnoreCase));
+        _categoryIndex = idx >= 0 ? idx : 0;
     }
 
-    private void UpdateCategoryVisuals()
+    private void UpdateHeaderVisuals()
     {
-        if (_categoryPool == null) return;
-        Color activeBg = theme != null ? theme.actionAccent : new Color(0.96f, 0.62f, 0.04f, 1f);
-        Color inactiveBg = theme != null ? theme.buttonBg : new Color(0.12f, 0.15f, 0.21f, 1f);
-        Color activeText = theme != null ? theme.actionTextDark : Color.black;
-        Color inactiveText = theme != null ? theme.textMuted : Color.gray;
-        Color indicator = theme != null ? theme.actionAccent : activeBg;
+        categoryRow?.SetChoiceText(ActiveCategory);
 
-        var items = _categoryPool.Items;
-        for (int i = 0; i < _categoryKeys.Count && i < items.Count; i++)
+        if (qtyRow != null)
         {
-            bool active = string.Equals(_activeCategory, _categoryKeys[i], StringComparison.OrdinalIgnoreCase);
-            items[i]?.SetActive(active, activeBg, inactiveBg, activeText, inactiveText, indicator);
+            _sb.Clear();
+            _sb.Append('x').Append(SelectedGrantAmount);
+            qtyRow.SetChoiceText(_sb);
         }
     }
 
-    private void RebuildItemsGrid()
+    private void RebuildItemsGrid(bool preserveFocus)
     {
         if (_itemPool == null) return;
-        _itemPool.ReleaseAll();
 
-        var entries = _palette != null ? _palette.GetItemsByCategory(_activeCategory) : new List<DevMenuItemEntry>();
+        int prevFocused = _focusGroup.FocusedIndex;
+        _itemPool.ReleaseAll();
+        _focusGroup.Clear();
+
+        if (categoryRow != null) _focusGroup.AddItem(categoryRow.Focusable);
+        if (qtyRow != null) _focusGroup.AddItem(qtyRow.Focusable);
+
+        var entries = _palette != null ? _palette.GetItemsByCategory(ActiveCategory) : new List<DevMenuItemEntry>();
         for (int i = 0; i < entries.Count; i++)
         {
             var entry = entries[i];
             if (entry == null) continue;
             var tile = _itemPool.Get();
             tile.Bind(entry, GetCategoryColor(entry.category), e => GrantPaletteItem(e, -1));
+            _focusGroup.AddItem(tile.Focusable);
         }
-    }
 
-    private void UpdateQtyVisuals()
-    {
-        if (qtyButtons == null) return;
-        Color activeBg = theme != null ? theme.actionAccent : new Color(0.96f, 0.62f, 0.04f, 1f);
-        Color inactiveBg = theme != null ? theme.buttonBg : new Color(0.12f, 0.15f, 0.21f, 1f);
-        Color activeText = theme != null ? theme.actionTextDark : Color.black;
-        Color inactiveText = theme != null ? theme.textMuted : Color.gray;
+        if (itemsScrollRect != null)
+            itemsScrollRect.verticalNormalizedPosition = 1f;
 
-        for (int i = 0; i < qtyButtons.Length && i < qtyValues.Length; i++)
-        {
-            bool selected = _selectedGrantAmount == qtyValues[i];
-            qtyButtons[i]?.SetColors(selected ? activeBg : inactiveBg, selected ? activeText : inactiveText);
-        }
+        if (preserveFocus && prevFocused >= 0 && prevFocused < _focusGroup.Count)
+            _focusGroup.FocusIndex(prevFocused, scrollToView: false);
     }
 
     public void GrantPaletteItem(DevMenuItemEntry entry, int amount = -1)
@@ -211,7 +222,7 @@ public class DevItemsTabView : MonoBehaviour
         var invMgr = FindFirstObjectByType<InventoryManager>();
         if (invMgr == null) return;
 
-        int finalAmount = amount > 0 ? amount : (entry.isEntity ? entry.defaultAmount : _selectedGrantAmount);
+        int finalAmount = amount > 0 ? amount : (entry.isEntity ? entry.defaultAmount : SelectedGrantAmount);
 
         if (entry.itemData != null)
         {
@@ -287,10 +298,9 @@ public class DevItemsTabView : MonoBehaviour
 
     private void ShowGrantFeedback(string itemName, int amount)
     {
-        string msg = $"<color=#22C55E>Added {amount}x {itemName} to inventory</color>";
-        if (feedbackText != null)
-            feedbackText.text = msg;
-        _statusReporter?.Invoke(msg);
+        _sb.Clear();
+        _sb.Append('+').Append(amount).Append(' ').Append(itemName);
+        _statusReporter?.Invoke(_sb.ToString());
     }
 
     private Color GetCategoryColor(string category)
@@ -299,11 +309,11 @@ public class DevItemsTabView : MonoBehaviour
             return theme != null ? theme.borderSubtle : Color.gray;
 
         string c = category.ToLowerInvariant();
-        if (c.Contains("ore")) return theme != null ? theme.actionAccent : new Color(0.96f, 0.62f, 0.04f, 1f);
+        if (c.Contains("ore")) return theme != null ? theme.actionAccent : new Color(0.984f, 0.749f, 0.141f, 1f);
         if (c.Contains("flora") || c.Contains("leaves") || c.Contains("wood") || c.Contains("log"))
-            return theme != null ? theme.successAccent : new Color(0.13f, 0.77f, 0.37f, 1f);
+            return theme != null ? theme.successAccent : new Color(0.204f, 0.827f, 0.600f, 1f);
         if (c.Contains("fluid") || c.Contains("water"))
-            return theme != null ? theme.primaryAccent : new Color(0.22f, 0.74f, 0.97f, 1f);
+            return theme != null ? theme.primaryAccent : new Color(0.220f, 0.741f, 0.973f, 1f);
         if (c.Contains("entit")) return new Color(0.65f, 0.55f, 0.98f, 1f);
         if (c.Contains("terrain") || c.Contains("stone") || c.Contains("dirt") || c.Contains("grass") || c.Contains("sand"))
             return new Color(0.78f, 0.70f, 0.58f, 1f);

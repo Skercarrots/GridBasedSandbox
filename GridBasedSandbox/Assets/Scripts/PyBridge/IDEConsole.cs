@@ -6,9 +6,8 @@ using UnityEngine;
 using UnityEngine.UI;
 
 /// <summary>
-/// Professional in-game debugging console for Python stdout and stderr logs.
-/// Supports collapsible dock, log filtering, clear, copy to clipboard, and auto-scroll.
-/// Styled to match the F3 debug HUD aesthetic.
+/// Minimalist in-game debugging console for Python stdout and stderr logs.
+/// Uses zero-alloc SetText and deferred LateUpdate scrolling to avoid layout thrash.
 /// </summary>
 public class IDEConsole : MonoBehaviour
 {
@@ -16,12 +15,11 @@ public class IDEConsole : MonoBehaviour
 
     private struct ConsoleEntry
     {
-        public string timestamp;
         public string message;
         public LogType type;
     }
 
-    [Header("UI References (auto-created if not bound)")]
+    [Header("UI References")]
     [SerializeField] private GameObject consolePanel;
     [SerializeField] private TextMeshProUGUI logText;
     [SerializeField] private ScrollRect scrollRect;
@@ -32,9 +30,12 @@ public class IDEConsole : MonoBehaviour
     private LogFilter _currentFilter = LogFilter.All;
     private bool _autoScroll = true;
     private bool _isOpen = true;
-    private const int MAX_LOGS = 300;
+    private bool _scrollToBottomPending;
+    private const int MAX_LOGS = 200;
 
     public bool IsOpen => _isOpen;
+    public string LastMessage { get; private set; } = "Ready";
+    public event Action<string, bool> OnNewMessage;
 
     public void BindReferences(GameObject panel, TextMeshProUGUI text, ScrollRect scroll, TextMeshProUGUI status = null)
     {
@@ -57,7 +58,16 @@ public class IDEConsole : MonoBehaviour
 
     private void Start()
     {
-        AddLog("[IDE] Debug Console ready. stdout & stderr stream here.", LogType.Log);
+        AddLog("Console ready.", LogType.Log);
+    }
+
+    private void LateUpdate()
+    {
+        if (!_scrollToBottomPending) return;
+        _scrollToBottomPending = false;
+
+        if (_autoScroll && scrollRect != null && scrollRect.gameObject.activeInHierarchy)
+            scrollRect.verticalNormalizedPosition = 0f;
     }
 
     private void HandleGlobalPythonOutput(ScriptRunner runner, string message, LogType type)
@@ -65,21 +75,16 @@ public class IDEConsole : MonoBehaviour
         AddLog(message, type);
     }
 
-    public string LastMessage { get; private set; } = "Ready";
-    public event Action<string, bool> OnNewMessage;
-
     public void AddLog(string message, LogType type)
     {
         if (string.IsNullOrEmpty(message)) return;
 
-        var entry = new ConsoleEntry
+        _entries.Add(new ConsoleEntry
         {
-            timestamp = DateTime.Now.ToString("HH:mm:ss"),
             message = message,
             type = type
-        };
+        });
 
-        _entries.Add(entry);
         if (_entries.Count > MAX_LOGS)
             _entries.RemoveAt(0);
 
@@ -93,15 +98,12 @@ public class IDEConsole : MonoBehaviour
     public void Clear()
     {
         _entries.Clear();
-        LastMessage = "Console cleared";
+        LastMessage = "Cleared";
         OnNewMessage?.Invoke(LastMessage, false);
         RefreshLogView();
     }
 
-    public void ToggleConsole()
-    {
-        SetConsoleOpen(!_isOpen);
-    }
+    public void ToggleConsole() => SetConsoleOpen(!_isOpen);
 
     public void SetConsoleOpen(bool open)
     {
@@ -116,10 +118,7 @@ public class IDEConsole : MonoBehaviour
         RefreshLogView();
     }
 
-    public void ToggleAutoScroll()
-    {
-        _autoScroll = !_autoScroll;
-    }
+    public void ToggleAutoScroll() => _autoScroll = !_autoScroll;
 
     public void CopyAllToClipboard()
     {
@@ -140,19 +139,15 @@ public class IDEConsole : MonoBehaviour
             if (_currentFilter == LogFilter.OutputOnly && isError) continue;
             if (_currentFilter == LogFilter.ErrorsOnly && !isError) continue;
 
-            string colorTag = isError ? "#F87171" : (isWarning ? "#FBBF24" : "#CBD5E1");
-            _sb.Append("<color=#64748B>> </color><color=").Append(colorTag).Append(">")
+            string colorTag = isError ? "#F87171" : (isWarning ? "#FBBF24" : "#9CA3AF");
+            _sb.Append("<color=#6B7280>> </color><color=").Append(colorTag).Append('>')
                .Append(e.message)
-               .Append("</color>")
-               .AppendLine();
+               .Append("</color>\n");
         }
 
-        logText.text = _sb.ToString();
+        logText.SetText(_sb);
 
         if (_autoScroll && scrollRect != null)
-        {
-            Canvas.ForceUpdateCanvases();
-            scrollRect.verticalNormalizedPosition = 0f;
-        }
+            _scrollToBottomPending = true;
     }
 }

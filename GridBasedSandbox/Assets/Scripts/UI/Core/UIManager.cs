@@ -5,8 +5,8 @@ using UnityEngine.EventSystems;
 
 /// <summary>
 /// Central coordinator for all modular non-inventory UI windows.
-/// Handles hotkeys, Escape stack closing, sorting order, GameState sync, and cursor locking.
-/// Auto-instantiates from Resources/UI/UIRoot prefab if not present in the scene.
+/// Handles hotkeys, Escape stack closing + Quick Menu hub, modal exclusion,
+/// sorting order, GameState sync, and cursor locking.
 /// </summary>
 public class UIManager : MonoBehaviour
 {
@@ -21,6 +21,7 @@ public class UIManager : MonoBehaviour
     [SerializeField] private UITheme theme;
 
     [Header("Managed Windows")]
+    [SerializeField] private QuickMenuController quickMenu;
     [SerializeField] private VoxelDebugHUD debugHud;
     [SerializeField] private VoxelMapController worldMap;
     [SerializeField] private DevMenuController devMenu;
@@ -29,6 +30,7 @@ public class UIManager : MonoBehaviour
 
     private readonly List<UIWindow> _openOrder = new();
     private int _nextDynamicOrder = 1000;
+    private bool _closingOtherModals;
 
     public UITheme Theme => theme;
 
@@ -83,13 +85,19 @@ public class UIManager : MonoBehaviour
         if (!typingInInput)
         {
             if (Input.GetKeyDown(KeyCode.F3))
+            {
                 debugHud?.Toggle();
+                quickMenu?.RefreshOverlayToggles();
+            }
 
             if (Input.GetKeyDown(KeyCode.F1) || Input.GetKeyDown(KeyCode.F4))
                 devMenu?.Toggle();
 
             if (Input.GetKeyDown(KeyCode.M))
+            {
                 worldMap?.Toggle();
+                quickMenu?.RefreshOverlayToggles();
+            }
 
             if (Input.GetKeyDown(KeyCode.BackQuote) || Input.GetKeyDown(KeyCode.Quote))
                 pythonIde?.Toggle();
@@ -119,6 +127,12 @@ public class UIManager : MonoBehaviour
                 return;
             }
         }
+
+        if (quickMenu != null && !quickMenu.IsOpen)
+        {
+            quickMenu.Open();
+            LastEscapeConsumedFrame = Time.frameCount;
+        }
     }
 
     public void RegisterWindow(UIWindow window)
@@ -131,11 +145,27 @@ public class UIManager : MonoBehaviour
     {
         if (window == null) return;
 
+        if (window.IsOpen && window.BlocksGameplayInput && !_closingOtherModals)
+        {
+            _closingOtherModals = true;
+            for (int i = _openOrder.Count - 1; i >= 0; i--)
+            {
+                UIWindow other = _openOrder[i];
+                if (other != null && other != window && other.IsOpen && other.BlocksGameplayInput)
+                    other.Close();
+            }
+            _closingOtherModals = false;
+        }
+
         _openOrder.Remove(window);
         if (window.IsOpen)
         {
             _openOrder.Add(window);
             ApplyTopOrder(window);
+        }
+        else if (window.BlocksGameplayInput)
+        {
+            GameState.LastUICloseFrame = Time.frameCount;
         }
 
         SyncGlobalStateAndCursor();
@@ -156,7 +186,6 @@ public class UIManager : MonoBehaviour
 
     private void ApplyTopOrder(UIWindow window)
     {
-        // Keep overlay HUDs (like F3 DebugHUD at 30000) above modal windows
         if (window.BaseSortingOrder >= 30000)
         {
             window.SetSortingOrder(window.BaseSortingOrder);
@@ -187,6 +216,7 @@ public class UIManager : MonoBehaviour
     {
         GameState.IsIDEOpen = pythonIde != null && pythonIde.SuppressesGameplayNow;
         GameState.IsDevMenuOpen = devMenu != null && devMenu.SuppressesGameplayNow;
+        GameState.IsQuickMenuOpen = quickMenu != null && quickMenu.SuppressesGameplayNow;
 
         bool needsCursor = false;
         for (int i = 0; i < windows.Count; i++)
@@ -213,11 +243,13 @@ public class UIManager : MonoBehaviour
 
     private void RegisterKnownWindows()
     {
+        if (quickMenu == null) quickMenu = GetComponentInChildren<QuickMenuController>(true);
         if (debugHud == null) debugHud = GetComponentInChildren<VoxelDebugHUD>(true);
         if (worldMap == null) worldMap = GetComponentInChildren<VoxelMapController>(true);
         if (devMenu == null) devMenu = GetComponentInChildren<DevMenuController>(true);
         if (pythonIde == null) pythonIde = GetComponentInChildren<InGameIDEController>(true);
 
+        RegisterWindow(quickMenu);
         RegisterWindow(debugHud);
         RegisterWindow(worldMap);
         RegisterWindow(devMenu);

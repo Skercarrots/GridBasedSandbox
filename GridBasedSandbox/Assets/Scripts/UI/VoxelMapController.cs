@@ -6,35 +6,28 @@ using UnityEngine;
 using UnityEngine.UI;
 
 /// <summary>
-/// High-performance, prefab-driven real-time in-game map for Overworld and Backrooms.
-/// Uses dirty-gated off-thread pixel rendering with double-buffered Color32 arrays
-/// so standing still costs 0 ms and moving never stalls the main thread.
+/// Non-interactive, minimalist Top-Right HUD Minimap for Overworld and Backrooms.
+/// Uses dirty-gated off-thread pixel rendering with double-buffered Color32 arrays.
 /// </summary>
 public class VoxelMapController : UIWindow
 {
     public static VoxelMapController Instance { get; private set; }
 
     [Header("Map Settings")]
-    [Range(96, 256)]
-    [SerializeField] private int mapResolution = 128;
+    [Range(64, 192)]
+    [SerializeField] private int mapResolution = 96;
 
     [SerializeField] private int viewRadius = 48;
 
     [Tooltip("Minimum seconds between async texture rebuilds while moving.")]
     [Range(0.05f, 0.5f)]
-    [SerializeField] private float minRefreshInterval = 0.12f;
+    [SerializeField] private float minRefreshInterval = 0.15f;
 
-    [Header("Prefab UI References")]
+    [Header("Prefab UI References (Non-Interactive)")]
     [SerializeField] private RawImage mapImage;
     [SerializeField] private RectTransform playerArrow;
-    [SerializeField] private TMP_Text titleText;
-    [SerializeField] private TMP_Text continentText;
-    [SerializeField] private TMP_Text zoneText;
     [SerializeField] private TMP_Text coordsText;
-    [SerializeField] private TMP_Text zoomText;
-    [SerializeField] private UIButtonWidget zoomInButton;
-    [SerializeField] private UIButtonWidget zoomOutButton;
-    [SerializeField] private UIButtonWidget closeButton;
+    [SerializeField] private TMP_Text zoneText;
 
     // Double-buffered textures & async state
     private Texture2D _mapTexture;
@@ -49,15 +42,20 @@ public class VoxelMapController : UIWindow
 
     // Dirty-tracking state
     private int _lastPlayerX = int.MinValue;
-    private int _lastPlayerY = int.MinValue;
     private int _lastPlayerZ = int.MinValue;
     private int _lastViewRadius = -1;
     private int _lastSeed = int.MinValue;
     private string _lastDimId;
     private float _lastArrowYaw = -999f;
 
+    // Zone label cache to avoid allocations on movement
+    private BackroomsZoneProfile _cachedZone;
+    private BackroomsContinentProfile _cachedContinent;
+    private string _cachedZoneDimId;
+
     private Transform _playerTransform;
-    private readonly StringBuilder _coordsSb = new StringBuilder(48);
+    private readonly StringBuilder _coordsSb = new StringBuilder(24);
+    private readonly StringBuilder _zoneSb = new StringBuilder(48);
 
     // Reusable scratch buffers owned by the single in-flight background worker
     private readonly List<BackroomsGenerator.MapSpecialRoomEntry> _specialRoomsScratch = new(16);
@@ -97,9 +95,13 @@ public class VoxelMapController : UIWindow
         Instance = this;
         base.Awake();
 
+        if (canvasGroup != null)
+        {
+            canvasGroup.interactable = false;
+            canvasGroup.blocksRaycasts = false;
+        }
+
         EnsureTextureBuffers();
-        BindButtons();
-        UpdateZoomLabel();
     }
 
     private void OnDestroy()
@@ -117,6 +119,7 @@ public class VoxelMapController : UIWindow
         _dirty = true;
         _nextRebuildTime = 0f;
         _lastArrowYaw = -999f;
+        _cachedZoneDimId = null;
         UpdatePlayerMarker();
         TryScheduleMapRebuild();
     }
@@ -125,7 +128,6 @@ public class VoxelMapController : UIWindow
     {
         if (!IsOpen) return;
 
-        // Upload completed off-thread texture buffer on main thread
         if (_uploadReady)
         {
             _uploadReady = false;
@@ -137,11 +139,13 @@ public class VoxelMapController : UIWindow
             }
         }
 
-        // Zoom shortcuts
-        if (Input.GetKeyDown(KeyCode.Equals) || Input.GetKeyDown(KeyCode.KeypadPlus))
-            AdjustZoom(-16);
-        if (Input.GetKeyDown(KeyCode.Minus) || Input.GetKeyDown(KeyCode.KeypadMinus))
-            AdjustZoom(+16);
+        if (!GameState.IsAnyUIOpen)
+        {
+            if (Input.GetKeyDown(KeyCode.Equals) || Input.GetKeyDown(KeyCode.KeypadPlus))
+                AdjustZoom(-16);
+            if (Input.GetKeyDown(KeyCode.Minus) || Input.GetKeyDown(KeyCode.KeypadMinus))
+                AdjustZoom(+16);
+        }
 
         UpdatePlayerMarker();
         TryScheduleMapRebuild();
@@ -157,7 +161,6 @@ public class VoxelMapController : UIWindow
         if (clamped == viewRadius) return;
         viewRadius = clamped;
         _dirty = true;
-        UpdateZoomLabel();
         if (IsOpen)
             TryScheduleMapRebuild();
     }
@@ -181,19 +184,6 @@ public class VoxelMapController : UIWindow
 
         if (mapImage != null)
             mapImage.texture = _mapTexture;
-    }
-
-    private void BindButtons()
-    {
-        zoomInButton?.BindClick(() => AdjustZoom(-16));
-        zoomOutButton?.BindClick(() => AdjustZoom(+16));
-        closeButton?.BindClick(Close);
-    }
-
-    private void UpdateZoomLabel()
-    {
-        if (zoomText != null)
-            zoomText.SetText("Radius: {0}m  [+/-]", viewRadius);
     }
 
     private Transform GetPlayer()
@@ -231,7 +221,7 @@ public class VoxelMapController : UIWindow
 
         if (playerArrow != null)
         {
-            Transform lookTr = null;
+            Transform lookTr;
             if (WorldRaycaster.Instance != null && WorldRaycaster.Instance.PlayerCamera != null)
                 lookTr = WorldRaycaster.Instance.PlayerCamera.transform;
             else
@@ -249,22 +239,18 @@ public class VoxelMapController : UIWindow
         }
 
         int px = Mathf.RoundToInt(player.position.x);
-        int py = Mathf.RoundToInt(player.position.y);
         int pz = Mathf.RoundToInt(player.position.z);
 
-        if (px != _lastPlayerX || py != _lastPlayerY || pz != _lastPlayerZ)
+        if (px != _lastPlayerX || pz != _lastPlayerZ)
         {
-            if (px != _lastPlayerX || pz != _lastPlayerZ)
-                _dirty = true;
-
+            _dirty = true;
             _lastPlayerX = px;
-            _lastPlayerY = py;
             _lastPlayerZ = pz;
 
             if (coordsText != null)
             {
                 _coordsSb.Clear();
-                _coordsSb.Append("POS: <color=#F1F5F9>").Append(px).Append(", ").Append(py).Append(", ").Append(pz).Append("</color>");
+                _coordsSb.Append(px).Append(", ").Append(pz);
                 coordsText.SetText(_coordsSb);
             }
         }
@@ -305,11 +291,10 @@ public class VoxelMapController : UIWindow
         var overworldGen = vwm != null ? vwm.WorldGenerator as OverworldGenerator : null;
         var settings = vwm != null ? vwm.Settings : null;
 
-        // Ensure generators have baked thread-safe lookup tables on the main thread
         backroomsGen?.Prepare();
         overworldGen?.Prepare();
 
-        UpdateHeaderLabels(playerX, playerZ, seed, dimMgr, backroomsGen);
+        UpdateZoneLabel(playerX, playerZ, seed, dimId, dimMgr, backroomsGen);
 
         EnsureTextureBuffers();
         int res = mapResolution;
@@ -353,29 +338,45 @@ public class VoxelMapController : UIWindow
         });
     }
 
-    private void UpdateHeaderLabels(int playerX, int playerZ, int seed, DimensionManager dimMgr, BackroomsGenerator backroomsGen)
+    private void UpdateZoneLabel(int playerX, int playerZ, int seed, string dimId, DimensionManager dimMgr, BackroomsGenerator backroomsGen)
     {
-        string dimTitle = dimMgr != null && dimMgr.CurrentDimension != null
-            ? dimMgr.CurrentDimension.dimensionName
-            : "World Map";
-
-        if (titleText != null)
-            titleText.text = dimTitle.ToUpperInvariant();
+        if (zoneText == null) return;
 
         if (backroomsGen != null)
         {
             var cont = backroomsGen.GetContinentAt(playerX, playerZ, seed);
             var zone = backroomsGen.GetZoneAt(playerX, playerZ, seed);
+            if (_cachedZoneDimId == dimId && zone == _cachedZone && cont == _cachedContinent)
+                return;
 
-            if (continentText != null)
-                continentText.text = cont != null ? $"<color=#38BDF8>CONTINENT:</color> {cont.continentName}" : string.Empty;
-            if (zoneText != null)
-                zoneText.text = zone != null ? $"<color=#FBBF24>SUB-ZONE:</color> {zone.zoneName}" : string.Empty;
+            _cachedZoneDimId = dimId;
+            _cachedZone = zone;
+            _cachedContinent = cont;
+
+            _zoneSb.Clear();
+            if (zone != null && !string.IsNullOrEmpty(zone.zoneName))
+                _zoneSb.Append(zone.zoneName);
+            else if (cont != null && !string.IsNullOrEmpty(cont.continentName))
+                _zoneSb.Append(cont.continentName);
+            else
+                _zoneSb.Append("Backrooms");
+
+            zoneText.SetText(_zoneSb);
         }
         else
         {
-            if (continentText != null) continentText.text = "<color=#38BDF8>SURFACE EXPEDITION</color>";
-            if (zoneText != null) zoneText.text = string.Empty;
+            if (_cachedZoneDimId == dimId) return;
+            _cachedZoneDimId = dimId;
+            _cachedZone = null;
+            _cachedContinent = null;
+
+            string dimTitle = dimMgr != null && dimMgr.CurrentDimension != null && !string.IsNullOrEmpty(dimMgr.CurrentDimension.dimensionName)
+                ? dimMgr.CurrentDimension.dimensionName
+                : "Overworld";
+
+            _zoneSb.Clear();
+            _zoneSb.Append(dimTitle);
+            zoneText.SetText(_zoneSb);
         }
     }
 

@@ -21,7 +21,7 @@ public class ScriptsBundlerWindow : EditorWindow
         GUILayout.Label("Bundle Scripts Utility", EditorStyles.boldLabel);
         EditorGUILayout.Space();
 
-        // Área de Seleção da Pasta
+        // Folder selection area
         EditorGUILayout.BeginVertical(EditorStyles.helpBox);
         GUILayout.Label("1. Drag a folder from Project tab here:", EditorStyles.label);
         
@@ -40,7 +40,7 @@ public class ScriptsBundlerWindow : EditorWindow
 
         EditorGUILayout.Space();
 
-        // Botões de Ação
+        // Action buttons
         EditorGUI.BeginDisabledGroup(targetFolder == null);
         if (GUILayout.Button("Process and Bundle Scripts", GUILayout.Height(30)))
         {
@@ -76,7 +76,7 @@ public class ScriptsBundlerWindow : EditorWindow
     private void ProcessScripts()
     {
         string folderPath = AssetDatabase.GetAssetPath(targetFolder);
-        // Converte o path relativo da Unity para path absoluto do sistema
+        // Convert the Unity-relative path to an absolute system path
         string absolutePath = Path.GetFullPath(Path.Combine(Application.dataPath, "..", folderPath));
         
         string[] scriptFiles = Directory.GetFiles(absolutePath, "*.cs", SearchOption.AllDirectories);
@@ -89,14 +89,14 @@ public class ScriptsBundlerWindow : EditorWindow
 
         StringBuilder sb = new StringBuilder();
 
-        // Estrutura de Diretórios
+        // Directory structure
         sb.AppendLine("==========================================");
         sb.AppendLine("DIRECTORY STRUCTURE");
         sb.AppendLine("==========================================");
         GenerateStructure(absolutePath, sb, 0);
         sb.AppendLine("\n");
 
-        // Conteúdo dos Scripts
+        // Script contents
         foreach (string filePath in scriptFiles)
         {
             string fileName = Path.GetFileName(filePath);

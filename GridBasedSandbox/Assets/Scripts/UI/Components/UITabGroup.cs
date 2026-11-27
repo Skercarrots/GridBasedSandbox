@@ -4,6 +4,7 @@ using UnityEngine;
 
 /// <summary>
 /// Coordinates a fixed set of UITabButtonWidgets and their corresponding content panels.
+/// Supports Q/E or Tab/Shift+Tab cycling.
 /// </summary>
 public class UITabGroup : MonoBehaviour
 {
@@ -14,6 +15,7 @@ public class UITabGroup : MonoBehaviour
     private int _activeIndex = -1;
 
     public int ActiveIndex => _activeIndex;
+    public int TabCount => tabPanels.Count;
     public event Action<int> OnTabChanged;
 
     public void Initialize(int defaultIndex = 0)
@@ -32,6 +34,20 @@ public class UITabGroup : MonoBehaviour
         SelectTab(defaultIndex);
     }
 
+    public void SelectNextTab()
+    {
+        if (tabPanels.Count == 0) return;
+        int next = (_activeIndex + 1) % tabPanels.Count;
+        SelectTab(next);
+    }
+
+    public void SelectPrevTab()
+    {
+        if (tabPanels.Count == 0) return;
+        int prev = (_activeIndex - 1 + tabPanels.Count) % tabPanels.Count;
+        SelectTab(prev);
+    }
+
     public void SelectTab(int index)
     {
         if (index < 0 || index >= tabPanels.Count) return;
@@ -44,11 +60,11 @@ public class UITabGroup : MonoBehaviour
                 tabPanels[i].SetActive(i == index);
         }
 
-        Color activeBg = theme != null ? theme.tabActive : new Color(0.14f, 0.19f, 0.28f, 1f);
-        Color inactiveBg = theme != null ? theme.tabInactive : new Color(0.07f, 0.09f, 0.12f, 0.75f);
+        Color activeBg = theme != null ? theme.tabActive : new Color(0.086f, 0.118f, 0.169f, 1f);
+        Color inactiveBg = theme != null ? theme.tabInactive : Color.clear;
         Color activeText = theme != null ? theme.textPrimary : Color.white;
-        Color inactiveText = theme != null ? theme.textMuted : Color.gray;
-        Color indicator = theme != null ? theme.primaryAccent : new Color(0.22f, 0.74f, 0.97f, 1f);
+        Color inactiveText = theme != null ? theme.textMuted : new Color(0.42f, 0.45f, 0.50f, 1f);
+        Color indicator = theme != null ? theme.primaryAccent : new Color(0.220f, 0.741f, 0.973f, 1f);
 
         for (int i = 0; i < tabButtons.Count; i++)
         {

@@ -2,17 +2,11 @@ using System;
 using System.Text;
 using TMPro;
 using UnityEngine;
-using UnityEngine.EventSystems;
 
 /// <summary>
-/// Professional code editing handler for TMP_InputField.
-/// Implements:
-/// - Tab & Shift+Tab handling (4 spaces indentation / dedentation)
-/// - Enter key with smart Python auto-indentation (+4 spaces after ':')
-/// - Quad-space Backspace dedent
-/// - Real-time line numbers synchronization
-/// - Cursor Line & Column tracking
-/// - IDE keyboard shortcuts (F5, Ctrl+Enter, Ctrl+S, etc.)
+/// Code editing handler for TMP_InputField.
+/// Implements Tab/Shift+Tab indentation, Python auto-indentation on Enter,
+/// quad-space Backspace dedent, line numbers sync, and Run/Stop/Save/Console shortcuts.
 /// </summary>
 public class IDECodeEditor : MonoBehaviour
 {
@@ -21,17 +15,14 @@ public class IDECodeEditor : MonoBehaviour
     [SerializeField] private TextMeshProUGUI lineNumbersText;
     [SerializeField] private RectTransform textViewport;
 
-    // Events for controller
     public event Action OnRunShortcut;
     public event Action OnStopShortcut;
     public event Action OnSaveShortcut;
-    public event Action OnNewShortcut;
-    public event Action OnCloseTabShortcut;
     public event Action OnToggleConsoleShortcut;
-    public event Action<int, int> OnCursorChanged; // (line, col) 1-based
+    public event Action<int, int> OnCursorChanged;
     public event Action<string> OnContentChanged;
 
-    private const string INDENT = "    "; // 4 spaces
+    private const string INDENT = "    ";
     private readonly StringBuilder _lineNumSb = new(512);
     private int _lastLineCount = -1;
     private int _lastCaretPos = -1;
@@ -68,7 +59,6 @@ public class IDECodeEditor : MonoBehaviour
 
         if (inputField != null)
         {
-            // Disable tab navigation so Tab key stays within the code editor
             var nav = inputField.navigation;
             nav.mode = UnityEngine.UI.Navigation.Mode.None;
             inputField.navigation = nav;
@@ -87,13 +77,11 @@ public class IDECodeEditor : MonoBehaviour
     private void Update()
     {
         if (inputField == null || !inputField.isFocused) return;
-
         UpdateCursorInfo();
     }
 
     private void LateUpdate()
     {
-        // Keep line numbers scrolled in sync with the input field's text component
         if (lineNumbersText != null && inputField != null && inputField.textComponent != null)
         {
             var textRt = inputField.textComponent.rectTransform;
@@ -104,14 +92,13 @@ public class IDECodeEditor : MonoBehaviour
 
     private void OnGUI()
     {
-        if (inputField == null || !inputField.isFocused) return;
+        if (!isActiveAndEnabled || inputField == null || !inputField.isFocused) return;
         Event e = Event.current;
         if (e.type != EventType.KeyDown) return;
 
         bool ctrl = e.control;
         bool shift = e.shift;
 
-        // ── Keyboard Shortcuts ──
         if (e.keyCode == KeyCode.F5 || (ctrl && (e.keyCode == KeyCode.Return || e.keyCode == KeyCode.KeypadEnter)))
         {
             e.Use();
@@ -133,20 +120,6 @@ public class IDECodeEditor : MonoBehaviour
             return;
         }
 
-        if (ctrl && e.keyCode == KeyCode.N)
-        {
-            e.Use();
-            OnNewShortcut?.Invoke();
-            return;
-        }
-
-        if (ctrl && e.keyCode == KeyCode.W)
-        {
-            e.Use();
-            OnCloseTabShortcut?.Invoke();
-            return;
-        }
-
         if (ctrl && (e.keyCode == KeyCode.BackQuote || e.keyCode == KeyCode.Quote))
         {
             e.Use();
@@ -154,7 +127,6 @@ public class IDECodeEditor : MonoBehaviour
             return;
         }
 
-        // ── Code Editing Keys (Tab, Shift+Tab, Enter, Backspace) ──
         if (e.keyCode == KeyCode.Tab)
         {
             e.Use();
@@ -193,7 +165,6 @@ public class IDECodeEditor : MonoBehaviour
         int selAnchor = inputField.selectionAnchorPosition;
         int selFocus = inputField.selectionFocusPosition;
 
-        // If text is selected, indent all touched lines
         if (selAnchor != selFocus && Math.Abs(selAnchor - selFocus) > 0)
         {
             int start = Math.Min(selAnchor, selFocus);
@@ -220,7 +191,6 @@ public class IDECodeEditor : MonoBehaviour
         }
         else
         {
-            // Insert 4 spaces at caret position
             text = text.Insert(caret, INDENT);
             inputField.text = text;
             inputField.caretPosition = caret + INDENT.Length;
@@ -253,9 +223,8 @@ public class IDECodeEditor : MonoBehaviour
                 string line = lines[i];
                 int spacesToRemove = 0;
                 while (spacesToRemove < line.Length && line[spacesToRemove] == ' ' && spacesToRemove < 4)
-                {
                     spacesToRemove++;
-                }
+
                 sb.Append(line.Substring(spacesToRemove));
                 if (i < lines.Length - 1) sb.Append('\n');
             }
@@ -274,9 +243,7 @@ public class IDECodeEditor : MonoBehaviour
 
             int spaces = 0;
             while (lineStart + spaces < text.Length && text[lineStart + spaces] == ' ' && spaces < 4)
-            {
                 spaces++;
-            }
 
             if (spaces > 0)
             {
@@ -296,7 +263,6 @@ public class IDECodeEditor : MonoBehaviour
         string text = inputField.text ?? string.Empty;
         int caret = inputField.caretPosition;
 
-        // If selection exists, delete selection first
         int selAnchor = inputField.selectionAnchorPosition;
         int selFocus = inputField.selectionFocusPosition;
         if (selAnchor != selFocus)
@@ -310,27 +276,20 @@ public class IDECodeEditor : MonoBehaviour
         int lineStart = FindLineStart(text, caret);
         string currentLineUpToCaret = caret > lineStart ? text.Substring(lineStart, caret - lineStart) : string.Empty;
 
-        // Measure existing indentation on current line
         int indentSpaces = 0;
         while (indentSpaces < currentLineUpToCaret.Length && currentLineUpToCaret[indentSpaces] == ' ')
-        {
             indentSpaces++;
-        }
 
         string indentStr = new string(' ', indentSpaces);
 
-        // Python syntax rule: If line ends with ':' (ignoring comments like #...), indent an extra 4 spaces!
         string trimmed = currentLineUpToCaret.TrimEnd();
         int commentIdx = trimmed.IndexOf('#');
         if (commentIdx >= 0)
             trimmed = trimmed.Substring(0, commentIdx).TrimEnd();
 
         if (trimmed.EndsWith(":"))
-        {
             indentStr += INDENT;
-        }
 
-        // Insert newline + computed indent
         string insertion = "\n" + indentStr;
         text = text.Insert(caret, insertion);
         inputField.text = text;
@@ -376,8 +335,6 @@ public class IDECodeEditor : MonoBehaviour
         inputField.ActivateInputField();
     }
 
-    // ── Line Numbers & Cursor Tracking ────────────────────────────────────────
-
     private void HandleTextChanged(string newText)
     {
         UpdateLineNumbers();
@@ -400,11 +357,9 @@ public class IDECodeEditor : MonoBehaviour
 
         _lineNumSb.Clear();
         for (int i = 1; i <= lineCount; i++)
-        {
             _lineNumSb.Append(i).Append('\n');
-        }
 
-        lineNumbersText.text = _lineNumSb.ToString();
+        lineNumbersText.SetText(_lineNumSb);
     }
 
     private void UpdateCursorInfo()
@@ -418,7 +373,6 @@ public class IDECodeEditor : MonoBehaviour
         if (caret > text.Length) caret = text.Length;
 
         int line = 1;
-        int col = 1;
         int lineStart = 0;
 
         for (int i = 0; i < caret; i++)
@@ -429,12 +383,10 @@ public class IDECodeEditor : MonoBehaviour
                 lineStart = i + 1;
             }
         }
-        col = (caret - lineStart) + 1;
+        int col = (caret - lineStart) + 1;
 
         OnCursorChanged?.Invoke(line, col);
     }
-
-    // ── Text Helpers ──────────────────────────────────────────────────────────
 
     private static int FindLineStart(string text, int index)
     {

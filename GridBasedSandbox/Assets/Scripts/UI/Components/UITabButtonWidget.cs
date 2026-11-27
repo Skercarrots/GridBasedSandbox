@@ -5,7 +5,7 @@ using UnityEngine.UI;
 using UIButton = UnityEngine.UI.Button;
 
 /// <summary>
-/// Reusable tab button widget supporting an active underline indicator and optional close button.
+/// Reusable minimalist tab button widget with an active bottom underline indicator.
 /// </summary>
 public class UITabButtonWidget : MonoBehaviour
 {
@@ -17,6 +17,16 @@ public class UITabButtonWidget : MonoBehaviour
 
     public UIButton Button => button;
     public TMP_Text Label => label;
+
+    private void Awake()
+    {
+        if (button != null)
+        {
+            var nav = button.navigation;
+            nav.mode = Navigation.Mode.None;
+            button.navigation = nav;
+        }
+    }
 
     public void Configure(string labelText, UnityAction onClick, UnityAction onClose = null)
     {

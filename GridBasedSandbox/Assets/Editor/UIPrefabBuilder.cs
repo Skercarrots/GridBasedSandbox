@@ -1,5 +1,4 @@
 #if UNITY_EDITOR
-using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
@@ -14,9 +13,9 @@ using Debug = UnityEngine.Debug;
 using UIButton = UnityEngine.UI.Button;
 
 /// <summary>
-/// Generates real Unity UI assets (9-sliced PNG sprites, UITheme asset, reusable widget prefabs,
-/// feature window prefabs, and Resources/UI/UIRoot.prefab), wires Main.unity, and verifies
-/// both prefab integrity and Backrooms map performance.
+/// Generates minimalist UI sprites, UITheme asset, reusable widget prefabs,
+/// window prefabs (QuickMenu, DebugHUD, Minimap, DevMenu, PythonIDE), and Resources/UI/UIRoot.prefab,
+/// wires Main.unity without touching Inventory, and verifies prefab/performance integrity.
 /// </summary>
 [InitializeOnLoad]
 public static class UIPrefabBuilder
@@ -29,14 +28,13 @@ public static class UIPrefabBuilder
     private const string ThemePath = ResourcesUIDir + "/DefaultUITheme.asset";
     private const string UIRootPath = ResourcesUIDir + "/UIRoot.prefab";
 
-    private const string ButtonPrefabPath = ComponentsDir + "/UI_Button.prefab";
-    private const string TogglePrefabPath = ComponentsDir + "/UI_Toggle.prefab";
-    private const string SliderPrefabPath = ComponentsDir + "/UI_Slider.prefab";
-    private const string TabButtonPrefabPath = ComponentsDir + "/UI_TabButton.prefab";
     private const string CardPrefabPath = ComponentsDir + "/UI_Card.prefab";
+    private const string ButtonPrefabPath = ComponentsDir + "/UI_Button.prefab";
+    private const string RowPrefabPath = ComponentsDir + "/UI_Row.prefab";
+    private const string TabButtonPrefabPath = ComponentsDir + "/UI_TabButton.prefab";
     private const string ItemTilePrefabPath = ComponentsDir + "/UI_ItemTile.prefab";
-    private const string ListItemPrefabPath = ComponentsDir + "/UI_ListItem.prefab";
 
+    private const string QuickMenuPrefabPath = WindowsDir + "/UI_QuickMenu.prefab";
     private const string DebugHudPrefabPath = WindowsDir + "/UI_DebugHUD.prefab";
     private const string WorldMapPrefabPath = WindowsDir + "/UI_WorldMap.prefab";
     private const string DevMenuPrefabPath = WindowsDir + "/UI_DevMenu.prefab";
@@ -54,9 +52,7 @@ public static class UIPrefabBuilder
             SessionState.SetBool("UIPrefabBuilder_AutoChecked", true);
 
             if (AssetDatabase.LoadAssetAtPath<GameObject>(UIRootPath) == null)
-            {
                 BuildAll(wireMainScene: true);
-            }
         };
     }
 
@@ -64,7 +60,7 @@ public static class UIPrefabBuilder
     public static void BuildFromMenu()
     {
         BuildAll(wireMainScene: true);
-        EditorUtility.DisplayDialog("Modular UI Builder", "All UI sprites, theme, component prefabs, window prefabs, and UIRoot.prefab were built and wired into Main.unity.", "OK");
+        EditorUtility.DisplayDialog("Modular UI Builder", "All minimalist UI assets, prefabs, and Main.unity wiring completed.", "OK");
     }
 
     [MenuItem("Tools/UI/Verify Modular UI Setup")]
@@ -99,10 +95,10 @@ public static class UIPrefabBuilder
         EnsureFolder(ComponentsDir);
         EnsureFolder(WindowsDir);
 
-        // 1. Generate 9-sliced PNG sprites
-        Sprite panelSprite = CreateRoundedSprite("UI_PanelRounded", 64, 10f, 14, filled: true, borderPx: 0f);
-        Sprite outlineSprite = CreateRoundedSprite("UI_PanelOutline", 64, 10f, 14, filled: false, borderPx: 1.5f);
-        Sprite pillSprite = CreateRoundedSprite("UI_Pill", 48, 6f, 10, filled: true, borderPx: 0f);
+        // 1. Minimalist crisp 9-sliced PNG sprites
+        Sprite panelSprite = CreateRoundedSprite("UI_PanelRounded", 64, 6f, 10, filled: true, borderPx: 0f);
+        Sprite outlineSprite = CreateRoundedSprite("UI_PanelOutline", 64, 6f, 10, filled: false, borderPx: 1.0f);
+        Sprite pillSprite = CreateRoundedSprite("UI_Pill", 48, 4f, 8, filled: true, borderPx: 0f);
         Sprite circleSprite = CreateCircleSprite("UI_Circle", 32);
         Sprite arrowSprite = CreateArrowSprite("UI_PlayerArrow", 64);
 
@@ -116,20 +112,19 @@ public static class UIPrefabBuilder
         // 3. Build reusable Component Prefabs
         GameObject cardPrefab = BuildCardPrefab(theme);
         GameObject buttonPrefab = BuildButtonPrefab(theme);
-        GameObject togglePrefab = BuildTogglePrefab(theme);
-        GameObject sliderPrefab = BuildSliderPrefab(theme);
+        GameObject rowPrefab = BuildRowPrefab(theme);
         GameObject tabBtnPrefab = BuildTabButtonPrefab(theme);
         GameObject itemTilePrefab = BuildItemTilePrefab(theme);
-        GameObject listItemPrefab = BuildListItemPrefab(theme);
 
         // 4. Build Feature Window Prefabs
+        GameObject quickMenuPrefab = BuildQuickMenuPrefab(theme, rowPrefab);
         GameObject debugHudPrefab = BuildDebugHudPrefab(theme, cardPrefab);
-        GameObject worldMapPrefab = BuildWorldMapPrefab(theme, buttonPrefab);
-        GameObject devMenuPrefab = BuildDevMenuPrefab(theme, cardPrefab, buttonPrefab, togglePrefab, sliderPrefab, tabBtnPrefab, itemTilePrefab);
-        GameObject pythonIdePrefab = BuildPythonIdePrefab(theme, buttonPrefab, tabBtnPrefab, listItemPrefab);
+        GameObject worldMapPrefab = BuildWorldMapPrefab(theme);
+        GameObject devMenuPrefab = BuildDevMenuPrefab(theme, buttonPrefab, rowPrefab, tabBtnPrefab, itemTilePrefab);
+        GameObject pythonIdePrefab = BuildPythonIdePrefab(theme, buttonPrefab);
 
         // 5. Build Master UIRoot Prefab
-        GameObject uiRootPrefab = BuildUIRootPrefab(theme, debugHudPrefab, worldMapPrefab, devMenuPrefab, pythonIdePrefab);
+        GameObject uiRootPrefab = BuildUIRootPrefab(theme, quickMenuPrefab, debugHudPrefab, worldMapPrefab, devMenuPrefab, pythonIdePrefab);
 
         AssetDatabase.SaveAssets();
         AssetDatabase.Refresh();
@@ -137,11 +132,11 @@ public static class UIPrefabBuilder
         if (wireMainScene)
             WireMainScene(uiRootPrefab);
 
-        Debug.Log("[UIPrefabBuilder] Modular UI assets, prefabs, and Main.unity wiring completed.");
+        Debug.Log("[UIPrefabBuilder] Minimalist UI assets, prefabs, and Main.unity wiring completed.");
     }
 
     // ─────────────────────────────────────────────────────────────────────────
-    //  1. Procedural Crisp PNG Sprite Generation (Imported as Real Unity Sprites)
+    //  1. Procedural Crisp PNG Sprite Generation
     // ─────────────────────────────────────────────────────────────────────────
 
     private static Sprite CreateRoundedSprite(string name, int size, float radius, int border, bool filled, float borderPx)
@@ -259,9 +254,9 @@ public static class UIPrefabBuilder
 
                 Color c = Color.clear;
                 if (inside)
-                    c = distEdge < 2.2f ? new Color(0.08f, 0.08f, 0.10f, 1f) : new Color(0.98f, 0.25f, 0.25f, 1f);
-                else if (distEdge < 2.0f)
-                    c = new Color(0.08f, 0.08f, 0.10f, Mathf.Clamp01(2.0f - distEdge));
+                    c = distEdge < 2.2f ? new Color(0.05f, 0.06f, 0.08f, 0.95f) : new Color(0.97f, 0.98f, 1.0f, 1.0f);
+                else if (distEdge < 2.2f)
+                    c = new Color(0.05f, 0.06f, 0.08f, Mathf.Clamp01((2.2f - distEdge) * 0.65f));
 
                 tex.SetPixel(x, y, c);
             }
@@ -325,6 +320,30 @@ public static class UIPrefabBuilder
             AssetDatabase.CreateAsset(theme, ThemePath);
         }
 
+        theme.windowBg = new Color(0.051f, 0.063f, 0.082f, 0.92f);
+        theme.headerBg = new Color(0.035f, 0.043f, 0.059f, 0.96f);
+        theme.cardBg = new Color(0.078f, 0.098f, 0.133f, 0.85f);
+        theme.inputBg = new Color(0.039f, 0.051f, 0.071f, 1.0f);
+        theme.borderSubtle = new Color(1.0f, 1.0f, 1.0f, 0.10f);
+        theme.scrimBg = new Color(0.020f, 0.027f, 0.039f, 0.45f);
+
+        theme.buttonBg = new Color(0.086f, 0.110f, 0.149f, 1.0f);
+        theme.buttonHover = new Color(0.118f, 0.153f, 0.212f, 1.0f);
+        theme.rowNormal = new Color(0.0f, 0.0f, 0.0f, 0.0f);
+        theme.rowFocused = new Color(0.106f, 0.141f, 0.196f, 0.92f);
+        theme.tabActive = new Color(0.086f, 0.118f, 0.169f, 1.0f);
+        theme.tabInactive = new Color(0.0f, 0.0f, 0.0f, 0.0f);
+
+        theme.primaryAccent = new Color(0.220f, 0.741f, 0.973f, 1.0f);
+        theme.actionAccent = new Color(0.984f, 0.749f, 0.141f, 1.0f);
+        theme.actionTextDark = new Color(0.043f, 0.059f, 0.090f, 1.0f);
+        theme.successAccent = new Color(0.204f, 0.827f, 0.600f, 1.0f);
+        theme.dangerAccent = new Color(0.973f, 0.443f, 0.443f, 1.0f);
+
+        theme.textPrimary = new Color(0.953f, 0.957f, 0.965f, 1.0f);
+        theme.textSecondary = new Color(0.612f, 0.639f, 0.686f, 1.0f);
+        theme.textMuted = new Color(0.420f, 0.447f, 0.502f, 1.0f);
+
         theme.primaryFont = font;
         theme.monoFont = font;
         theme.panelSprite = panelSprite;
@@ -357,8 +376,8 @@ public static class UIPrefabBuilder
 
     private static GameObject BuildButtonPrefab(UITheme theme)
     {
-        GameObject root = new GameObject("UI_Button", typeof(RectTransform), typeof(Image), typeof(UIButton), typeof(UIButtonWidget));
-        root.GetComponent<RectTransform>().sizeDelta = new Vector2(120f, 28f);
+        GameObject root = new GameObject("UI_Button", typeof(RectTransform), typeof(Image), typeof(UIButton), typeof(UIFocusableItem), typeof(UIButtonWidget));
+        root.GetComponent<RectTransform>().sizeDelta = new Vector2(100f, 28f);
 
         var img = root.GetComponent<Image>();
         img.sprite = theme.pillSprite;
@@ -367,138 +386,194 @@ public static class UIPrefabBuilder
 
         var btn = root.GetComponent<UIButton>();
         btn.targetGraphic = img;
+        btn.navigation = new Navigation { mode = Navigation.Mode.None };
 
+        // Bottom 2px focus/active bar
         GameObject accent = CreateChildImage(root.transform, "AccentBar", theme.pillSprite, Image.Type.Sliced, theme.primaryAccent, raycast: false);
         var accRt = accent.GetComponent<RectTransform>();
         accRt.anchorMin = new Vector2(0f, 0f);
-        accRt.anchorMax = new Vector2(0f, 1f);
-        accRt.pivot = new Vector2(0f, 0.5f);
-        accRt.sizeDelta = new Vector2(3f, 0f);
+        accRt.anchorMax = new Vector2(1f, 0f);
+        accRt.pivot = new Vector2(0.5f, 0f);
+        accRt.sizeDelta = new Vector2(-8f, 2f);
         accent.SetActive(false);
 
-        var label = CreateTMP(root.transform, "Label", theme, 11.5f, TextAlignmentOptions.Center, theme.textPrimary);
+        var label = CreateTMP(root.transform, "Label", theme, 12f, TextAlignmentOptions.Center, theme.textPrimary);
         Stretch(label.rectTransform, 6f, 2f, 6f, 2f);
         label.text = "Button";
 
+        var focusable = root.GetComponent<UIFocusableItem>();
         var widget = root.GetComponent<UIButtonWidget>();
         var so = new SerializedObject(widget);
         so.FindProperty("button").objectReferenceValue = btn;
         so.FindProperty("background").objectReferenceValue = img;
         so.FindProperty("label").objectReferenceValue = label;
         so.FindProperty("accentBar").objectReferenceValue = accent.GetComponent<Image>();
+        so.FindProperty("focusable").objectReferenceValue = focusable;
         so.ApplyModifiedPropertiesWithoutUndo();
 
         return SavePrefab(root, ButtonPrefabPath);
     }
 
-    private static GameObject BuildTogglePrefab(UITheme theme)
+    private static GameObject BuildRowPrefab(UITheme theme)
     {
-        GameObject root = new GameObject("UI_Toggle", typeof(RectTransform), typeof(Image), typeof(UIButton), typeof(UIToggleWidget));
-        root.GetComponent<RectTransform>().sizeDelta = new Vector2(180f, 32f);
+        GameObject root = new GameObject("UI_Row", typeof(RectTransform), typeof(Image), typeof(UIFocusableItem), typeof(UIRowWidget));
+        root.GetComponent<RectTransform>().sizeDelta = new Vector2(460f, 38f);
 
-        var img = root.GetComponent<Image>();
-        img.sprite = theme.pillSprite;
-        img.type = Image.Type.Sliced;
-        img.color = theme.buttonBg;
+        var bg = root.GetComponent<Image>();
+        bg.sprite = theme.pillSprite;
+        bg.type = Image.Type.Sliced;
+        bg.color = theme.rowNormal;
+        bg.raycastTarget = true;
 
-        var btn = root.GetComponent<UIButton>();
-        btn.targetGraphic = img;
+        // Left 2.5px focus accent strip
+        GameObject focusBarGo = CreateChildImage(root.transform, "FocusBar", theme.pillSprite, Image.Type.Sliced, theme.primaryAccent, raycast: false);
+        var fbRt = focusBarGo.GetComponent<RectTransform>();
+        fbRt.anchorMin = new Vector2(0f, 0f);
+        fbRt.anchorMax = new Vector2(0f, 1f);
+        fbRt.pivot = new Vector2(0f, 0.5f);
+        fbRt.anchoredPosition = new Vector2(0f, 0f);
+        fbRt.sizeDelta = new Vector2(2.5f, -8f);
+        var focusBarImg = focusBarGo.GetComponent<Image>();
+        focusBarImg.enabled = false;
 
-        GameObject dot = CreateChildImage(root.transform, "IndicatorDot", theme.circleSprite, Image.Type.Simple, theme.textMuted, raycast: false);
-        var dotRt = dot.GetComponent<RectTransform>();
-        dotRt.anchorMin = new Vector2(0f, 0.5f);
-        dotRt.anchorMax = new Vector2(0f, 0.5f);
-        dotRt.pivot = new Vector2(0f, 0.5f);
-        dotRt.anchoredPosition = new Vector2(10f, 0f);
-        dotRt.sizeDelta = new Vector2(8f, 8f);
+        // Left label
+        var label = CreateTMP(root.transform, "Label", theme, 13.5f, TextAlignmentOptions.MidlineLeft, theme.textSecondary);
+        Stretch(label.rectTransform, 14f, 0f, 190f, 0f);
+        label.text = "Option";
 
-        var label = CreateTMP(root.transform, "Label", theme, 11.5f, TextAlignmentOptions.Center, theme.textPrimary);
-        Stretch(label.rectTransform, 22f, 2f, 10f, 2f);
-        label.text = "Toggle";
+        // Status dot (right-aligned for Toggle / Active badge)
+        GameObject dotGo = CreateChildImage(root.transform, "StatusDot", theme.circleSprite, Image.Type.Simple, theme.textMuted, raycast: false);
+        var dotRt = dotGo.GetComponent<RectTransform>();
+        dotRt.anchorMin = new Vector2(1f, 0.5f);
+        dotRt.anchorMax = new Vector2(1f, 0.5f);
+        dotRt.pivot = new Vector2(1f, 0.5f);
+        dotRt.anchoredPosition = new Vector2(-14f, 0f);
+        dotRt.sizeDelta = new Vector2(7f, 7f);
+        dotGo.SetActive(false);
 
-        var widget = root.GetComponent<UIToggleWidget>();
-        var so = new SerializedObject(widget);
-        so.FindProperty("button").objectReferenceValue = btn;
-        so.FindProperty("background").objectReferenceValue = img;
-        so.FindProperty("indicatorDot").objectReferenceValue = dot.GetComponent<Image>();
-        so.FindProperty("label").objectReferenceValue = label;
-        so.ApplyModifiedPropertiesWithoutUndo();
+        // Subtle right hint (keybind or Active badge)
+        var hint = CreateTMP(root.transform, "Hint", theme, 11.5f, TextAlignmentOptions.MidlineRight, theme.textMuted);
+        var hRt = hint.rectTransform;
+        hRt.anchorMin = new Vector2(1f, 0f);
+        hRt.anchorMax = new Vector2(1f, 1f);
+        hRt.pivot = new Vector2(1f, 0.5f);
+        hRt.anchoredPosition = new Vector2(-28f, 0f);
+        hRt.sizeDelta = new Vector2(96f, 0f);
+        hint.gameObject.SetActive(false);
 
-        return SavePrefab(root, TogglePrefabPath);
-    }
+        // Right value readout
+        var valTxt = CreateTMP(root.transform, "Value", theme, 13f, TextAlignmentOptions.MidlineRight, theme.textPrimary);
+        var vRt = valTxt.rectTransform;
+        vRt.anchorMin = new Vector2(1f, 0f);
+        vRt.anchorMax = new Vector2(1f, 1f);
+        vRt.pivot = new Vector2(1f, 0.5f);
+        vRt.anchoredPosition = new Vector2(-28f, 0f);
+        vRt.sizeDelta = new Vector2(130f, 0f);
+        valTxt.gameObject.SetActive(false);
 
-    private static GameObject BuildSliderPrefab(UITheme theme)
-    {
-        GameObject root = new GameObject("UI_Slider", typeof(RectTransform), typeof(UISliderWidget));
-        root.GetComponent<RectTransform>().sizeDelta = new Vector2(360f, 44f);
+        // Choice left/right stepper click targets
+        var leftStep = CreateStepButton(root.transform, "LeftStep", theme, "<", new Vector2(-156f, 0f));
+        var rightStep = CreateStepButton(root.transform, "RightStep", theme, ">", new Vector2(-8f, 0f));
+        leftStep.gameObject.SetActive(false);
+        rightStep.gameObject.SetActive(false);
 
-        var title = CreateTMP(root.transform, "Title", theme, 11.5f, TextAlignmentOptions.MidlineLeft, theme.textSecondary);
-        var titleRt = title.rectTransform;
-        titleRt.anchorMin = new Vector2(0f, 1f);
-        titleRt.anchorMax = new Vector2(0.5f, 1f);
-        titleRt.pivot = new Vector2(0f, 1f);
-        titleRt.sizeDelta = new Vector2(0f, 18f);
-        title.text = "Value";
-
-        var valueTxt = CreateTMP(root.transform, "Value", theme, 11.5f, TextAlignmentOptions.MidlineRight, theme.successAccent);
-        var valRt = valueTxt.rectTransform;
-        valRt.anchorMin = new Vector2(0.45f, 1f);
-        valRt.anchorMax = new Vector2(1f, 1f);
-        valRt.pivot = new Vector2(1f, 1f);
-        valRt.sizeDelta = new Vector2(0f, 18f);
-        valueTxt.text = "16.0";
+        // Inline Slider Group
+        GameObject sliderGroup = new GameObject("SliderGroup", typeof(RectTransform));
+        sliderGroup.transform.SetParent(root.transform, false);
+        var sgRt = sliderGroup.GetComponent<RectTransform>();
+        sgRt.anchorMin = new Vector2(0.38f, 0.5f);
+        sgRt.anchorMax = new Vector2(0.76f, 0.5f);
+        sgRt.pivot = new Vector2(0.5f, 0.5f);
+        sgRt.sizeDelta = new Vector2(0f, 22f);
 
         GameObject sliderGo = new GameObject("Slider", typeof(RectTransform), typeof(Slider));
-        sliderGo.transform.SetParent(root.transform, false);
-        var sliderRt = sliderGo.GetComponent<RectTransform>();
-        sliderRt.anchorMin = new Vector2(0f, 0f);
-        sliderRt.anchorMax = new Vector2(1f, 0f);
-        sliderRt.pivot = new Vector2(0.5f, 0f);
-        sliderRt.sizeDelta = new Vector2(0f, 20f);
+        sliderGo.transform.SetParent(sliderGroup.transform, false);
+        Stretch(sliderGo.GetComponent<RectTransform>());
 
         GameObject track = CreateChildImage(sliderGo.transform, "Background", theme.pillSprite, Image.Type.Sliced, theme.inputBg, raycast: true);
         var trackRt = track.GetComponent<RectTransform>();
         trackRt.anchorMin = new Vector2(0f, 0.5f);
         trackRt.anchorMax = new Vector2(1f, 0.5f);
-        trackRt.sizeDelta = new Vector2(0f, 6f);
+        trackRt.sizeDelta = new Vector2(0f, 4f);
 
         GameObject fillArea = new GameObject("Fill Area", typeof(RectTransform));
         fillArea.transform.SetParent(sliderGo.transform, false);
         var fillAreaRt = fillArea.GetComponent<RectTransform>();
         fillAreaRt.anchorMin = new Vector2(0f, 0.5f);
         fillAreaRt.anchorMax = new Vector2(1f, 0.5f);
-        fillAreaRt.sizeDelta = new Vector2(-12f, 6f);
+        fillAreaRt.sizeDelta = new Vector2(-10f, 4f);
 
         GameObject fill = CreateChildImage(fillArea.transform, "Fill", theme.pillSprite, Image.Type.Sliced, theme.primaryAccent, raycast: false);
         Stretch(fill.GetComponent<RectTransform>());
 
         GameObject handleArea = new GameObject("Handle Slide Area", typeof(RectTransform));
         handleArea.transform.SetParent(sliderGo.transform, false);
-        Stretch(handleArea.GetComponent<RectTransform>(), 8f, 0f, 8f, 0f);
+        Stretch(handleArea.GetComponent<RectTransform>(), 7f, 0f, 7f, 0f);
 
         GameObject handle = CreateChildImage(handleArea.transform, "Handle", theme.circleSprite, Image.Type.Simple, theme.textPrimary, raycast: true);
-        handle.GetComponent<RectTransform>().sizeDelta = new Vector2(16f, 16f);
+        handle.GetComponent<RectTransform>().sizeDelta = new Vector2(14f, -8f);
 
         Slider slider = sliderGo.GetComponent<Slider>();
         slider.fillRect = fill.GetComponent<RectTransform>();
         slider.handleRect = handle.GetComponent<RectTransform>();
         slider.targetGraphic = handle.GetComponent<Image>();
         slider.direction = Slider.Direction.LeftToRight;
+        slider.navigation = new Navigation { mode = Navigation.Mode.None };
+        sliderGroup.SetActive(false);
 
-        var widget = root.GetComponent<UISliderWidget>();
+        var focusable = root.GetComponent<UIFocusableItem>();
+        var widget = root.GetComponent<UIRowWidget>();
         var so = new SerializedObject(widget);
+        so.FindProperty("theme").objectReferenceValue = theme;
+        so.FindProperty("focusable").objectReferenceValue = focusable;
+        so.FindProperty("background").objectReferenceValue = bg;
+        so.FindProperty("focusBar").objectReferenceValue = focusBarImg;
+        so.FindProperty("labelText").objectReferenceValue = label;
+        so.FindProperty("valueText").objectReferenceValue = valTxt;
+        so.FindProperty("hintText").objectReferenceValue = hint;
+        so.FindProperty("statusDot").objectReferenceValue = dotGo.GetComponent<Image>();
+        so.FindProperty("sliderGroup").objectReferenceValue = sliderGroup;
         so.FindProperty("slider").objectReferenceValue = slider;
-        so.FindProperty("titleText").objectReferenceValue = title;
-        so.FindProperty("valueText").objectReferenceValue = valueTxt;
+        so.FindProperty("sliderFill").objectReferenceValue = fill.GetComponent<Image>();
+        so.FindProperty("sliderHandle").objectReferenceValue = handle.GetComponent<Image>();
+        so.FindProperty("leftStepBtn").objectReferenceValue = leftStep;
+        so.FindProperty("rightStepBtn").objectReferenceValue = rightStep;
         so.ApplyModifiedPropertiesWithoutUndo();
 
-        return SavePrefab(root, SliderPrefabPath);
+        return SavePrefab(root, RowPrefabPath);
+    }
+
+    private static UIButton CreateStepButton(Transform parent, string name, UITheme theme, string glyph, Vector2 pos)
+    {
+        GameObject go = new GameObject(name, typeof(RectTransform), typeof(Image), typeof(UIButton));
+        go.transform.SetParent(parent, false);
+        var rt = go.GetComponent<RectTransform>();
+        rt.anchorMin = new Vector2(1f, 0.5f);
+        rt.anchorMax = new Vector2(1f, 0.5f);
+        rt.pivot = new Vector2(1f, 0.5f);
+        rt.anchoredPosition = pos;
+        rt.sizeDelta = new Vector2(22f, 28f);
+
+        var img = go.GetComponent<Image>();
+        img.color = Color.clear;
+        img.raycastTarget = true;
+
+        var btn = go.GetComponent<UIButton>();
+        btn.targetGraphic = img;
+        btn.transition = Selectable.Transition.None;
+        btn.navigation = new Navigation { mode = Navigation.Mode.None };
+
+        var txt = CreateTMP(go.transform, "Glyph", theme, 12f, TextAlignmentOptions.Center, theme.textMuted);
+        Stretch(txt.rectTransform);
+        txt.text = glyph;
+
+        return btn;
     }
 
     private static GameObject BuildTabButtonPrefab(UITheme theme)
     {
         GameObject root = new GameObject("UI_TabButton", typeof(RectTransform), typeof(Image), typeof(UIButton), typeof(UITabButtonWidget));
-        root.GetComponent<RectTransform>().sizeDelta = new Vector2(110f, 26f);
+        root.GetComponent<RectTransform>().sizeDelta = new Vector2(115f, 32f);
 
         var img = root.GetComponent<Image>();
         img.sprite = theme.pillSprite;
@@ -507,32 +582,18 @@ public static class UIPrefabBuilder
 
         var btn = root.GetComponent<UIButton>();
         btn.targetGraphic = img;
+        btn.navigation = new Navigation { mode = Navigation.Mode.None };
 
         GameObject indicator = CreateChildImage(root.transform, "ActiveIndicator", theme.pillSprite, Image.Type.Sliced, theme.primaryAccent, raycast: false);
         var indRt = indicator.GetComponent<RectTransform>();
         indRt.anchorMin = new Vector2(0f, 0f);
         indRt.anchorMax = new Vector2(1f, 0f);
         indRt.pivot = new Vector2(0.5f, 0f);
-        indRt.sizeDelta = new Vector2(-8f, 2f);
+        indRt.sizeDelta = new Vector2(-12f, 2f);
 
-        var label = CreateTMP(root.transform, "Label", theme, 11f, TextAlignmentOptions.Center, theme.textMuted);
-        Stretch(label.rectTransform, 8f, 2f, 20f, 2f);
+        var label = CreateTMP(root.transform, "Label", theme, 13f, TextAlignmentOptions.Center, theme.textMuted);
+        Stretch(label.rectTransform, 8f, 2f, 8f, 2f);
         label.text = "Tab";
-
-        GameObject closeGo = new GameObject("CloseBtn", typeof(RectTransform), typeof(Image), typeof(UIButton));
-        closeGo.transform.SetParent(root.transform, false);
-        var closeRt = closeGo.GetComponent<RectTransform>();
-        closeRt.anchorMin = new Vector2(1f, 0.5f);
-        closeRt.anchorMax = new Vector2(1f, 0.5f);
-        closeRt.pivot = new Vector2(1f, 0.5f);
-        closeRt.anchoredPosition = new Vector2(-4f, 0f);
-        closeRt.sizeDelta = new Vector2(14f, 14f);
-        closeGo.GetComponent<Image>().color = Color.clear;
-
-        var closeTxt = CreateTMP(closeGo.transform, "X", theme, 10f, TextAlignmentOptions.Center, theme.textMuted);
-        Stretch(closeTxt.rectTransform);
-        closeTxt.text = "x";
-        closeGo.SetActive(false);
 
         var widget = root.GetComponent<UITabButtonWidget>();
         var so = new SerializedObject(widget);
@@ -540,7 +601,6 @@ public static class UIPrefabBuilder
         so.FindProperty("background").objectReferenceValue = img;
         so.FindProperty("activeIndicator").objectReferenceValue = indicator.GetComponent<Image>();
         so.FindProperty("label").objectReferenceValue = label;
-        so.FindProperty("closeButton").objectReferenceValue = closeGo.GetComponent<UIButton>();
         so.ApplyModifiedPropertiesWithoutUndo();
 
         return SavePrefab(root, TabButtonPrefabPath);
@@ -548,8 +608,8 @@ public static class UIPrefabBuilder
 
     private static GameObject BuildItemTilePrefab(UITheme theme)
     {
-        GameObject root = new GameObject("UI_ItemTile", typeof(RectTransform), typeof(Image), typeof(UIButton), typeof(UIItemTileWidget));
-        root.GetComponent<RectTransform>().sizeDelta = new Vector2(166f, 30f);
+        GameObject root = new GameObject("UI_ItemTile", typeof(RectTransform), typeof(Image), typeof(UIButton), typeof(UIFocusableItem), typeof(UIItemTileWidget));
+        root.GetComponent<RectTransform>().sizeDelta = new Vector2(164f, 34f);
 
         var img = root.GetComponent<Image>();
         img.sprite = theme.pillSprite;
@@ -558,110 +618,144 @@ public static class UIPrefabBuilder
 
         var btn = root.GetComponent<UIButton>();
         btn.targetGraphic = img;
+        btn.navigation = new Navigation { mode = Navigation.Mode.None };
+
+        GameObject focusOutGo = CreateChildImage(root.transform, "FocusOutline", theme.panelOutlineSprite, Image.Type.Sliced, theme.primaryAccent, raycast: false);
+        Stretch(focusOutGo.GetComponent<RectTransform>());
+        var focusOutline = focusOutGo.GetComponent<Image>();
+        focusOutline.enabled = false;
 
         GameObject accent = CreateChildImage(root.transform, "AccentBar", theme.pillSprite, Image.Type.Sliced, theme.primaryAccent, raycast: false);
         var accRt = accent.GetComponent<RectTransform>();
         accRt.anchorMin = new Vector2(0f, 0f);
         accRt.anchorMax = new Vector2(0f, 1f);
         accRt.pivot = new Vector2(0f, 0.5f);
-        accRt.sizeDelta = new Vector2(3f, -4f);
+        accRt.sizeDelta = new Vector2(2.5f, -6f);
 
-        var badge = CreateTMP(root.transform, "BadgeText", theme, 9.5f, TextAlignmentOptions.MidlineLeft, theme.textMuted);
+        var nameTxt = CreateTMP(root.transform, "NameText", theme, 12f, TextAlignmentOptions.MidlineLeft, theme.textPrimary);
+        Stretch(nameTxt.rectTransform, 10f, 2f, 38f, 2f);
+        nameTxt.text = "Stone";
+
+        var badge = CreateTMP(root.transform, "BadgeText", theme, 10.5f, TextAlignmentOptions.MidlineRight, theme.textMuted);
         var bRt = badge.rectTransform;
-        bRt.anchorMin = new Vector2(0f, 0f);
-        bRt.anchorMax = new Vector2(0f, 1f);
-        bRt.pivot = new Vector2(0f, 0.5f);
-        bRt.anchoredPosition = new Vector2(8f, 0f);
+        bRt.anchorMin = new Vector2(1f, 0f);
+        bRt.anchorMax = new Vector2(1f, 1f);
+        bRt.pivot = new Vector2(1f, 0.5f);
+        bRt.anchoredPosition = new Vector2(-8f, 0f);
         bRt.sizeDelta = new Vector2(32f, 0f);
         badge.text = "#1";
 
-        var nameTxt = CreateTMP(root.transform, "NameText", theme, 10.5f, TextAlignmentOptions.MidlineLeft, theme.textPrimary);
-        Stretch(nameTxt.rectTransform, 40f, 2f, 6f, 2f);
-        nameTxt.text = "Stone";
-
+        var focusable = root.GetComponent<UIFocusableItem>();
         var widget = root.GetComponent<UIItemTileWidget>();
         var so = new SerializedObject(widget);
         so.FindProperty("button").objectReferenceValue = btn;
         so.FindProperty("background").objectReferenceValue = img;
         so.FindProperty("accentBar").objectReferenceValue = accent.GetComponent<Image>();
+        so.FindProperty("focusOutline").objectReferenceValue = focusOutline;
         so.FindProperty("badgeText").objectReferenceValue = badge;
         so.FindProperty("nameText").objectReferenceValue = nameTxt;
+        so.FindProperty("focusable").objectReferenceValue = focusable;
         so.ApplyModifiedPropertiesWithoutUndo();
 
         return SavePrefab(root, ItemTilePrefabPath);
-    }
-
-    private static GameObject BuildListItemPrefab(UITheme theme)
-    {
-        GameObject root = new GameObject("UI_ListItem", typeof(RectTransform), typeof(Image), typeof(UIButton), typeof(UIButtonWidget));
-        root.GetComponent<RectTransform>().sizeDelta = new Vector2(150f, 24f);
-
-        var img = root.GetComponent<Image>();
-        img.sprite = theme.pillSprite;
-        img.type = Image.Type.Sliced;
-        img.color = theme.buttonBg;
-
-        var btn = root.GetComponent<UIButton>();
-        btn.targetGraphic = img;
-
-        var label = CreateTMP(root.transform, "Label", theme, 11f, TextAlignmentOptions.MidlineLeft, theme.textSecondary);
-        Stretch(label.rectTransform, 8f, 2f, 8f, 2f);
-        label.text = "main.py";
-
-        var widget = root.GetComponent<UIButtonWidget>();
-        var so = new SerializedObject(widget);
-        so.FindProperty("button").objectReferenceValue = btn;
-        so.FindProperty("background").objectReferenceValue = img;
-        so.FindProperty("label").objectReferenceValue = label;
-        so.ApplyModifiedPropertiesWithoutUndo();
-
-        return SavePrefab(root, ListItemPrefabPath);
     }
 
     // ─────────────────────────────────────────────────────────────────────────
     //  4. Feature Window Prefabs
     // ─────────────────────────────────────────────────────────────────────────
 
+    private static GameObject BuildQuickMenuPrefab(UITheme theme, GameObject rowPrefab)
+    {
+        GameObject root = CreateWindowRootObject("UI_QuickMenu", 26000, needsRaycaster: true, out Canvas canvas, out CanvasGroup group, out RectTransform winRoot);
+        Stretch(winRoot);
+
+        UIButton scrimBtn = CreateScrimBackdrop(winRoot, theme);
+
+        // Centered Panel
+        GameObject panel = CreateModalPanel(winRoot, "QuickMenuPanel", theme, new Vector2(320f, 300f), Vector2.zero);
+
+        var title = CreateTMP(panel.transform, "Title", theme, 15f, TextAlignmentOptions.MidlineLeft, theme.textPrimary);
+        var tRt = title.rectTransform;
+        tRt.anchorMin = new Vector2(0f, 1f); tRt.anchorMax = new Vector2(1f, 1f); tRt.pivot = new Vector2(0.5f, 1f);
+        tRt.anchoredPosition = new Vector2(0f, -12f); tRt.sizeDelta = new Vector2(-32f, 26f);
+        title.text = "<b>MENU</b>";
+
+        CreateHairline(panel.transform, theme, topAnchor: true, yOffset: -44f);
+
+        GameObject rowsParent = CreateVPanel(panel.transform, "Rows", 2f);
+        Stretch(rowsParent.GetComponent<RectTransform>(), 8f, 52f, 8f, 38f);
+
+        var resumeRow = SpawnRow(rowPrefab, rowsParent.transform, "ResumeRow");
+        var devToolsRow = SpawnRow(rowPrefab, rowsParent.transform, "DevToolsRow");
+        var codeEditorRow = SpawnRow(rowPrefab, rowsParent.transform, "CodeEditorRow");
+        var minimapRow = SpawnRow(rowPrefab, rowsParent.transform, "MinimapRow");
+        var debugHudRow = SpawnRow(rowPrefab, rowsParent.transform, "DebugHudRow");
+
+        CreateHairline(panel.transform, theme, topAnchor: false, yOffset: 30f);
+
+        var footer = CreateTMP(panel.transform, "FooterHint", theme, 10.5f, TextAlignmentOptions.Center, theme.textMuted);
+        var fRt = footer.rectTransform;
+        fRt.anchorMin = new Vector2(0f, 0f); fRt.anchorMax = new Vector2(1f, 0f); fRt.pivot = new Vector2(0.5f, 0f);
+        fRt.anchoredPosition = new Vector2(0f, 6f); fRt.sizeDelta = new Vector2(-24f, 20f);
+        footer.text = "Up/Down Navigate   Enter Select   Esc Close";
+
+        var ctrl = root.AddComponent<QuickMenuController>();
+        var so = new SerializedObject(ctrl);
+        WireWindowBaseProperties(so, "QuickMenu", startsOpen: false, blocksGameplay: true, requiresCursor: true, closeOnEscape: true, sortingOrder: 26000, canvas, group, winRoot);
+        so.FindProperty("theme").objectReferenceValue = theme;
+        so.FindProperty("backdropCloseBtn").objectReferenceValue = scrimBtn;
+        so.FindProperty("resumeRow").objectReferenceValue = resumeRow;
+        so.FindProperty("devToolsRow").objectReferenceValue = devToolsRow;
+        so.FindProperty("codeEditorRow").objectReferenceValue = codeEditorRow;
+        so.FindProperty("minimapRow").objectReferenceValue = minimapRow;
+        so.FindProperty("debugHudRow").objectReferenceValue = debugHudRow;
+        so.ApplyModifiedPropertiesWithoutUndo();
+
+        return SavePrefab(root, QuickMenuPrefabPath);
+    }
+
     private static GameObject BuildDebugHudPrefab(UITheme theme, GameObject cardPrefab)
     {
         GameObject root = CreateWindowRootObject("UI_DebugHUD", 30000, needsRaycaster: false, out Canvas canvas, out CanvasGroup group, out RectTransform winRoot);
         Stretch(winRoot);
+        group.interactable = false;
+        group.blocksRaycasts = false;
 
-        // Left Card (Fixed width, zero ContentSizeFitter layout thrash)
+        // Top-Left Card
         GameObject leftCard = (GameObject)PrefabUtility.InstantiatePrefab(cardPrefab, winRoot);
         leftCard.name = "LeftDebugCard";
         var lRt = leftCard.GetComponent<RectTransform>();
         lRt.anchorMin = new Vector2(0f, 1f);
         lRt.anchorMax = new Vector2(0f, 1f);
         lRt.pivot = new Vector2(0f, 1f);
-        lRt.anchoredPosition = new Vector2(14f, -14f);
-        lRt.sizeDelta = new Vector2(440f, 275f);
-        leftCard.GetComponent<Image>().color = new Color(0.05f, 0.06f, 0.09f, 0.72f);
+        lRt.anchoredPosition = new Vector2(16f, -16f);
+        lRt.sizeDelta = new Vector2(390f, 224f);
+        leftCard.GetComponent<Image>().color = new Color(0.051f, 0.063f, 0.082f, 0.78f);
 
-        var leftTmp = CreateTMP(leftCard.transform, "LeftText", theme, 13.5f, TextAlignmentOptions.TopLeft, theme.textPrimary);
+        var leftTmp = CreateTMP(leftCard.transform, "LeftText", theme, 12.5f, TextAlignmentOptions.TopLeft, theme.textPrimary);
         leftTmp.textWrappingMode = TextWrappingModes.Normal;
         Stretch(leftTmp.rectTransform, 14f, 12f, 14f, 12f);
-        leftTmp.text = "Voxel World Debug (F3)";
+        leftTmp.text = "DEBUG";
 
-        // Right Card
+        // Bottom-Right Card (avoids Top-Right Minimap and Bottom-Center Inventory)
         GameObject rightCard = (GameObject)PrefabUtility.InstantiatePrefab(cardPrefab, winRoot);
         rightCard.name = "RightDebugCard";
         var rRt = rightCard.GetComponent<RectTransform>();
-        rRt.anchorMin = new Vector2(1f, 1f);
-        rRt.anchorMax = new Vector2(1f, 1f);
-        rRt.pivot = new Vector2(1f, 1f);
-        rRt.anchoredPosition = new Vector2(-14f, -14f);
-        rRt.sizeDelta = new Vector2(360f, 220f);
-        rightCard.GetComponent<Image>().color = new Color(0.05f, 0.06f, 0.09f, 0.72f);
+        rRt.anchorMin = new Vector2(1f, 0f);
+        rRt.anchorMax = new Vector2(1f, 0f);
+        rRt.pivot = new Vector2(1f, 0f);
+        rRt.anchoredPosition = new Vector2(-16f, 16f);
+        rRt.sizeDelta = new Vector2(310f, 160f);
+        rightCard.GetComponent<Image>().color = new Color(0.051f, 0.063f, 0.082f, 0.78f);
 
-        var rightTmp = CreateTMP(rightCard.transform, "RightText", theme, 13.5f, TextAlignmentOptions.TopLeft, theme.textPrimary);
+        var rightTmp = CreateTMP(rightCard.transform, "RightText", theme, 12.5f, TextAlignmentOptions.TopLeft, theme.textPrimary);
         rightTmp.textWrappingMode = TextWrappingModes.Normal;
         Stretch(rightTmp.rectTransform, 14f, 12f, 14f, 12f);
-        rightTmp.text = "Targeted Block";
+        rightTmp.text = "TARGET";
 
         var hud = root.AddComponent<VoxelDebugHUD>();
         var so = new SerializedObject(hud);
-        WireWindowBaseProperties(so, "DebugHUD", startsOpen: true, blocksGameplay: false, requiresCursor: false, closeOnEscape: false, sortingOrder: 30000, canvas, group, winRoot);
+        WireWindowBaseProperties(so, "DebugHUD", startsOpen: false, blocksGameplay: false, requiresCursor: false, closeOnEscape: false, sortingOrder: 30000, canvas, group, winRoot);
         so.FindProperty("leftText").objectReferenceValue = leftTmp;
         so.FindProperty("rightText").objectReferenceValue = rightTmp;
         so.FindProperty("refreshInterval").floatValue = 0.2f;
@@ -670,154 +764,89 @@ public static class UIPrefabBuilder
         return SavePrefab(root, DebugHudPrefabPath);
     }
 
-    private static GameObject BuildWorldMapPrefab(UITheme theme, GameObject buttonPrefab)
+    private static GameObject BuildWorldMapPrefab(UITheme theme)
     {
-        GameObject root = CreateWindowRootObject("UI_WorldMap", 950, needsRaycaster: true, out Canvas canvas, out CanvasGroup group, out RectTransform winRoot);
-        winRoot.anchorMin = new Vector2(0.5f, 0.5f);
-        winRoot.anchorMax = new Vector2(0.5f, 0.5f);
-        winRoot.pivot = new Vector2(0.5f, 0.5f);
-        winRoot.sizeDelta = new Vector2(460f, 575f);
-        winRoot.anchoredPosition = Vector2.zero;
+        // Completely non-interactive HUD Minimap anchored Top-Right
+        GameObject root = CreateWindowRootObject("UI_WorldMap", 950, needsRaycaster: false, out Canvas canvas, out CanvasGroup group, out RectTransform winRoot);
+        group.interactable = false;
+        group.blocksRaycasts = false;
+
+        winRoot.anchorMin = new Vector2(1f, 1f);
+        winRoot.anchorMax = new Vector2(1f, 1f);
+        winRoot.pivot = new Vector2(1f, 1f);
+        winRoot.anchoredPosition = new Vector2(-16f, -16f);
+        winRoot.sizeDelta = new Vector2(184f, 208f);
 
         var winImg = winRoot.gameObject.AddComponent<Image>();
         winImg.sprite = theme.panelSprite;
         winImg.type = Image.Type.Sliced;
         winImg.color = theme.windowBg;
+        winImg.raycastTarget = false;
 
-        var outline = CreateChildImage(winRoot, "BorderOutline", theme.panelOutlineSprite, Image.Type.Sliced, theme.primaryAccent * new Color(1f, 1f, 1f, 0.55f), raycast: false);
+        var outline = CreateChildImage(winRoot, "BorderOutline", theme.panelOutlineSprite, Image.Type.Sliced, theme.borderSubtle, raycast: false);
         Stretch(outline.GetComponent<RectTransform>());
 
-        // Header Bar (Draggable)
-        GameObject header = CreateChildImage(winRoot, "HeaderBar", theme.pillSprite, Image.Type.Sliced, theme.headerBg, raycast: true);
-        var hRt = header.GetComponent<RectTransform>();
-        hRt.anchorMin = new Vector2(0f, 1f);
-        hRt.anchorMax = new Vector2(1f, 1f);
-        hRt.pivot = new Vector2(0.5f, 1f);
-        hRt.sizeDelta = new Vector2(0f, 38f);
-
-        var drag = header.AddComponent<UIDraggableWindow>();
-        WireDraggable(drag, winRoot, null);
-
-        var titleTxt = CreateTMP(header.transform, "Title", theme, 14f, TextAlignmentOptions.MidlineLeft, theme.primaryAccent);
-        Stretch(titleTxt.rectTransform, 14f, 0f, 44f, 0f);
-        titleTxt.text = "<b>WORLD MAP</b>";
-
-        var closeBtn = SpawnButton(buttonPrefab, header.transform, "CloseBtn", "X", new Vector2(24f, 24f), theme.buttonBg, theme.textMuted);
-        var cRt = closeBtn.GetComponent<RectTransform>();
-        cRt.anchorMin = new Vector2(1f, 0.5f);
-        cRt.anchorMax = new Vector2(1f, 0.5f);
-        cRt.pivot = new Vector2(1f, 0.5f);
-        cRt.anchoredPosition = new Vector2(-10f, 0f);
-
-        // Info Subheaders
-        var contTxt = CreateTMP(winRoot, "ContinentLabel", theme, 12f, TextAlignmentOptions.MidlineLeft, theme.textPrimary);
-        var contRt = contTxt.rectTransform;
-        contRt.anchorMin = new Vector2(0f, 1f);
-        contRt.anchorMax = new Vector2(1f, 1f);
-        contRt.pivot = new Vector2(0.5f, 1f);
-        contRt.anchoredPosition = new Vector2(0f, -44f);
-        contRt.sizeDelta = new Vector2(-28f, 20f);
-
-        var zoneTxt = CreateTMP(winRoot, "ZoneLabel", theme, 11.5f, TextAlignmentOptions.MidlineLeft, theme.textSecondary);
-        var zoneRt = zoneTxt.rectTransform;
-        zoneRt.anchorMin = new Vector2(0f, 1f);
-        zoneRt.anchorMax = new Vector2(1f, 1f);
-        zoneRt.pivot = new Vector2(0.5f, 1f);
-        zoneRt.anchoredPosition = new Vector2(0f, -64f);
-        zoneRt.sizeDelta = new Vector2(-28f, 20f);
-
-        // Map Viewport Frame
-        GameObject frame = CreateChildImage(winRoot, "MapFrame", theme.panelSprite, Image.Type.Sliced, theme.inputBg, raycast: false);
-        var fRt = frame.GetComponent<RectTransform>();
-        fRt.anchorMin = new Vector2(0.5f, 0.5f);
-        fRt.anchorMax = new Vector2(0.5f, 0.5f);
-        fRt.pivot = new Vector2(0.5f, 0.5f);
-        fRt.anchoredPosition = new Vector2(0f, -6f);
-        fRt.sizeDelta = new Vector2(400f, 400f);
+        // Square Map Viewport
+        GameObject mapFrame = CreateChildImage(winRoot, "MapFrame", theme.panelSprite, Image.Type.Sliced, theme.inputBg, raycast: false);
+        var fRt = mapFrame.GetComponent<RectTransform>();
+        fRt.anchorMin = new Vector2(0.5f, 1f);
+        fRt.anchorMax = new Vector2(0.5f, 1f);
+        fRt.pivot = new Vector2(0.5f, 1f);
+        fRt.anchoredPosition = new Vector2(0f, -4f);
+        fRt.sizeDelta = new Vector2(176f, 176f);
 
         GameObject mapRawGo = new GameObject("MapRawImage", typeof(RectTransform), typeof(RawImage));
-        mapRawGo.transform.SetParent(frame.transform, false);
-        Stretch(mapRawGo.GetComponent<RectTransform>(), 4f, 4f, 4f, 4f);
+        mapRawGo.transform.SetParent(mapFrame.transform, false);
+        Stretch(mapRawGo.GetComponent<RectTransform>(), 2f, 2f, 2f, 2f);
         var rawImg = mapRawGo.GetComponent<RawImage>();
         rawImg.raycastTarget = false;
 
-        GameObject arrowGo = CreateChildImage(frame.transform, "PlayerArrow", theme.playerArrowSprite, Image.Type.Simple, Color.white, raycast: false);
+        // Subtle North Indicator
+        var northTxt = CreateTMP(mapFrame.transform, "NorthBadge", theme, 9.5f, TextAlignmentOptions.Top, new Color(0.95f, 0.96f, 0.97f, 0.75f));
+        var nRt = northTxt.rectTransform;
+        nRt.anchorMin = new Vector2(0.5f, 1f); nRt.anchorMax = new Vector2(0.5f, 1f); nRt.pivot = new Vector2(0.5f, 1f);
+        nRt.anchoredPosition = new Vector2(0f, -4f); nRt.sizeDelta = new Vector2(18f, 14f);
+        northTxt.text = "<b>N</b>";
+
+        // Player Direction Arrow
+        GameObject arrowGo = CreateChildImage(mapFrame.transform, "PlayerArrow", theme.playerArrowSprite, Image.Type.Simple, Color.white, raycast: false);
         var arrowRt = arrowGo.GetComponent<RectTransform>();
         arrowRt.anchorMin = new Vector2(0.5f, 0.5f);
         arrowRt.anchorMax = new Vector2(0.5f, 0.5f);
-        arrowRt.sizeDelta = new Vector2(18f, 18f);
+        arrowRt.sizeDelta = new Vector2(14f, 14f);
 
-        // Compact Legend Strip
-        GameObject legendRow = new GameObject("LegendRow", typeof(RectTransform), typeof(HorizontalLayoutGroup));
-        legendRow.transform.SetParent(winRoot, false);
-        var legRt = legendRow.GetComponent<RectTransform>();
-        legRt.anchorMin = new Vector2(0f, 0f);
-        legRt.anchorMax = new Vector2(1f, 0f);
-        legRt.pivot = new Vector2(0.5f, 0f);
-        legRt.anchoredPosition = new Vector2(0f, 44f);
-        legRt.sizeDelta = new Vector2(-28f, 18f);
-        var legHlg = legendRow.GetComponent<HorizontalLayoutGroup>();
-        legHlg.spacing = 10f;
-        legHlg.childControlWidth = false;
-        legHlg.childControlHeight = true;
-        legHlg.childAlignment = TextAnchor.MiddleCenter;
-
-        AddLegendChip(legendRow.transform, theme, new Color32(215, 198, 115, 255), "Floor");
-        AddLegendChip(legendRow.transform, theme, new Color32(48, 42, 28, 255), "Wall");
-        AddLegendChip(legendRow.transform, theme, new Color32(255, 160, 40, 255), "Door");
-        AddLegendChip(legendRow.transform, theme, new Color32(255, 255, 240, 255), "Light");
-        AddLegendChip(legendRow.transform, theme, new Color32(95, 190, 205, 255), "Pool/Water");
-
-        // Bottom Footer (Coords + Zoom +/-)
+        // Compact Footer Strip (Coords + Zone)
         GameObject footer = new GameObject("Footer", typeof(RectTransform));
         footer.transform.SetParent(winRoot, false);
         var footRt = footer.GetComponent<RectTransform>();
         footRt.anchorMin = new Vector2(0f, 0f);
         footRt.anchorMax = new Vector2(1f, 0f);
         footRt.pivot = new Vector2(0.5f, 0f);
-        footRt.anchoredPosition = new Vector2(0f, 10f);
-        footRt.sizeDelta = new Vector2(-28f, 28f);
+        footRt.anchoredPosition = new Vector2(0f, 3f);
+        footRt.sizeDelta = new Vector2(-12f, 22f);
 
-        var coordsTxt = CreateTMP(footer.transform, "CoordsLabel", theme, 11.5f, TextAlignmentOptions.MidlineLeft, theme.textSecondary);
-        Stretch(coordsTxt.rectTransform, 0f, 0f, 200f, 0f);
-        coordsTxt.text = "POS: 0, 0, 0";
+        var coordsTxt = CreateTMP(footer.transform, "CoordsLabel", theme, 11f, TextAlignmentOptions.MidlineLeft, theme.textPrimary);
+        Stretch(coordsTxt.rectTransform, 0f, 0f, 92f, 0f);
+        coordsTxt.text = "0, 0";
 
-        var zoomTxt = CreateTMP(footer.transform, "ZoomLabel", theme, 11f, TextAlignmentOptions.MidlineRight, theme.primaryAccent);
-        var zRt = zoomTxt.rectTransform;
-        zRt.anchorMin = new Vector2(1f, 0f);
+        var zoneTxt = CreateTMP(footer.transform, "ZoneLabel", theme, 10.5f, TextAlignmentOptions.MidlineRight, theme.textSecondary);
+        var zRt = zoneTxt.rectTransform;
+        zRt.anchorMin = new Vector2(0.45f, 0f);
         zRt.anchorMax = new Vector2(1f, 1f);
-        zRt.pivot = new Vector2(1f, 0.5f);
-        zRt.anchoredPosition = new Vector2(-58f, 0f);
-        zRt.sizeDelta = new Vector2(130f, 0f);
-
-        var zoomOutBtn = SpawnButton(buttonPrefab, footer.transform, "ZoomOutBtn", "-", new Vector2(24f, 24f), theme.buttonBg, theme.textPrimary);
-        var zoRt = zoomOutBtn.GetComponent<RectTransform>();
-        zoRt.anchorMin = new Vector2(1f, 0.5f); zoRt.anchorMax = new Vector2(1f, 0.5f); zoRt.pivot = new Vector2(1f, 0.5f);
-        zoRt.anchoredPosition = new Vector2(-28f, 0f);
-
-        var zoomInBtn = SpawnButton(buttonPrefab, footer.transform, "ZoomInBtn", "+", new Vector2(24f, 24f), theme.buttonBg, theme.textPrimary);
-        var ziRt = zoomInBtn.GetComponent<RectTransform>();
-        ziRt.anchorMin = new Vector2(1f, 0.5f); ziRt.anchorMax = new Vector2(1f, 0.5f); ziRt.pivot = new Vector2(1f, 0.5f);
-        ziRt.anchoredPosition = new Vector2(0f, 0f);
+        zRt.offsetMin = Vector2.zero;
+        zRt.offsetMax = Vector2.zero;
+        zoneTxt.text = "Overworld";
 
         var mapCtrl = root.AddComponent<VoxelMapController>();
-        WireDraggable(drag, winRoot, mapCtrl);
-
         var so = new SerializedObject(mapCtrl);
-        WireWindowBaseProperties(so, "WorldMap", startsOpen: false, blocksGameplay: false, requiresCursor: false, closeOnEscape: true, sortingOrder: 950, canvas, group, winRoot);
-        so.FindProperty("mapResolution").intValue = 128;
+        WireWindowBaseProperties(so, "WorldMap", startsOpen: false, blocksGameplay: false, requiresCursor: false, closeOnEscape: false, sortingOrder: 950, canvas, group, winRoot);
+        so.FindProperty("mapResolution").intValue = 96;
         so.FindProperty("viewRadius").intValue = 48;
-        so.FindProperty("minRefreshInterval").floatValue = 0.12f;
+        so.FindProperty("minRefreshInterval").floatValue = 0.15f;
         so.FindProperty("mapImage").objectReferenceValue = rawImg;
         so.FindProperty("playerArrow").objectReferenceValue = arrowRt;
-        so.FindProperty("titleText").objectReferenceValue = titleTxt;
-        so.FindProperty("continentText").objectReferenceValue = contTxt;
-        so.FindProperty("zoneText").objectReferenceValue = zoneTxt;
         so.FindProperty("coordsText").objectReferenceValue = coordsTxt;
-        so.FindProperty("zoomText").objectReferenceValue = zoomTxt;
-        so.FindProperty("zoomInButton").objectReferenceValue = zoomInBtn;
-        so.FindProperty("zoomOutButton").objectReferenceValue = zoomOutBtn;
-        so.FindProperty("closeButton").objectReferenceValue = closeBtn;
+        so.FindProperty("zoneText").objectReferenceValue = zoneTxt;
         so.ApplyModifiedPropertiesWithoutUndo();
 
         return SavePrefab(root, WorldMapPrefabPath);
@@ -825,90 +854,71 @@ public static class UIPrefabBuilder
 
     private static GameObject BuildDevMenuPrefab(
         UITheme theme,
-        GameObject cardPrefab,
         GameObject buttonPrefab,
-        GameObject togglePrefab,
-        GameObject sliderPrefab,
+        GameObject rowPrefab,
         GameObject tabBtnPrefab,
         GameObject itemTilePrefab)
     {
         GameObject root = CreateWindowRootObject("UI_DevMenu", 27000, needsRaycaster: true, out Canvas canvas, out CanvasGroup group, out RectTransform winRoot);
-        winRoot.anchorMin = new Vector2(0.5f, 0.5f);
-        winRoot.anchorMax = new Vector2(0.5f, 0.5f);
-        winRoot.pivot = new Vector2(0.5f, 0.5f);
-        winRoot.sizeDelta = new Vector2(580f, 540f);
-        winRoot.anchoredPosition = new Vector2(0f, 30f);
+        Stretch(winRoot);
 
-        var winImg = winRoot.gameObject.AddComponent<Image>();
-        winImg.sprite = theme.panelSprite;
-        winImg.type = Image.Type.Sliced;
-        winImg.color = theme.windowBg;
+        UIButton scrimBtn = CreateScrimBackdrop(winRoot, theme);
 
-        var outline = CreateChildImage(winRoot, "BorderOutline", theme.panelOutlineSprite, Image.Type.Sliced, theme.borderSubtle, raycast: false);
-        Stretch(outline.GetComponent<RectTransform>());
+        // Centered Panel
+        GameObject panel = CreateModalPanel(winRoot, "DevMenuPanel", theme, new Vector2(540f, 530f), Vector2.zero);
 
-        // Header Bar
-        GameObject topBar = CreateChildImage(winRoot, "TopBar", theme.pillSprite, Image.Type.Sliced, theme.headerBg, raycast: true);
+        // Header Bar (44px)
+        GameObject topBar = new GameObject("TopBar", typeof(RectTransform));
+        topBar.transform.SetParent(panel.transform, false);
         var topRt = topBar.GetComponent<RectTransform>();
         topRt.anchorMin = new Vector2(0f, 1f); topRt.anchorMax = new Vector2(1f, 1f); topRt.pivot = new Vector2(0.5f, 1f);
-        topRt.sizeDelta = new Vector2(0f, 40f);
-        var drag = topBar.AddComponent<UIDraggableWindow>();
+        topRt.sizeDelta = new Vector2(0f, 44f);
 
-        var titleTmp = CreateTMP(topBar.transform, "Title", theme, 12.5f, TextAlignmentOptions.MidlineLeft, theme.primaryAccent);
+        var titleTmp = CreateTMP(topBar.transform, "Title", theme, 16f, TextAlignmentOptions.MidlineLeft, theme.textPrimary);
         var tRt = titleTmp.rectTransform;
         tRt.anchorMin = new Vector2(0f, 0f); tRt.anchorMax = new Vector2(0f, 1f); tRt.pivot = new Vector2(0f, 0.5f);
-        tRt.anchoredPosition = new Vector2(14f, 0f); tRt.sizeDelta = new Vector2(140f, 0f);
-        titleTmp.text = "<b>DEV TOOLS</b>";
+        tRt.anchoredPosition = new Vector2(18f, 0f); tRt.sizeDelta = new Vector2(150f, 0f);
+        titleTmp.text = "<b>Dev Tools</b>";
 
-        var flyBadge = CreateTMP(topBar.transform, "HeaderFlyBadge", theme, 11f, TextAlignmentOptions.MidlineLeft, theme.textMuted);
-        var fbRt = flyBadge.rectTransform;
-        fbRt.anchorMin = new Vector2(0f, 0f); fbRt.anchorMax = new Vector2(0f, 1f); fbRt.pivot = new Vector2(0f, 0.5f);
-        fbRt.anchoredPosition = new Vector2(118f, 0f); fbRt.sizeDelta = new Vector2(90f, 0f);
-        flyBadge.text = "[FLY OFF]";
+        // Subtle Fly Badge
+        GameObject flyBadgeObj = CreateChildImage(topBar.transform, "FlyBadge", theme.pillSprite, Image.Type.Sliced, new Color(0.204f, 0.827f, 0.600f, 0.16f), raycast: false);
+        var fbRt = flyBadgeObj.GetComponent<RectTransform>();
+        fbRt.anchorMin = new Vector2(0f, 0.5f); fbRt.anchorMax = new Vector2(0f, 0.5f); fbRt.pivot = new Vector2(0f, 0.5f);
+        fbRt.anchoredPosition = new Vector2(114f, 0f); fbRt.sizeDelta = new Vector2(62f, 22f);
+        var flyBadgeTxt = CreateTMP(flyBadgeObj.transform, "Text", theme, 11f, TextAlignmentOptions.Center, theme.successAccent);
+        Stretch(flyBadgeTxt.rectTransform);
+        flyBadgeTxt.text = "Fly On";
+        flyBadgeObj.SetActive(false);
 
-        // Minimized Bar Container (inside TopBar)
-        GameObject miniBar = new GameObject("MinimizedBar", typeof(RectTransform));
-        miniBar.transform.SetParent(topBar.transform, false);
-        Stretch(miniBar.GetComponent<RectTransform>(), 12f, 0f, 64f, 0f);
-        miniBar.SetActive(false);
+        var closeBtn = SpawnButton(buttonPrefab, topBar.transform, "CloseBtn", "x", new Vector2(28f, 26f), theme.buttonBg, theme.textSecondary);
+        var clRt = closeBtn.GetComponent<RectTransform>();
+        clRt.anchorMin = new Vector2(1f, 0.5f); clRt.anchorMax = new Vector2(1f, 0.5f); clRt.pivot = new Vector2(1f, 0.5f);
+        clRt.anchoredPosition = new Vector2(-12f, 0f);
 
-        var miniLabel = CreateTMP(miniBar.transform, "MiniLabel", theme, 11f, TextAlignmentOptions.MidlineLeft, theme.textPrimary);
-        Stretch(miniLabel.rectTransform, 0f, 0f, 60f, 0f);
+        CreateHairline(panel.transform, theme, topAnchor: true, yOffset: -44f);
 
-        var miniFlyBtn = SpawnButton(buttonPrefab, miniBar.transform, "MiniFlyBtn", "FLY", new Vector2(52f, 24f), theme.buttonBg, theme.textMuted);
-        var mfRt = miniFlyBtn.GetComponent<RectTransform>();
-        mfRt.anchorMin = new Vector2(1f, 0.5f); mfRt.anchorMax = new Vector2(1f, 0.5f); mfRt.pivot = new Vector2(1f, 0.5f);
-        mfRt.anchoredPosition = Vector2.zero;
-
-        // Top-right window buttons
-        GameObject rightGrp = CreateHGroup(topBar.transform, "WindowButtons", 4f);
-        var rgRt = rightGrp.GetComponent<RectTransform>();
-        rgRt.anchorMin = new Vector2(1f, 0.5f); rgRt.anchorMax = new Vector2(1f, 0.5f); rgRt.pivot = new Vector2(1f, 0.5f);
-        rgRt.anchoredPosition = new Vector2(-10f, 0f); rgRt.sizeDelta = new Vector2(54f, 24f);
-        var minBtn = SpawnButton(buttonPrefab, rightGrp.transform, "MinBtn", "_", new Vector2(24f, 24f), theme.buttonBg, theme.textMuted);
-        var closeBtn = SpawnButton(buttonPrefab, rightGrp.transform, "CloseBtn", "X", new Vector2(24f, 24f), theme.buttonBg, theme.textMuted);
-
-        // Tab Bar
-        GameObject tabsBar = CreateHGroup(winRoot, "TabsBar", 6f);
+        // Tab Bar (40px)
+        GameObject tabsBar = CreateHGroup(panel.transform, "TabsBar", 4f);
         var tabsRt = tabsBar.GetComponent<RectTransform>();
         tabsRt.anchorMin = new Vector2(0f, 1f); tabsRt.anchorMax = new Vector2(1f, 1f); tabsRt.pivot = new Vector2(0.5f, 1f);
-        tabsRt.anchoredPosition = new Vector2(0f, -42f); tabsRt.sizeDelta = new Vector2(-20f, 30f);
+        tabsRt.anchoredPosition = new Vector2(0f, -48f); tabsRt.sizeDelta = new Vector2(-24f, 34f);
 
-        var tabFlightBtn = SpawnTabButton(tabBtnPrefab, tabsBar.transform, "Tab_Flight", "<b>FLIGHT</b>", 118f);
-        var tabTeleBtn = SpawnTabButton(tabBtnPrefab, tabsBar.transform, "Tab_Teleport", "<b>TELEPORT</b>", 118f);
-        var tabWorldBtn = SpawnTabButton(tabBtnPrefab, tabsBar.transform, "Tab_World", "<b>WORLD</b>", 118f);
-        var tabItemsBtn = SpawnTabButton(tabBtnPrefab, tabsBar.transform, "Tab_Items", "<b>ITEMS</b>", 118f);
+        var tabFlightBtn = SpawnTabButton(tabBtnPrefab, tabsBar.transform, "Tab_Flight", "Flight", 126f);
+        var tabTeleBtn = SpawnTabButton(tabBtnPrefab, tabsBar.transform, "Tab_Teleport", "Teleport", 126f);
+        var tabWorldBtn = SpawnTabButton(tabBtnPrefab, tabsBar.transform, "Tab_World", "World", 126f);
+        var tabItemsBtn = SpawnTabButton(tabBtnPrefab, tabsBar.transform, "Tab_Items", "Items", 126f);
+
+        CreateHairline(panel.transform, theme, topAnchor: true, yOffset: -84f);
 
         // Body Area
         GameObject body = new GameObject("BodyArea", typeof(RectTransform));
-        body.transform.SetParent(winRoot, false);
-        Stretch(body.GetComponent<RectTransform>(), 12f, 78f, 12f, 32f);
+        body.transform.SetParent(panel.transform, false);
+        Stretch(body.GetComponent<RectTransform>(), 12f, 92f, 12f, 34f);
 
-        // Build 4 Tab Panels
-        GameObject flightPanel = BuildDevFlightPanel(body.transform, theme, cardPrefab, buttonPrefab, togglePrefab, sliderPrefab, out DevFlightTabView flightView);
-        GameObject telePanel = BuildDevTeleportPanel(body.transform, theme, cardPrefab, buttonPrefab, out DevTeleportTabView teleView);
-        GameObject worldPanel = BuildDevWorldPanel(body.transform, theme, cardPrefab, buttonPrefab, togglePrefab, out DevWorldTabView worldView);
-        GameObject itemsPanel = BuildDevItemsPanel(body.transform, theme, cardPrefab, buttonPrefab, tabBtnPrefab, itemTilePrefab, out DevItemsTabView itemsView);
+        GameObject flightPanel = BuildDevFlightPanel(body.transform, theme, rowPrefab, out DevFlightTabView flightView);
+        GameObject telePanel = BuildDevTeleportPanel(body.transform, theme, rowPrefab, out DevTeleportTabView teleView);
+        GameObject worldPanel = BuildDevWorldPanel(body.transform, theme, rowPrefab, out DevWorldTabView worldView);
+        GameObject itemsPanel = BuildDevItemsPanel(body.transform, theme, rowPrefab, itemTilePrefab, out DevItemsTabView itemsView);
 
         var tabGroup = tabsBar.AddComponent<UITabGroup>();
         var tgSo = new SerializedObject(tabGroup);
@@ -927,297 +937,174 @@ public static class UIPrefabBuilder
         panelsProp.GetArrayElementAtIndex(3).objectReferenceValue = itemsPanel;
         tgSo.ApplyModifiedPropertiesWithoutUndo();
 
-        // Bottom Status Bar
-        GameObject statusBar = CreateChildImage(winRoot, "StatusBar", theme.pillSprite, Image.Type.Sliced, theme.headerBg, raycast: false);
-        var sbRt = statusBar.GetComponent<RectTransform>();
-        sbRt.anchorMin = new Vector2(0f, 0f); sbRt.anchorMax = new Vector2(1f, 0f); sbRt.pivot = new Vector2(0.5f, 0f);
-        sbRt.sizeDelta = new Vector2(0f, 26f);
-        var statusTxt = CreateTMP(statusBar.transform, "StatusText", theme, 11f, TextAlignmentOptions.MidlineLeft, theme.textSecondary);
-        Stretch(statusTxt.rectTransform, 12f, 0f, 12f, 0f);
-        statusTxt.text = "Ready";
+        CreateHairline(panel.transform, theme, topAnchor: false, yOffset: 30f);
+
+        // Footer Hint / Status
+        var footerTxt = CreateTMP(panel.transform, "FooterText", theme, 11f, TextAlignmentOptions.Center, theme.textMuted);
+        var fRt = footerTxt.rectTransform;
+        fRt.anchorMin = new Vector2(0f, 0f); fRt.anchorMax = new Vector2(1f, 0f); fRt.pivot = new Vector2(0.5f, 0f);
+        fRt.anchoredPosition = new Vector2(0f, 6f); fRt.sizeDelta = new Vector2(-24f, 20f);
+        footerTxt.text = "Up/Down Navigate   Left/Right Adjust   Enter Select   Q/E Tabs   Esc Close";
 
         var devCtrl = root.AddComponent<DevMenuController>();
-        WireDraggable(drag, winRoot, devCtrl);
-
         var so = new SerializedObject(devCtrl);
         WireWindowBaseProperties(so, "DevMenu", startsOpen: false, blocksGameplay: true, requiresCursor: true, closeOnEscape: true, sortingOrder: 27000, canvas, group, winRoot);
         so.FindProperty("theme").objectReferenceValue = theme;
         so.FindProperty("tabGroup").objectReferenceValue = tabGroup;
+        so.FindProperty("backdropCloseBtn").objectReferenceValue = scrimBtn;
         so.FindProperty("flightTab").objectReferenceValue = flightView;
         so.FindProperty("teleportTab").objectReferenceValue = teleView;
         so.FindProperty("worldTab").objectReferenceValue = worldView;
         so.FindProperty("itemsTab").objectReferenceValue = itemsView;
-        so.FindProperty("tabsContainer").objectReferenceValue = tabsBar;
-        so.FindProperty("bodyContainer").objectReferenceValue = body;
-        so.FindProperty("statusBar").objectReferenceValue = statusBar;
-        so.FindProperty("minimizedBar").objectReferenceValue = miniBar;
-        so.FindProperty("headerFlyBadge").objectReferenceValue = flyBadge;
-        so.FindProperty("statusBarText").objectReferenceValue = statusTxt;
-        so.FindProperty("miniBarLabel").objectReferenceValue = miniLabel;
-        so.FindProperty("miniFlyBtn").objectReferenceValue = miniFlyBtn;
-        so.FindProperty("minimizeBtn").objectReferenceValue = minBtn;
+        so.FindProperty("flyBadgeObj").objectReferenceValue = flyBadgeObj;
+        so.FindProperty("flyBadgeText").objectReferenceValue = flyBadgeTxt;
+        so.FindProperty("footerText").objectReferenceValue = footerTxt;
         so.FindProperty("closeBtn").objectReferenceValue = closeBtn;
         so.ApplyModifiedPropertiesWithoutUndo();
 
         return SavePrefab(root, DevMenuPrefabPath);
     }
 
-    private static GameObject BuildDevFlightPanel(
-        Transform parent, UITheme theme, GameObject cardPrefab, GameObject buttonPrefab, GameObject togglePrefab, GameObject sliderPrefab,
-        out DevFlightTabView view)
+    private static GameObject BuildDevFlightPanel(Transform parent, UITheme theme, GameObject rowPrefab, out DevFlightTabView view)
     {
-        GameObject panel = CreateVPanel(parent, "FlightPanel", 8f);
+        GameObject panel = CreateVPanel(parent, "FlightPanel", 2f);
         view = panel.AddComponent<DevFlightTabView>();
 
-        // Card 1: Master Toggle
-        GameObject c1 = SpawnCard(cardPrefab, panel.transform, "FlightToggleCard", 82f);
-        var flyToggle = SpawnToggle(togglePrefab, c1.transform, "FlyToggle", "FLY MODE: DISABLED");
-        var ftRt = flyToggle.GetComponent<RectTransform>();
-        ftRt.anchorMin = new Vector2(0f, 1f); ftRt.anchorMax = new Vector2(1f, 1f); ftRt.pivot = new Vector2(0.5f, 1f);
-        ftRt.anchoredPosition = new Vector2(0f, -10f); ftRt.sizeDelta = new Vector2(-20f, 34f);
+        CreateSectionHeader(panel.transform, theme, "FLIGHT & MOVEMENT");
 
-        var subTxt = CreateTMP(c1.transform, "Subtext", theme, 11f, TextAlignmentOptions.MidlineLeft, theme.textSecondary);
-        var sRt = subTxt.rectTransform;
-        sRt.anchorMin = new Vector2(0f, 0f); sRt.anchorMax = new Vector2(1f, 0f); sRt.pivot = new Vector2(0.5f, 0f);
-        sRt.anchoredPosition = new Vector2(0f, 8f); sRt.sizeDelta = new Vector2(-24f, 24f);
+        var flightRow = SpawnRow(rowPrefab, panel.transform, "FlightRow");
+        var speedRow = SpawnRow(rowPrefab, panel.transform, "SpeedRow");
+        var boostRow = SpawnRow(rowPrefab, panel.transform, "BoostRow");
+        var noClipRow = SpawnRow(rowPrefab, panel.transform, "NoClipRow");
+        var flyModeRow = SpawnRow(rowPrefab, panel.transform, "FlyModeRow");
 
-        // Card 2: Velocity & Presets
-        GameObject c2 = SpawnCard(cardPrefab, panel.transform, "VelocityCard", 146f);
-        var sliderRow = CreateHGroup(c2.transform, "SliderRow", 6f);
-        var srRt = sliderRow.GetComponent<RectTransform>();
-        srRt.anchorMin = new Vector2(0f, 1f); srRt.anchorMax = new Vector2(1f, 1f); srRt.pivot = new Vector2(0.5f, 1f);
-        srRt.anchoredPosition = new Vector2(0f, -10f); srRt.sizeDelta = new Vector2(-24f, 46f);
-
-        var m5 = SpawnButton(buttonPrefab, sliderRow.transform, "M5", "-5", new Vector2(34f, 24f), theme.buttonBg, theme.textSecondary);
-        var m1 = SpawnButton(buttonPrefab, sliderRow.transform, "M1", "-1", new Vector2(30f, 24f), theme.buttonBg, theme.textSecondary);
-        var sliderGo = (GameObject)PrefabUtility.InstantiatePrefab(sliderPrefab, sliderRow.transform);
-        sliderGo.GetComponent<RectTransform>().sizeDelta = new Vector2(360f, 44f);
-        var sliderWidget = sliderGo.GetComponent<UISliderWidget>();
-        sliderWidget.SetTitle("Fly Velocity");
-        var p1 = SpawnButton(buttonPrefab, sliderRow.transform, "P1", "+1", new Vector2(30f, 24f), theme.buttonBg, theme.textSecondary);
-        var p5 = SpawnButton(buttonPrefab, sliderRow.transform, "P5", "+5", new Vector2(34f, 24f), theme.buttonBg, theme.textSecondary);
-
-        var presetRow = CreateHGroup(c2.transform, "PresetRow", 6f);
-        var prRt = presetRow.GetComponent<RectTransform>();
-        prRt.anchorMin = new Vector2(0f, 1f); prRt.anchorMax = new Vector2(1f, 1f); prRt.pivot = new Vector2(0.5f, 1f);
-        prRt.anchoredPosition = new Vector2(0f, -66f); prRt.sizeDelta = new Vector2(-24f, 28f);
-        var pLbl = CreateTMP(presetRow.transform, "Lbl", theme, 11f, TextAlignmentOptions.MidlineLeft, theme.textMuted);
-        pLbl.rectTransform.sizeDelta = new Vector2(54f, 24f); pLbl.text = "Presets:";
-        var sp1 = SpawnButton(buttonPrefab, presetRow.transform, "S5", "Walk (5)", new Vector2(76f, 24f), theme.buttonBg, theme.textSecondary);
-        var sp2 = SpawnButton(buttonPrefab, presetRow.transform, "S15", "Normal (15)", new Vector2(88f, 24f), theme.buttonBg, theme.textSecondary);
-        var sp3 = SpawnButton(buttonPrefab, presetRow.transform, "S30", "Fast (30)", new Vector2(78f, 24f), theme.buttonBg, theme.textSecondary);
-        var sp4 = SpawnButton(buttonPrefab, presetRow.transform, "S50", "Sonic (50)", new Vector2(82f, 24f), theme.buttonBg, theme.textSecondary);
-        var sp5 = SpawnButton(buttonPrefab, presetRow.transform, "S80", "Max (80)", new Vector2(76f, 24f), theme.buttonBg, theme.textSecondary);
-
-        var boostRow = CreateHGroup(c2.transform, "BoostRow", 6f);
-        var brRt = boostRow.GetComponent<RectTransform>();
-        brRt.anchorMin = new Vector2(0f, 1f); brRt.anchorMax = new Vector2(1f, 1f); brRt.pivot = new Vector2(0.5f, 1f);
-        brRt.anchoredPosition = new Vector2(0f, -104f); brRt.sizeDelta = new Vector2(-24f, 28f);
-        var boostTxt = CreateTMP(boostRow.transform, "BoostTxt", theme, 11f, TextAlignmentOptions.MidlineLeft, theme.textSecondary);
-        boostTxt.rectTransform.sizeDelta = new Vector2(145f, 24f);
-        var bp1 = SpawnButton(buttonPrefab, boostRow.transform, "B15", "1.5x", new Vector2(48f, 24f), theme.buttonBg, theme.textSecondary);
-        var bp2 = SpawnButton(buttonPrefab, boostRow.transform, "B20", "2.0x", new Vector2(48f, 24f), theme.buttonBg, theme.textSecondary);
-        var bp3 = SpawnButton(buttonPrefab, boostRow.transform, "B30", "3.0x", new Vector2(48f, 24f), theme.buttonBg, theme.textSecondary);
-        var bp4 = SpawnButton(buttonPrefab, boostRow.transform, "B40", "4.0x", new Vector2(48f, 24f), theme.buttonBg, theme.textSecondary);
-
-        // Card 3: Toggles
-        GameObject c3 = SpawnCard(cardPrefab, panel.transform, "ModesCard", 54f);
-        var modeRow = CreateHGroup(c3.transform, "ModeRow", 10f, expandChildWidth: true);
-        Stretch(modeRow.GetComponent<RectTransform>(), 12f, 10f, 12f, 10f);
-        var noClipToggle = SpawnToggle(togglePrefab, modeRow.transform, "NoClipToggle", "NO-CLIP: OFF");
-        var camRelToggle = SpawnToggle(togglePrefab, modeRow.transform, "CamRelToggle", "PLANAR FLY: ON");
-
-        // Card 4: Keybindings
-        GameObject c4 = SpawnCard(cardPrefab, panel.transform, "ControlsCard", 96f);
-        var cheat = CreateTMP(c4.transform, "Cheatsheet", theme, 11f, TextAlignmentOptions.TopLeft, theme.textSecondary);
-        cheat.textWrappingMode = TextWrappingModes.Normal;
-        Stretch(cheat.rectTransform, 14f, 10f, 14f, 10f);
-        cheat.text = "<color=#38BDF8><b>Locomotion Controls</b></color>\n" +
-                     "• <b>W/A/S/D</b>: Move  |  <b>Space</b>: Ascend  |  <b>Ctrl/C</b>: Descend\n" +
-                     "• <b>Shift</b>: Sprint Boost  |  <color=#FBBF24><b>Double-Tap Space</b>: Toggle Flight</color>";
+        var hintTxt = CreateTMP(panel.transform, "ControlsHint", theme, 11.5f, TextAlignmentOptions.MidlineLeft, theme.textMuted);
+        hintTxt.rectTransform.sizeDelta = new Vector2(0f, 34f);
+        hintTxt.text = "   Space ascend  ·  Ctrl/C descend  ·  Shift boost  ·  Double-tap Space toggle";
 
         var so = new SerializedObject(view);
-        so.FindProperty("theme").objectReferenceValue = theme;
-        so.FindProperty("flyToggle").objectReferenceValue = flyToggle;
-        so.FindProperty("flyStatusSubtext").objectReferenceValue = subTxt;
-        so.FindProperty("speedSlider").objectReferenceValue = sliderWidget;
-        so.FindProperty("speedMinus5Btn").objectReferenceValue = m5;
-        so.FindProperty("speedMinus1Btn").objectReferenceValue = m1;
-        so.FindProperty("speedPlus1Btn").objectReferenceValue = p1;
-        so.FindProperty("speedPlus5Btn").objectReferenceValue = p5;
-        SetWidgetArray(so.FindProperty("speedPresetButtons"), sp1, sp2, sp3, sp4, sp5);
-        SetWidgetArray(so.FindProperty("boostPresetButtons"), bp1, bp2, bp3, bp4);
-        so.FindProperty("boostReadoutText").objectReferenceValue = boostTxt;
-        so.FindProperty("noClipToggle").objectReferenceValue = noClipToggle;
-        so.FindProperty("camRelativeToggle").objectReferenceValue = camRelToggle;
+        so.FindProperty("flightRow").objectReferenceValue = flightRow;
+        so.FindProperty("speedRow").objectReferenceValue = speedRow;
+        so.FindProperty("boostRow").objectReferenceValue = boostRow;
+        so.FindProperty("noClipRow").objectReferenceValue = noClipRow;
+        so.FindProperty("flyModeRow").objectReferenceValue = flyModeRow;
         so.ApplyModifiedPropertiesWithoutUndo();
 
         return panel;
     }
 
-    private static GameObject BuildDevTeleportPanel(Transform parent, UITheme theme, GameObject cardPrefab, GameObject buttonPrefab, out DevTeleportTabView view)
+    private static GameObject BuildDevTeleportPanel(Transform parent, UITheme theme, GameObject rowPrefab, out DevTeleportTabView view)
     {
-        GameObject panel = CreateVPanel(parent, "TeleportPanel", 8f);
+        GameObject panel = CreateVPanel(parent, "TeleportPanel", 2f);
         view = panel.AddComponent<DevTeleportTabView>();
 
-        GameObject c1 = SpawnCard(cardPrefab, panel.transform, "CoordsCard", 64f);
-        var coordsTxt = CreateTMP(c1.transform, "CoordsTxt", theme, 11.5f, TextAlignmentOptions.MidlineLeft, theme.textSecondary);
-        coordsTxt.textWrappingMode = TextWrappingModes.Normal;
-        Stretch(coordsTxt.rectTransform, 14f, 8f, 14f, 8f);
+        var coordsTxt = CreateTMP(panel.transform, "CoordsReadout", theme, 12.5f, TextAlignmentOptions.MidlineLeft, theme.textSecondary);
+        coordsTxt.rectTransform.sizeDelta = new Vector2(0f, 26f);
+        coordsTxt.text = "Pos 0.0, 0.0, 0.0   ·   Chunk 0, 0";
 
-        GameObject c2 = SpawnCard(cardPrefab, panel.transform, "ActionsCard", 116f);
-        var lbl2 = CreateCardTitle(c2.transform, theme, "<b>Teleport & Respawn</b>", theme.primaryAccent);
-        var r1 = CreateCardRow(c2.transform, "Row1", -36f, 28f);
-        var safeBtn = SpawnButton(buttonPrefab, r1.transform, "SafeSurfaceBtn", "Teleport to Safe Surface", new Vector2(240f, 26f), theme.buttonBg, theme.textPrimary);
-        var origBtn = SpawnButton(buttonPrefab, r1.transform, "OriginBtn", "Teleport to Origin (0,0)", new Vector2(200f, 26f), theme.buttonBg, theme.textPrimary);
+        CreateSectionHeader(panel.transform, theme, "POSITION");
+        var safeRow = SpawnRow(rowPrefab, panel.transform, "SafeSurfaceRow");
+        var originRow = SpawnRow(rowPrefab, panel.transform, "OriginRow");
+        var nudgeRow = SpawnRow(rowPrefab, panel.transform, "NudgeRow");
+        var resetVelRow = SpawnRow(rowPrefab, panel.transform, "ResetVelocityRow");
 
-        var r2 = CreateCardRow(c2.transform, "Row2", -72f, 28f);
-        var n10Btn = SpawnButton(buttonPrefab, r2.transform, "Nudge10Btn", "Nudge +10m", new Vector2(120f, 26f), theme.buttonBg, theme.textSecondary);
-        var n50Btn = SpawnButton(buttonPrefab, r2.transform, "Nudge50Btn", "Nudge +50m", new Vector2(120f, 26f), theme.buttonBg, theme.textSecondary);
-        var stopBtn = SpawnButton(buttonPrefab, r2.transform, "StopVelBtn", "Reset Velocity", new Vector2(150f, 26f), theme.buttonBg, theme.textSecondary);
-
-        GameObject c3 = SpawnCard(cardPrefab, panel.transform, "DimensionCard", 84f);
-        CreateCardTitle(c3.transform, theme, "<b>Interdimensional Travel</b>", theme.actionAccent);
-        var r3 = CreateCardRow(c3.transform, "DimRow", -38f, 28f);
-        var owBtn = SpawnButton(buttonPrefab, r3.transform, "OverworldBtn", "Overworld Base", new Vector2(160f, 26f), theme.buttonBg, theme.textPrimary);
-        var brBtn = SpawnButton(buttonPrefab, r3.transform, "BackroomsBtn", "Backrooms (L0)", new Vector2(160f, 26f), theme.buttonBg, theme.textPrimary);
-        var mapBtn = SpawnButton(buttonPrefab, r3.transform, "MapBtn", "Toggle Map (M)", new Vector2(150f, 26f), theme.buttonBg, theme.primaryAccent);
+        CreateSectionHeader(panel.transform, theme, "DIMENSIONS");
+        var overworldRow = SpawnRow(rowPrefab, panel.transform, "OverworldRow");
+        var backroomsRow = SpawnRow(rowPrefab, panel.transform, "BackroomsRow");
 
         var so = new SerializedObject(view);
         so.FindProperty("coordsReadoutText").objectReferenceValue = coordsTxt;
-        so.FindProperty("safeSurfaceBtn").objectReferenceValue = safeBtn;
-        so.FindProperty("originBtn").objectReferenceValue = origBtn;
-        so.FindProperty("nudge10Btn").objectReferenceValue = n10Btn;
-        so.FindProperty("nudge50Btn").objectReferenceValue = n50Btn;
-        so.FindProperty("resetVelocityBtn").objectReferenceValue = stopBtn;
-        so.FindProperty("overworldBtn").objectReferenceValue = owBtn;
-        so.FindProperty("backroomsBtn").objectReferenceValue = brBtn;
-        so.FindProperty("toggleMapBtn").objectReferenceValue = mapBtn;
+        so.FindProperty("safeSurfaceRow").objectReferenceValue = safeRow;
+        so.FindProperty("originRow").objectReferenceValue = originRow;
+        so.FindProperty("nudgeRow").objectReferenceValue = nudgeRow;
+        so.FindProperty("resetVelocityRow").objectReferenceValue = resetVelRow;
+        so.FindProperty("overworldRow").objectReferenceValue = overworldRow;
+        so.FindProperty("backroomsRow").objectReferenceValue = backroomsRow;
         so.ApplyModifiedPropertiesWithoutUndo();
 
         panel.SetActive(false);
         return panel;
     }
 
-    private static GameObject BuildDevWorldPanel(Transform parent, UITheme theme, GameObject cardPrefab, GameObject buttonPrefab, GameObject togglePrefab, out DevWorldTabView view)
+    private static GameObject BuildDevWorldPanel(Transform parent, UITheme theme, GameObject rowPrefab, out DevWorldTabView view)
     {
-        GameObject panel = CreateVPanel(parent, "WorldPanel", 8f);
+        GameObject panel = CreateVPanel(parent, "WorldPanel", 1f);
         view = panel.AddComponent<DevWorldTabView>();
 
-        GameObject c1 = SpawnCard(cardPrefab, panel.transform, "DiagCard", 118f);
-        var diagTxt = CreateTMP(c1.transform, "DiagText", theme, 11f, TextAlignmentOptions.TopLeft, theme.textSecondary);
-        diagTxt.textWrappingMode = TextWrappingModes.Normal;
-        Stretch(diagTxt.rectTransform, 14f, 8f, 14f, 8f);
+        var diagTxt = CreateTMP(panel.transform, "DiagnosticsReadout", theme, 12.5f, TextAlignmentOptions.MidlineLeft, theme.textSecondary);
+        diagTxt.rectTransform.sizeDelta = new Vector2(0f, 24f);
+        diagTxt.text = "Seed 0   ·   0 active   ·   0 queued";
 
-        GameObject c2 = SpawnCard(cardPrefab, panel.transform, "CommandsCard", 142f);
-        CreateCardTitle(c2.transform, theme, "<b>World & Rendering Commands</b>", theme.primaryAccent);
-        var r1 = CreateCardRow(c2.transform, "Row1", -34f, 26f);
-        var rebuildBtn = SpawnButton(buttonPrefab, r1.transform, "RebuildBtn", "Rebuild Chunks", new Vector2(160f, 24f), theme.buttonBg, theme.textPrimary);
-        var oresBtn = SpawnButton(buttonPrefab, r1.transform, "OresBtn", "Toggle Debug Ores", new Vector2(160f, 24f), theme.buttonBg, theme.textPrimary);
-        var vdMinusBtn = SpawnButton(buttonPrefab, r1.transform, "VdMinus", "View -1", new Vector2(85f, 24f), theme.buttonBg, theme.textSecondary);
-        var vdPlusBtn = SpawnButton(buttonPrefab, r1.transform, "VdPlus", "View +1", new Vector2(85f, 24f), theme.buttonBg, theme.textSecondary);
+        CreateSectionHeader(panel.transform, theme, "WORLD");
+        var viewDistRow = SpawnRow(rowPrefab, panel.transform, "ViewDistRow");
+        var blockBreakRow = SpawnRow(rowPrefab, panel.transform, "BlockBreakingRow");
+        var debugOresRow = SpawnRow(rowPrefab, panel.transform, "DebugOresRow");
+        var rebuildRow = SpawnRow(rowPrefab, panel.transform, "RebuildChunksRow");
 
-        var r2 = CreateCardRow(c2.transform, "Row2", -66f, 26f);
-        var hudBtn = SpawnButton(buttonPrefab, r2.transform, "HudBtn", "Toggle F3 HUD", new Vector2(140f, 24f), theme.buttonBg, theme.textSecondary);
-        var ideBtn = SpawnButton(buttonPrefab, r2.transform, "IdeBtn", "Toggle Python IDE", new Vector2(150f, 24f), theme.buttonBg, theme.textSecondary);
+        CreateSectionHeader(panel.transform, theme, "ATMOSPHERE");
+        var tempRow = SpawnRow(rowPrefab, panel.transform, "ColorTempRow");
+        var lightRow = SpawnRow(rowPrefab, panel.transform, "LightIntensityRow");
+        var ambRow = SpawnRow(rowPrefab, panel.transform, "AmbientRow");
+        var fogRow = SpawnRow(rowPrefab, panel.transform, "FogDistRow");
+        var resetAtmosRow = SpawnRow(rowPrefab, panel.transform, "ResetAtmosRow");
 
-        var r3 = CreateCardRow(c2.transform, "Row3", -98f, 28f);
-        var breakToggle = SpawnToggle(togglePrefab, r3.transform, "BreakToggle", "Block Breaking: ON");
-        breakToggle.GetComponent<RectTransform>().sizeDelta = new Vector2(220f, 26f);
-
-        GameObject c3 = SpawnCard(cardPrefab, panel.transform, "AtmosphereCard", 132f);
-        var atmosTxt = CreateTMP(c3.transform, "AtmosTxt", theme, 11f, TextAlignmentOptions.MidlineLeft, theme.textPrimary);
-        var atRt = atmosTxt.rectTransform;
-        atRt.anchorMin = new Vector2(0f, 1f); atRt.anchorMax = new Vector2(1f, 1f); atRt.pivot = new Vector2(0.5f, 1f);
-        atRt.anchoredPosition = new Vector2(0f, -8f); atRt.sizeDelta = new Vector2(-24f, 20f);
-
-        var ar1 = CreateCardRow(c3.transform, "ARow1", -34f, 26f);
-        var tCool = SpawnButton(buttonPrefab, ar1.transform, "TCool", "Cool", new Vector2(68f, 24f), theme.buttonBg, theme.textSecondary);
-        var tNeut = SpawnButton(buttonPrefab, ar1.transform, "TNeut", "Neutral", new Vector2(74f, 24f), theme.buttonBg, theme.textSecondary);
-        var tWarm = SpawnButton(buttonPrefab, ar1.transform, "TWarm", "Warm", new Vector2(68f, 24f), theme.buttonBg, theme.textSecondary);
-        var tAmb = SpawnButton(buttonPrefab, ar1.transform, "TAmber", "Amber", new Vector2(68f, 24f), theme.buttonBg, theme.textSecondary);
-        var tMin = SpawnButton(buttonPrefab, ar1.transform, "TMin", "Temp -", new Vector2(72f, 24f), theme.buttonBg, theme.textSecondary);
-        var tPls = SpawnButton(buttonPrefab, ar1.transform, "TPls", "Temp +", new Vector2(72f, 24f), theme.buttonBg, theme.textSecondary);
-
-        var ar2 = CreateCardRow(c3.transform, "ARow2", -66f, 26f);
-        var lMin = SpawnButton(buttonPrefab, ar2.transform, "LMin", "Light -", new Vector2(110f, 24f), theme.buttonBg, theme.textSecondary);
-        var lPls = SpawnButton(buttonPrefab, ar2.transform, "LPls", "Light +", new Vector2(110f, 24f), theme.buttonBg, theme.textSecondary);
-        var aMin = SpawnButton(buttonPrefab, ar2.transform, "AMin", "Amb -", new Vector2(110f, 24f), theme.buttonBg, theme.textSecondary);
-        var aPls = SpawnButton(buttonPrefab, ar2.transform, "APls", "Amb +", new Vector2(110f, 24f), theme.buttonBg, theme.textSecondary);
-
-        var ar3 = CreateCardRow(c3.transform, "ARow3", -98f, 26f);
-        var fCls = SpawnButton(buttonPrefab, ar3.transform, "FCls", "Fog Closer", new Vector2(130f, 24f), theme.buttonBg, theme.textSecondary);
-        var fFar = SpawnButton(buttonPrefab, ar3.transform, "FFar", "Fog Farther", new Vector2(130f, 24f), theme.buttonBg, theme.textSecondary);
-        var rstBtn = SpawnButton(buttonPrefab, ar3.transform, "ResetAtmos", "Reset Defaults", new Vector2(130f, 24f), theme.buttonBg, theme.primaryAccent);
+        // Slightly more compact row height (33px) on World panel so all 9 rows + headers fit comfortably without scrolling
+        float compactH = 33f;
+        SetRowHeight(viewDistRow, compactH);
+        SetRowHeight(blockBreakRow, compactH);
+        SetRowHeight(debugOresRow, compactH);
+        SetRowHeight(rebuildRow, compactH);
+        SetRowHeight(tempRow, compactH);
+        SetRowHeight(lightRow, compactH);
+        SetRowHeight(ambRow, compactH);
+        SetRowHeight(fogRow, compactH);
+        SetRowHeight(resetAtmosRow, compactH);
 
         var so = new SerializedObject(view);
-        so.FindProperty("theme").objectReferenceValue = theme;
         so.FindProperty("diagnosticsText").objectReferenceValue = diagTxt;
-        so.FindProperty("rebuildChunksBtn").objectReferenceValue = rebuildBtn;
-        so.FindProperty("debugOresBtn").objectReferenceValue = oresBtn;
-        so.FindProperty("viewDistMinusBtn").objectReferenceValue = vdMinusBtn;
-        so.FindProperty("viewDistPlusBtn").objectReferenceValue = vdPlusBtn;
-        so.FindProperty("toggleHudBtn").objectReferenceValue = hudBtn;
-        so.FindProperty("toggleIdeBtn").objectReferenceValue = ideBtn;
-        so.FindProperty("blockBreakingToggle").objectReferenceValue = breakToggle;
-        so.FindProperty("atmosphereReadoutText").objectReferenceValue = atmosTxt;
-        so.FindProperty("tempCoolBtn").objectReferenceValue = tCool;
-        so.FindProperty("tempNeutralBtn").objectReferenceValue = tNeut;
-        so.FindProperty("tempWarmBtn").objectReferenceValue = tWarm;
-        so.FindProperty("tempAmberBtn").objectReferenceValue = tAmb;
-        so.FindProperty("tempMinusBtn").objectReferenceValue = tMin;
-        so.FindProperty("tempPlusBtn").objectReferenceValue = tPls;
-        so.FindProperty("lightMinusBtn").objectReferenceValue = lMin;
-        so.FindProperty("lightPlusBtn").objectReferenceValue = lPls;
-        so.FindProperty("ambMinusBtn").objectReferenceValue = aMin;
-        so.FindProperty("ambPlusBtn").objectReferenceValue = aPls;
-        so.FindProperty("fogCloserBtn").objectReferenceValue = fCls;
-        so.FindProperty("fogFartherBtn").objectReferenceValue = fFar;
-        so.FindProperty("resetAtmosBtn").objectReferenceValue = rstBtn;
+        so.FindProperty("viewDistRow").objectReferenceValue = viewDistRow;
+        so.FindProperty("blockBreakingRow").objectReferenceValue = blockBreakRow;
+        so.FindProperty("debugOresRow").objectReferenceValue = debugOresRow;
+        so.FindProperty("rebuildChunksRow").objectReferenceValue = rebuildRow;
+        so.FindProperty("colorTempRow").objectReferenceValue = tempRow;
+        so.FindProperty("lightIntensityRow").objectReferenceValue = lightRow;
+        so.FindProperty("ambientRow").objectReferenceValue = ambRow;
+        so.FindProperty("fogDistRow").objectReferenceValue = fogRow;
+        so.FindProperty("resetAtmosRow").objectReferenceValue = resetAtmosRow;
         so.ApplyModifiedPropertiesWithoutUndo();
 
         panel.SetActive(false);
         return panel;
     }
 
-    private static GameObject BuildDevItemsPanel(
-        Transform parent, UITheme theme, GameObject cardPrefab, GameObject buttonPrefab, GameObject tabBtnPrefab, GameObject itemTilePrefab,
-        out DevItemsTabView view)
+    private static GameObject BuildDevItemsPanel(Transform parent, UITheme theme, GameObject rowPrefab, GameObject itemTilePrefab, out DevItemsTabView view)
     {
-        GameObject panel = CreateVPanel(parent, "ItemsPanel", 8f);
+        GameObject panel = new GameObject("ItemsPanel", typeof(RectTransform));
+        panel.transform.SetParent(parent, false);
+        Stretch(panel.GetComponent<RectTransform>());
         view = panel.AddComponent<DevItemsTabView>();
 
-        GameObject c1 = SpawnCard(cardPrefab, panel.transform, "ItemsControlsCard", 90f);
-        CreateCardTitle(c1.transform, theme, "<b>Item & Block Catalog</b>", theme.primaryAccent);
+        var categoryRow = SpawnRow(rowPrefab, panel.transform, "CategoryRow");
+        var catRt = categoryRow.GetComponent<RectTransform>();
+        catRt.anchorMin = new Vector2(0f, 1f); catRt.anchorMax = new Vector2(1f, 1f); catRt.pivot = new Vector2(0.5f, 1f);
+        catRt.anchoredPosition = new Vector2(0f, 0f); catRt.sizeDelta = new Vector2(0f, 36f);
 
-        var qtyRow = CreateHGroup(c1.transform, "QtyRow", 4f);
-        var qrRt = qtyRow.GetComponent<RectTransform>();
-        qrRt.anchorMin = new Vector2(1f, 1f); qrRt.anchorMax = new Vector2(1f, 1f); qrRt.pivot = new Vector2(1f, 1f);
-        qrRt.anchoredPosition = new Vector2(-12f, -8f); qrRt.sizeDelta = new Vector2(210f, 24f);
-        var qLbl = CreateTMP(qtyRow.transform, "QtyLbl", theme, 10.5f, TextAlignmentOptions.MidlineRight, theme.textMuted);
-        qLbl.rectTransform.sizeDelta = new Vector2(32f, 22f); qLbl.text = "Qty:";
-        var q1 = SpawnButton(buttonPrefab, qtyRow.transform, "Q1", "x1", new Vector2(38f, 22f), theme.buttonBg, theme.textMuted);
-        var q16 = SpawnButton(buttonPrefab, qtyRow.transform, "Q16", "x16", new Vector2(38f, 22f), theme.buttonBg, theme.textMuted);
-        var q32 = SpawnButton(buttonPrefab, qtyRow.transform, "Q32", "x32", new Vector2(38f, 22f), theme.buttonBg, theme.textMuted);
-        var q64 = SpawnButton(buttonPrefab, qtyRow.transform, "Q64", "x64", new Vector2(38f, 22f), theme.buttonBg, theme.textMuted);
+        var qtyRow = SpawnRow(rowPrefab, panel.transform, "QtyRow");
+        var qtyRt = qtyRow.GetComponent<RectTransform>();
+        qtyRt.anchorMin = new Vector2(0f, 1f); qtyRt.anchorMax = new Vector2(1f, 1f); qtyRt.pivot = new Vector2(0.5f, 1f);
+        qtyRt.anchoredPosition = new Vector2(0f, -38f); qtyRt.sizeDelta = new Vector2(0f, 36f);
 
-        var catRow = CreateCardRow(c1.transform, "CategoryBar", -36f, 24f);
-        var feedback = CreateTMP(c1.transform, "Feedback", theme, 10f, TextAlignmentOptions.MidlineLeft, theme.textMuted);
-        var fRt = feedback.rectTransform;
-        fRt.anchorMin = new Vector2(0f, 0f); fRt.anchorMax = new Vector2(1f, 0f); fRt.pivot = new Vector2(0.5f, 0f);
-        fRt.anchoredPosition = new Vector2(0f, 6f); fRt.sizeDelta = new Vector2(-24f, 18f);
-        feedback.text = "Click an item to grant to inventory.";
+        CreateHairline(panel.transform, theme, topAnchor: true, yOffset: -78f);
 
-        // Scrollable Grid Card
-        GameObject c2 = SpawnCard(cardPrefab, panel.transform, "ItemsGridCard", 316f);
+        // Scrollable 3-column Grid
         GameObject scrollGo = new GameObject("ItemsScrollView", typeof(RectTransform), typeof(ScrollRect));
-        scrollGo.transform.SetParent(c2.transform, false);
-        Stretch(scrollGo.GetComponent<RectTransform>(), 8f, 8f, 8f, 8f);
+        scrollGo.transform.SetParent(panel.transform, false);
+        Stretch(scrollGo.GetComponent<RectTransform>(), 0f, 84f, 0f, 0f);
         var scroll = scrollGo.GetComponent<ScrollRect>();
         scroll.horizontal = false;
         scroll.vertical = true;
         scroll.movementType = ScrollRect.MovementType.Clamped;
-        scroll.scrollSensitivity = 25f;
+        scroll.scrollSensitivity = 28f;
 
         GameObject vp = new GameObject("Viewport", typeof(RectTransform), typeof(RectMask2D));
         vp.transform.SetParent(scrollGo.transform, false);
@@ -1231,8 +1118,8 @@ public static class UIPrefabBuilder
         contentRt.anchorMin = new Vector2(0f, 1f); contentRt.anchorMax = new Vector2(1f, 1f); contentRt.pivot = new Vector2(0.5f, 1f);
         contentRt.sizeDelta = Vector2.zero;
         var grid = content.GetComponent<GridLayoutGroup>();
-        grid.cellSize = new Vector2(168f, 30f);
-        grid.spacing = new Vector2(8f, 6f);
+        grid.cellSize = new Vector2(164f, 34f);
+        grid.spacing = new Vector2(6f, 6f);
         grid.padding = new RectOffset(2, 2, 4, 4);
         grid.constraint = GridLayoutGroup.Constraint.FixedColumnCount;
         grid.constraintCount = 3;
@@ -1242,95 +1129,79 @@ public static class UIPrefabBuilder
 
         var so = new SerializedObject(view);
         so.FindProperty("theme").objectReferenceValue = theme;
-        so.FindProperty("categoryContainer").objectReferenceValue = catRow.transform;
-        so.FindProperty("categoryButtonPrefab").objectReferenceValue = tabBtnPrefab.GetComponent<UITabButtonWidget>();
+        so.FindProperty("categoryRow").objectReferenceValue = categoryRow;
+        so.FindProperty("qtyRow").objectReferenceValue = qtyRow;
+        so.FindProperty("itemsScrollRect").objectReferenceValue = scroll;
         so.FindProperty("itemsGridContainer").objectReferenceValue = content.transform;
         so.FindProperty("itemTilePrefab").objectReferenceValue = itemTilePrefab.GetComponent<UIItemTileWidget>();
-        SetWidgetArray(so.FindProperty("qtyButtons"), q1, q16, q32, q64);
-        so.FindProperty("feedbackText").objectReferenceValue = feedback;
         so.ApplyModifiedPropertiesWithoutUndo();
 
         panel.SetActive(false);
         return panel;
     }
 
-    private static GameObject BuildPythonIdePrefab(UITheme theme, GameObject buttonPrefab, GameObject tabBtnPrefab, GameObject listItemPrefab)
+    private static GameObject BuildPythonIdePrefab(UITheme theme, GameObject buttonPrefab)
     {
         GameObject root = CreateWindowRootObject("UI_PythonIDE", 25000, needsRaycaster: true, out Canvas canvas, out CanvasGroup group, out RectTransform winRoot);
-        winRoot.anchorMin = new Vector2(0.5f, 0.5f);
-        winRoot.anchorMax = new Vector2(0.5f, 0.5f);
-        winRoot.pivot = new Vector2(0.5f, 0.5f);
-        winRoot.sizeDelta = new Vector2(560f, 650f);
-        winRoot.anchoredPosition = new Vector2(320f, 0f);
+        Stretch(winRoot);
 
-        var winImg = winRoot.gameObject.AddComponent<Image>();
-        winImg.sprite = theme.panelSprite;
-        winImg.type = Image.Type.Sliced;
-        winImg.color = theme.windowBg;
+        UIButton scrimBtn = CreateScrimBackdrop(winRoot, theme);
 
-        var outline = CreateChildImage(winRoot, "BorderOutline", theme.panelOutlineSprite, Image.Type.Sliced, theme.borderSubtle, raycast: false);
-        Stretch(outline.GetComponent<RectTransform>());
+        // Centered Panel
+        GameObject panel = CreateModalPanel(winRoot, "PythonIDEPanel", theme, new Vector2(640f, 620f), Vector2.zero);
 
-        // Header Bar
-        GameObject topBar = CreateChildImage(winRoot, "TopBar", theme.pillSprite, Image.Type.Sliced, theme.headerBg, raycast: true);
+        // Header Bar (42px)
+        GameObject topBar = new GameObject("TopBar", typeof(RectTransform));
+        topBar.transform.SetParent(panel.transform, false);
         var topRt = topBar.GetComponent<RectTransform>();
         topRt.anchorMin = new Vector2(0f, 1f); topRt.anchorMax = new Vector2(1f, 1f); topRt.pivot = new Vector2(0.5f, 1f);
-        topRt.sizeDelta = new Vector2(0f, 40f);
-        var drag = topBar.AddComponent<UIDraggableWindow>();
+        topRt.sizeDelta = new Vector2(0f, 42f);
 
-        var runBtn = SpawnButton(buttonPrefab, topBar.transform, "RunBtn", "<b>RUN</b>", new Vector2(46f, 26f), theme.actionAccent, theme.actionTextDark);
-        var runRt = runBtn.GetComponent<RectTransform>();
-        runRt.anchorMin = new Vector2(0f, 0.5f); runRt.anchorMax = new Vector2(0f, 0.5f); runRt.pivot = new Vector2(0f, 0.5f);
-        runRt.anchoredPosition = new Vector2(8f, 0f);
+        GameObject dotGo = CreateChildImage(topBar.transform, "StatusDot", theme.circleSprite, Image.Type.Simple, theme.textMuted, raycast: false);
+        var dotRt = dotGo.GetComponent<RectTransform>();
+        dotRt.anchorMin = new Vector2(0f, 0.5f); dotRt.anchorMax = new Vector2(0f, 0.5f); dotRt.pivot = new Vector2(0f, 0.5f);
+        dotRt.anchoredPosition = new Vector2(16f, 0f); dotRt.sizeDelta = new Vector2(8f, 8f);
 
-        var stopBtn = SpawnButton(buttonPrefab, topBar.transform, "StopBtn", "<b>STOP</b>", new Vector2(46f, 26f), theme.buttonBg, theme.textMuted);
-        var stRt = stopBtn.GetComponent<RectTransform>();
-        stRt.anchorMin = new Vector2(0f, 0.5f); stRt.anchorMax = new Vector2(0f, 0.5f); stRt.pivot = new Vector2(0f, 0.5f);
-        stRt.anchoredPosition = new Vector2(58f, 0f);
+        var headerTitle = CreateTMP(topBar.transform, "HeaderTitle", theme, 13.5f, TextAlignmentOptions.MidlineLeft, theme.textPrimary);
+        Stretch(headerTitle.rectTransform, 32f, 0f, 260f, 0f);
+        headerTitle.text = "main.py  ·  <color=#6B7280>Robot</color>";
 
-        // Tab Bar
-        GameObject tabBar = CreateHGroup(topBar.transform, "TabBar", 4f);
-        Stretch(tabBar.GetComponent<RectTransform>(), 112f, 4f, 146f, 4f);
-        var addTabBtn = SpawnButton(buttonPrefab, tabBar.transform, "AddTabBtn", "+", new Vector2(24f, 24f), theme.buttonBg, theme.textMuted);
-
-        var miniLabel = CreateTMP(topBar.transform, "MiniBarTitle", theme, 11f, TextAlignmentOptions.MidlineLeft, theme.textPrimary);
-        Stretch(miniLabel.rectTransform, 112f, 0f, 60f, 0f);
-        miniLabel.gameObject.SetActive(false);
-
-        // Top-right buttons
-        GameObject rightGrp = CreateHGroup(topBar.transform, "RightGroup", 4f);
+        GameObject rightGrp = CreateHGroup(topBar.transform, "ActionButtons", 6f);
         var rRt = rightGrp.GetComponent<RectTransform>();
         rRt.anchorMin = new Vector2(1f, 0.5f); rRt.anchorMax = new Vector2(1f, 0.5f); rRt.pivot = new Vector2(1f, 0.5f);
-        rRt.anchoredPosition = new Vector2(-8f, 0f); rRt.sizeDelta = new Vector2(134f, 24f);
-        var filesBtn = SpawnButton(buttonPrefab, rightGrp.transform, "FilesBtn", "FILES", new Vector2(42f, 24f), theme.buttonBg, theme.textMuted);
-        var logBtn = SpawnButton(buttonPrefab, rightGrp.transform, "LogBtn", "LOG", new Vector2(36f, 24f), theme.buttonBg, theme.textMuted);
-        var minBtn = SpawnButton(buttonPrefab, rightGrp.transform, "MinBtn", "_", new Vector2(22f, 24f), theme.buttonBg, theme.textMuted);
-        var closeBtn = SpawnButton(buttonPrefab, rightGrp.transform, "CloseBtn", "X", new Vector2(22f, 24f), theme.buttonBg, theme.textMuted);
+        rRt.anchoredPosition = new Vector2(-12f, 0f); rRt.sizeDelta = new Vector2(236f, 28f);
 
-        // Editor Body
+        var runBtn = SpawnButton(buttonPrefab, rightGrp.transform, "RunBtn", "<b>Run</b>", new Vector2(56f, 26f), theme.actionAccent, theme.actionTextDark);
+        var stopBtn = SpawnButton(buttonPrefab, rightGrp.transform, "StopBtn", "Stop", new Vector2(56f, 26f), theme.buttonBg, theme.textMuted);
+        var logBtn = SpawnButton(buttonPrefab, rightGrp.transform, "LogBtn", "Output", new Vector2(68f, 26f), theme.buttonBg, theme.textSecondary);
+        var closeBtn = SpawnButton(buttonPrefab, rightGrp.transform, "CloseBtn", "x", new Vector2(28f, 26f), theme.buttonBg, theme.textSecondary);
+
+        CreateHairline(panel.transform, theme, topAnchor: true, yOffset: -42f);
+
+        // Editor Body (above BottomDrawer + 22px footer)
         GameObject editorBody = new GameObject("EditorBody", typeof(RectTransform));
-        editorBody.transform.SetParent(winRoot, false);
+        editorBody.transform.SetParent(panel.transform, false);
         var ebRt = editorBody.GetComponent<RectTransform>();
-        Stretch(ebRt, 0f, 40f, 0f, 28f);
+        Stretch(ebRt, 0f, 43f, 0f, 50f);
 
         GameObject gutter = CreateChildImage(editorBody.transform, "LineNumbersGutter", theme.pillSprite, Image.Type.Sliced, theme.headerBg, raycast: false);
         var gutRt = gutter.GetComponent<RectTransform>();
         gutRt.anchorMin = new Vector2(0f, 0f); gutRt.anchorMax = new Vector2(0f, 1f); gutRt.pivot = new Vector2(0f, 0.5f);
-        gutRt.sizeDelta = new Vector2(40f, 0f);
+        gutRt.sizeDelta = new Vector2(42f, 0f);
 
-        var lineNums = CreateTMP(gutter.transform, "LineNumbersText", theme, 13f, TextAlignmentOptions.TopRight, theme.textMuted);
-        Stretch(lineNums.rectTransform, 0f, 8f, 6f, 8f);
+        var lineNums = CreateTMP(gutter.transform, "LineNumbersText", theme, 14f, TextAlignmentOptions.TopRight, theme.textMuted);
+        Stretch(lineNums.rectTransform, 0f, 10f, 8f, 10f);
 
         GameObject codeInputGo = new GameObject("CodeInputField", typeof(RectTransform), typeof(TMP_InputField), typeof(IDECodeEditor));
         codeInputGo.transform.SetParent(editorBody.transform, false);
-        Stretch(codeInputGo.GetComponent<RectTransform>(), 42f, 0f, 4f, 0f);
+        Stretch(codeInputGo.GetComponent<RectTransform>(), 44f, 0f, 6f, 0f);
 
         GameObject vp = new GameObject("TextArea", typeof(RectTransform), typeof(RectMask2D));
         vp.transform.SetParent(codeInputGo.transform, false);
         var vpRt = vp.GetComponent<RectTransform>();
-        Stretch(vpRt, 6f, 8f, 6f, 8f);
+        Stretch(vpRt, 8f, 10f, 8f, 10f);
 
-        var codeText = CreateTMP(vp.transform, "Text", theme, 13f, TextAlignmentOptions.TopLeft, theme.textPrimary);
+        var codeText = CreateTMP(vp.transform, "Text", theme, 14f, TextAlignmentOptions.TopLeft, theme.textPrimary);
         codeText.textWrappingMode = TextWrappingModes.NoWrap;
         Stretch(codeText.rectTransform);
 
@@ -1338,8 +1209,9 @@ public static class UIPrefabBuilder
         inputField.textViewport = vpRt;
         inputField.textComponent = codeText;
         inputField.lineType = TMP_InputField.LineType.MultiLineNewline;
-        inputField.caretColor = theme.actionAccent;
-        inputField.selectionColor = new Color(0.24f, 0.50f, 0.85f, 0.35f);
+        inputField.caretColor = theme.primaryAccent;
+        inputField.selectionColor = new Color(0.220f, 0.741f, 0.973f, 0.28f);
+        inputField.navigation = new Navigation { mode = Navigation.Mode.None };
 
         var codeEditor = codeInputGo.GetComponent<IDECodeEditor>();
         var ceSo = new SerializedObject(codeEditor);
@@ -1348,10 +1220,11 @@ public static class UIPrefabBuilder
         ceSo.FindProperty("textViewport").objectReferenceValue = vpRt;
         ceSo.ApplyModifiedPropertiesWithoutUndo();
 
-        // Bottom Console Drawer
-        GameObject bottomDrawer = CreateChildImage(winRoot, "BottomDrawer", theme.pillSprite, Image.Type.Sliced, theme.headerBg, raycast: true);
+        // Bottom Console Drawer (anchored above 22px footer)
+        GameObject bottomDrawer = CreateChildImage(panel.transform, "BottomDrawer", theme.pillSprite, Image.Type.Sliced, theme.headerBg, raycast: true);
         var bdRt = bottomDrawer.GetComponent<RectTransform>();
         bdRt.anchorMin = new Vector2(0f, 0f); bdRt.anchorMax = new Vector2(1f, 0f); bdRt.pivot = new Vector2(0.5f, 0f);
+        bdRt.anchoredPosition = new Vector2(0f, 22f);
         bdRt.sizeDelta = new Vector2(0f, 28f);
 
         GameObject previewBar = new GameObject("PreviewBar", typeof(RectTransform), typeof(Image), typeof(UIButton));
@@ -1359,15 +1232,16 @@ public static class UIPrefabBuilder
         Stretch(previewBar.GetComponent<RectTransform>());
         previewBar.GetComponent<Image>().color = Color.clear;
         var previewBtn = previewBar.GetComponent<UIButton>();
+        previewBtn.navigation = new Navigation { mode = Navigation.Mode.None };
 
-        var previewTxt = CreateTMP(previewBar.transform, "PreviewText", theme, 11f, TextAlignmentOptions.MidlineLeft, theme.textMuted);
-        Stretch(previewTxt.rectTransform, 12f, 0f, 28f, 0f);
-        previewTxt.text = "<color=#64748B>> Ready</color>";
+        var previewTxt = CreateTMP(previewBar.transform, "PreviewText", theme, 11.5f, TextAlignmentOptions.MidlineLeft, theme.textMuted);
+        Stretch(previewTxt.rectTransform, 14f, 0f, 28f, 0f);
+        previewTxt.text = "<color=#6B7280>> Ready</color>";
 
-        var chevronTxt = CreateTMP(previewBar.transform, "Chevron", theme, 10f, TextAlignmentOptions.Center, theme.textMuted);
+        var chevronTxt = CreateTMP(previewBar.transform, "Chevron", theme, 10.5f, TextAlignmentOptions.Center, theme.textMuted);
         var chRt = chevronTxt.rectTransform;
         chRt.anchorMin = new Vector2(1f, 0.5f); chRt.anchorMax = new Vector2(1f, 0.5f); chRt.pivot = new Vector2(1f, 0.5f);
-        chRt.anchoredPosition = new Vector2(-10f, 0f); chRt.sizeDelta = new Vector2(16f, 16f);
+        chRt.anchoredPosition = new Vector2(-12f, 0f); chRt.sizeDelta = new Vector2(16f, 16f);
         chevronTxt.text = "^";
 
         GameObject consoleContent = new GameObject("ConsoleContent", typeof(RectTransform));
@@ -1375,21 +1249,21 @@ public static class UIPrefabBuilder
         Stretch(consoleContent.GetComponent<RectTransform>());
         consoleContent.SetActive(false);
 
-        var outLbl = CreateTMP(consoleContent.transform, "OutputLabel", theme, 10f, TextAlignmentOptions.MidlineLeft, theme.textMuted);
+        var outLbl = CreateTMP(consoleContent.transform, "OutputLabel", theme, 10.5f, TextAlignmentOptions.MidlineLeft, theme.textMuted);
         var olRt = outLbl.rectTransform;
         olRt.anchorMin = new Vector2(0f, 1f); olRt.anchorMax = new Vector2(0f, 1f); olRt.pivot = new Vector2(0f, 1f);
-        olRt.anchoredPosition = new Vector2(12f, -4f); olRt.sizeDelta = new Vector2(80f, 18f);
+        olRt.anchoredPosition = new Vector2(14f, -4f); olRt.sizeDelta = new Vector2(80f, 18f);
         outLbl.text = "<b>OUTPUT</b>";
 
-        var clearBtn = SpawnButton(buttonPrefab, consoleContent.transform, "ClearBtn", "CLEAR", new Vector2(46f, 18f), theme.buttonBg, theme.textMuted);
+        var clearBtn = SpawnButton(buttonPrefab, consoleContent.transform, "ClearBtn", "Clear", new Vector2(48f, 20f), theme.buttonBg, theme.textSecondary);
         var clRt = clearBtn.GetComponent<RectTransform>();
         clRt.anchorMin = new Vector2(1f, 1f); clRt.anchorMax = new Vector2(1f, 1f); clRt.pivot = new Vector2(1f, 1f);
         clRt.anchoredPosition = new Vector2(-10f, -4f);
 
         GameObject conScrollGo = new GameObject("ScrollRect", typeof(RectTransform), typeof(ScrollRect), typeof(RectMask2D));
         conScrollGo.transform.SetParent(consoleContent.transform, false);
-        Stretch(conScrollGo.GetComponent<RectTransform>(), 12f, 24f, 12f, 4f);
-        var conText = CreateTMP(conScrollGo.transform, "ConsoleText", theme, 11f, TextAlignmentOptions.TopLeft, theme.textSecondary);
+        Stretch(conScrollGo.GetComponent<RectTransform>(), 14f, 26f, 14f, 4f);
+        var conText = CreateTMP(conScrollGo.transform, "ConsoleText", theme, 11.5f, TextAlignmentOptions.TopLeft, theme.textSecondary);
         conText.textWrappingMode = TextWrappingModes.NoWrap;
         Stretch(conText.rectTransform);
         var conScroll = conScrollGo.GetComponent<ScrollRect>();
@@ -1404,40 +1278,24 @@ public static class UIPrefabBuilder
         icSo.FindProperty("scrollRect").objectReferenceValue = conScroll;
         icSo.ApplyModifiedPropertiesWithoutUndo();
 
-        // Files Popover Drawer
-        GameObject filesDrawer = CreateChildImage(winRoot, "FilesDrawer", theme.panelSprite, Image.Type.Sliced, theme.headerBg, raycast: true);
-        var fdRt = filesDrawer.GetComponent<RectTransform>();
-        fdRt.anchorMin = new Vector2(1f, 1f); fdRt.anchorMax = new Vector2(1f, 1f); fdRt.pivot = new Vector2(1f, 1f);
-        fdRt.anchoredPosition = new Vector2(-8f, -44f); fdRt.sizeDelta = new Vector2(170f, 210f);
-        var fdOutline = CreateChildImage(filesDrawer.transform, "Border", theme.panelOutlineSprite, Image.Type.Sliced, theme.borderSubtle, raycast: false);
-        Stretch(fdOutline.GetComponent<RectTransform>());
-        var fdTitle = CreateTMP(filesDrawer.transform, "Title", theme, 10f, TextAlignmentOptions.MidlineLeft, theme.textMuted);
-        var fdtRt = fdTitle.rectTransform;
-        fdtRt.anchorMin = new Vector2(0f, 1f); fdtRt.anchorMax = new Vector2(1f, 1f); fdtRt.pivot = new Vector2(0.5f, 1f);
-        fdtRt.anchoredPosition = new Vector2(0f, -6f); fdtRt.sizeDelta = new Vector2(-16f, 18f);
-        fdTitle.text = "SAVED SCRIPTS";
-
-        GameObject filesList = CreateVPanel(filesDrawer.transform, "FilesList", 4f);
-        Stretch(filesList.GetComponent<RectTransform>(), 8f, 26f, 8f, 8f);
-        filesDrawer.SetActive(false);
+        // Footer Hint Strip (22px at bottom)
+        var footerHint = CreateTMP(panel.transform, "FooterHint", theme, 10.5f, TextAlignmentOptions.Center, theme.textMuted);
+        var fhRt = footerHint.rectTransform;
+        fhRt.anchorMin = new Vector2(0f, 0f); fhRt.anchorMax = new Vector2(1f, 0f); fhRt.pivot = new Vector2(0.5f, 0f);
+        fhRt.anchoredPosition = new Vector2(0f, 2f); fhRt.sizeDelta = new Vector2(-24f, 18f);
+        footerHint.text = "F5 Run   F6 Stop   Ctrl+S Save   Ctrl+` Output   Esc Action Bar";
 
         var ideCtrl = root.AddComponent<InGameIDEController>();
-        WireDraggable(drag, winRoot, ideCtrl);
-
         var so = new SerializedObject(ideCtrl);
         WireWindowBaseProperties(so, "PythonIDE", startsOpen: false, blocksGameplay: true, requiresCursor: true, closeOnEscape: true, sortingOrder: 25000, canvas, group, winRoot);
         so.FindProperty("theme").objectReferenceValue = theme;
-        so.FindProperty("draggableHeader").objectReferenceValue = drag;
+        so.FindProperty("backdropCloseBtn").objectReferenceValue = scrimBtn;
+        so.FindProperty("statusDot").objectReferenceValue = dotGo.GetComponent<Image>();
+        so.FindProperty("headerTitleText").objectReferenceValue = headerTitle;
         so.FindProperty("runButton").objectReferenceValue = runBtn;
         so.FindProperty("stopButton").objectReferenceValue = stopBtn;
-        so.FindProperty("filesButton").objectReferenceValue = filesBtn;
         so.FindProperty("logButton").objectReferenceValue = logBtn;
-        so.FindProperty("minimizeButton").objectReferenceValue = minBtn;
         so.FindProperty("closeButton").objectReferenceValue = closeBtn;
-        so.FindProperty("addTabButton").objectReferenceValue = addTabBtn;
-        so.FindProperty("tabBarContainer").objectReferenceValue = tabBar.transform;
-        so.FindProperty("tabButtonPrefab").objectReferenceValue = tabBtnPrefab.GetComponent<UITabButtonWidget>();
-        so.FindProperty("miniBarLabel").objectReferenceValue = miniLabel;
         so.FindProperty("editorBodyRect").objectReferenceValue = ebRt;
         so.FindProperty("codeEditor").objectReferenceValue = codeEditor;
         so.FindProperty("console").objectReferenceValue = ideConsole;
@@ -1448,9 +1306,7 @@ public static class UIPrefabBuilder
         so.FindProperty("drawerChevronText").objectReferenceValue = chevronTxt;
         so.FindProperty("consoleContentPanel").objectReferenceValue = consoleContent;
         so.FindProperty("clearConsoleButton").objectReferenceValue = clearBtn;
-        so.FindProperty("filesDrawerPanel").objectReferenceValue = filesDrawer;
-        so.FindProperty("filesListContainer").objectReferenceValue = filesList.transform;
-        so.FindProperty("fileItemPrefab").objectReferenceValue = listItemPrefab.GetComponent<UIButtonWidget>();
+        so.FindProperty("footerHintText").objectReferenceValue = footerHint;
         so.ApplyModifiedPropertiesWithoutUndo();
 
         return SavePrefab(root, PythonIdePrefabPath);
@@ -1462,6 +1318,7 @@ public static class UIPrefabBuilder
 
     private static GameObject BuildUIRootPrefab(
         UITheme theme,
+        GameObject quickMenuPrefab,
         GameObject debugHudPrefab,
         GameObject worldMapPrefab,
         GameObject devMenuPrefab,
@@ -1478,6 +1335,7 @@ public static class UIPrefabBuilder
         scaler.screenMatchMode = CanvasScaler.ScreenMatchMode.MatchWidthOrHeight;
         scaler.matchWidthOrHeight = 0.5f;
 
+        var quickInst = (GameObject)PrefabUtility.InstantiatePrefab(quickMenuPrefab, root.transform);
         var debugInst = (GameObject)PrefabUtility.InstantiatePrefab(debugHudPrefab, root.transform);
         var mapInst = (GameObject)PrefabUtility.InstantiatePrefab(worldMapPrefab, root.transform);
         var devInst = (GameObject)PrefabUtility.InstantiatePrefab(devMenuPrefab, root.transform);
@@ -1486,17 +1344,19 @@ public static class UIPrefabBuilder
         var mgr = root.GetComponent<UIManager>();
         var so = new SerializedObject(mgr);
         so.FindProperty("theme").objectReferenceValue = theme;
+        so.FindProperty("quickMenu").objectReferenceValue = quickInst.GetComponent<QuickMenuController>();
         so.FindProperty("debugHud").objectReferenceValue = debugInst.GetComponent<VoxelDebugHUD>();
         so.FindProperty("worldMap").objectReferenceValue = mapInst.GetComponent<VoxelMapController>();
         so.FindProperty("devMenu").objectReferenceValue = devInst.GetComponent<DevMenuController>();
         so.FindProperty("pythonIde").objectReferenceValue = ideInst.GetComponent<InGameIDEController>();
 
         var winsProp = so.FindProperty("windows");
-        winsProp.arraySize = 4;
-        winsProp.GetArrayElementAtIndex(0).objectReferenceValue = debugInst.GetComponent<UIWindow>();
-        winsProp.GetArrayElementAtIndex(1).objectReferenceValue = mapInst.GetComponent<UIWindow>();
-        winsProp.GetArrayElementAtIndex(2).objectReferenceValue = devInst.GetComponent<UIWindow>();
-        winsProp.GetArrayElementAtIndex(3).objectReferenceValue = ideInst.GetComponent<UIWindow>();
+        winsProp.arraySize = 5;
+        winsProp.GetArrayElementAtIndex(0).objectReferenceValue = quickInst.GetComponent<UIWindow>();
+        winsProp.GetArrayElementAtIndex(1).objectReferenceValue = debugInst.GetComponent<UIWindow>();
+        winsProp.GetArrayElementAtIndex(2).objectReferenceValue = mapInst.GetComponent<UIWindow>();
+        winsProp.GetArrayElementAtIndex(3).objectReferenceValue = devInst.GetComponent<UIWindow>();
+        winsProp.GetArrayElementAtIndex(4).objectReferenceValue = ideInst.GetComponent<UIWindow>();
         so.ApplyModifiedPropertiesWithoutUndo();
 
         return SavePrefab(root, UIRootPath);
@@ -1510,19 +1370,22 @@ public static class UIPrefabBuilder
         bool wasMainLoaded = previousScene.path == MainScenePath;
         Scene scene = wasMainLoaded ? previousScene : EditorSceneManager.OpenScene(MainScenePath, OpenSceneMode.Single);
 
-        // Remove obsolete hardcoded IDE scene objects without touching Inventory or LoadingCanvas
+        // Replace any existing UIRoot cleanly without touching Inventory, Canvas, Crosshair, or LoadingCanvas
         RemoveRootObjectsByName(scene, "IDECanvas");
         RemoveRootObjectsByName(scene, "InGameIDEController");
+        RemoveRootObjectsByName(scene, "UIRoot");
 
-        bool hasUIRoot = false;
         bool hasEventSystem = false;
         foreach (GameObject go in scene.GetRootGameObjects())
         {
-            if (go.GetComponentInChildren<UIManager>(true) != null) hasUIRoot = true;
-            if (go.GetComponentInChildren<EventSystem>(true) != null) hasEventSystem = true;
+            if (go.GetComponentInChildren<EventSystem>(true) != null)
+            {
+                hasEventSystem = true;
+                break;
+            }
         }
 
-        if (!hasUIRoot && uiRootPrefab != null)
+        if (uiRootPrefab != null)
             PrefabUtility.InstantiatePrefab(uiRootPrefab, scene);
 
         if (!hasEventSystem)
@@ -1566,8 +1429,8 @@ public static class UIPrefabBuilder
             SpritesDir + "/UI_Circle.png",
             SpritesDir + "/UI_PlayerArrow.png",
             ThemePath,
-            CardPrefabPath, ButtonPrefabPath, TogglePrefabPath, SliderPrefabPath, TabButtonPrefabPath, ItemTilePrefabPath, ListItemPrefabPath,
-            DebugHudPrefabPath, WorldMapPrefabPath, DevMenuPrefabPath, PythonIdePrefabPath,
+            CardPrefabPath, ButtonPrefabPath, RowPrefabPath, TabButtonPrefabPath, ItemTilePrefabPath,
+            QuickMenuPrefabPath, DebugHudPrefabPath, WorldMapPrefabPath, DevMenuPrefabPath, PythonIdePrefabPath,
             UIRootPath
         };
 
@@ -1586,37 +1449,65 @@ public static class UIPrefabBuilder
         {
             var mgr = uiRoot.GetComponent<UIManager>();
             ok &= CheckSerializedNotNull(mgr, "theme", "UIManager.theme", sb);
+            ok &= CheckSerializedNotNull(mgr, "quickMenu", "UIManager.quickMenu", sb);
             ok &= CheckSerializedNotNull(mgr, "debugHud", "UIManager.debugHud", sb);
             ok &= CheckSerializedNotNull(mgr, "worldMap", "UIManager.worldMap", sb);
             ok &= CheckSerializedNotNull(mgr, "devMenu", "UIManager.devMenu", sb);
             ok &= CheckSerializedNotNull(mgr, "pythonIde", "UIManager.pythonIde", sb);
 
+            var quick = uiRoot.GetComponentInChildren<QuickMenuController>(true);
+            ok &= CheckSerializedNotNull(quick, "resumeRow", "QuickMenuController.resumeRow", sb);
+            ok &= CheckSerializedNotNull(quick, "devToolsRow", "QuickMenuController.devToolsRow", sb);
+            ok &= CheckSerializedNotNull(quick, "codeEditorRow", "QuickMenuController.codeEditorRow", sb);
+            ok &= CheckSerializedNotNull(quick, "minimapRow", "QuickMenuController.minimapRow", sb);
+            ok &= CheckSerializedNotNull(quick, "debugHudRow", "QuickMenuController.debugHudRow", sb);
+
             var hud = uiRoot.GetComponentInChildren<VoxelDebugHUD>(true);
             ok &= CheckSerializedNotNull(hud, "leftText", "VoxelDebugHUD.leftText", sb);
             ok &= CheckSerializedNotNull(hud, "rightText", "VoxelDebugHUD.rightText", sb);
+            ok &= CheckNonInteractiveOverlay(hud, expectedStartsOpen: false, checkCloseOnEscape: false, label: "VoxelDebugHUD", sb);
 
             var map = uiRoot.GetComponentInChildren<VoxelMapController>(true);
             ok &= CheckSerializedNotNull(map, "mapImage", "VoxelMapController.mapImage", sb);
             ok &= CheckSerializedNotNull(map, "playerArrow", "VoxelMapController.playerArrow", sb);
+            ok &= CheckSerializedNotNull(map, "coordsText", "VoxelMapController.coordsText", sb);
+            ok &= CheckSerializedNotNull(map, "zoneText", "VoxelMapController.zoneText", sb);
+            ok &= CheckNonInteractiveOverlay(map, expectedStartsOpen: false, checkCloseOnEscape: true, label: "VoxelMapController", sb);
 
             var dev = uiRoot.GetComponentInChildren<DevMenuController>(true);
             ok &= CheckSerializedNotNull(dev, "tabGroup", "DevMenuController.tabGroup", sb);
             ok &= CheckSerializedNotNull(dev, "flightTab", "DevMenuController.flightTab", sb);
+            ok &= CheckSerializedNotNull(dev, "teleportTab", "DevMenuController.teleportTab", sb);
+            ok &= CheckSerializedNotNull(dev, "worldTab", "DevMenuController.worldTab", sb);
             ok &= CheckSerializedNotNull(dev, "itemsTab", "DevMenuController.itemsTab", sb);
 
             var ide = uiRoot.GetComponentInChildren<InGameIDEController>(true);
             ok &= CheckSerializedNotNull(ide, "codeEditor", "InGameIDEController.codeEditor", sb);
             ok &= CheckSerializedNotNull(ide, "console", "InGameIDEController.console", sb);
-            ok &= CheckSerializedNotNull(ide, "tabButtonPrefab", "InGameIDEController.tabButtonPrefab", sb);
+            ok &= CheckSerializedNotNull(ide, "runButton", "InGameIDEController.runButton", sb);
+            ok &= CheckSerializedNotNull(ide, "stopButton", "InGameIDEController.stopButton", sb);
+            ok &= CheckSerializedNotNull(ide, "logButton", "InGameIDEController.logButton", sb);
+            ok &= CheckSerializedNotNull(ide, "closeButton", "InGameIDEController.closeButton", sb);
+
+            var hGroups = uiRoot.GetComponentsInChildren<HorizontalLayoutGroup>(true);
+            for (int i = 0; i < hGroups.Length; i++)
+            {
+                if (hGroups[i] != null && hGroups[i].childControlHeight)
+                {
+                    ok = false;
+                    sb.AppendLine($"[FAIL] HorizontalLayoutGroup '{hGroups[i].name}' controls child height (squashes children).");
+                }
+            }
         }
 
-        // Benchmark BackroomsGenerator.FillMapBuffer on 128x128
+        // Benchmark BackroomsGenerator.FillMapBuffer on 96x96
         var backGen = AssetDatabase.LoadAssetAtPath<BackroomsGenerator>(
             "Assets/ScriptableObjects/Voxel World/Generators/BackroomsGenerator.asset");
         if (backGen != null)
         {
             backGen.Prepare();
-            var buf = new Color32[128 * 128];
+            const int res = 96;
+            var buf = new Color32[res * res];
             var rooms = new List<BackroomsGenerator.MapSpecialRoomEntry>(16);
             BackroomsZoneProfile[] zGrid = null;
             BackroomsContinentProfile[] cGrid = null;
@@ -1637,13 +1528,13 @@ public static class UIPrefabBuilder
             };
 
             var sw = Stopwatch.StartNew();
-            backGen.FillMapBuffer(buf, 128, -48f, -48f, 96f / 128f, 12345, in palette, rooms, ref zGrid, ref cGrid, ref iGrid);
+            backGen.FillMapBuffer(buf, res, -48f, -48f, 96f / res, 12345, in palette, rooms, ref zGrid, ref cGrid, ref iGrid);
             sw.Stop();
-            sb.AppendLine($"[PERF] BackroomsGenerator.FillMapBuffer(128x128): {sw.Elapsed.TotalMilliseconds:F2} ms (special rooms in view: {rooms.Count})");
-            if (sw.Elapsed.TotalMilliseconds > 80.0)
+            sb.AppendLine($"[PERF] BackroomsGenerator.FillMapBuffer(96x96): {sw.Elapsed.TotalMilliseconds:F2} ms (special rooms in view: {rooms.Count})");
+            if (sw.Elapsed.TotalMilliseconds > 50.0)
             {
                 ok = false;
-                sb.AppendLine("[FAIL] FillMapBuffer exceeded 80 ms budget.");
+                sb.AppendLine("[FAIL] FillMapBuffer(96x96) exceeded 50 ms budget.");
             }
         }
 
@@ -1667,6 +1558,47 @@ public static class UIPrefabBuilder
             return false;
         }
         return true;
+    }
+
+    private static bool CheckNonInteractiveOverlay(UIWindow win, bool expectedStartsOpen, bool checkCloseOnEscape, string label, System.Text.StringBuilder sb)
+    {
+        if (win == null) return false;
+        bool ok = true;
+
+        if (win.GetComponent<GraphicRaycaster>() != null)
+        {
+            ok = false;
+            sb.AppendLine($"[FAIL] {label} must not have a GraphicRaycaster.");
+        }
+
+        var so = new SerializedObject(win);
+        if (so.FindProperty("startsOpen").boolValue != expectedStartsOpen)
+        {
+            ok = false;
+            sb.AppendLine($"[FAIL] {label}.startsOpen expected {expectedStartsOpen}.");
+        }
+        if (so.FindProperty("requiresCursor").boolValue)
+        {
+            ok = false;
+            sb.AppendLine($"[FAIL] {label}.requiresCursor must be false.");
+        }
+        if (checkCloseOnEscape && so.FindProperty("closeOnEscape").boolValue)
+        {
+            ok = false;
+            sb.AppendLine($"[FAIL] {label}.closeOnEscape must be false.");
+        }
+
+        var graphics = win.GetComponentsInChildren<Graphic>(true);
+        for (int i = 0; i < graphics.Length; i++)
+        {
+            if (graphics[i] != null && graphics[i].raycastTarget)
+            {
+                ok = false;
+                sb.AppendLine($"[FAIL] {label} child '{graphics[i].name}' has raycastTarget=true.");
+            }
+        }
+
+        return ok;
     }
 
     // ─────────────────────────────────────────────────────────────────────────
@@ -1694,6 +1626,65 @@ public static class UIPrefabBuilder
         return root;
     }
 
+    private static UIButton CreateScrimBackdrop(RectTransform winRoot, UITheme theme)
+    {
+        GameObject scrim = CreateChildImage(winRoot, "ScrimBackdrop", null, Image.Type.Simple, theme.scrimBg, raycast: true);
+        Stretch(scrim.GetComponent<RectTransform>());
+        var btn = scrim.AddComponent<UIButton>();
+        btn.targetGraphic = scrim.GetComponent<Image>();
+        btn.transition = Selectable.Transition.None;
+        btn.navigation = new Navigation { mode = Navigation.Mode.None };
+        return btn;
+    }
+
+    private static GameObject CreateModalPanel(RectTransform parent, string name, UITheme theme, Vector2 size, Vector2 pos)
+    {
+        GameObject panel = new GameObject(name, typeof(RectTransform), typeof(Image));
+        panel.transform.SetParent(parent, false);
+        var rt = panel.GetComponent<RectTransform>();
+        rt.anchorMin = new Vector2(0.5f, 0.5f);
+        rt.anchorMax = new Vector2(0.5f, 0.5f);
+        rt.pivot = new Vector2(0.5f, 0.5f);
+        rt.sizeDelta = size;
+        rt.anchoredPosition = pos;
+
+        var img = panel.GetComponent<Image>();
+        img.sprite = theme.panelSprite;
+        img.type = Image.Type.Sliced;
+        img.color = theme.windowBg;
+        img.raycastTarget = true; // Blocks clicks from hitting scrim underneath panel
+
+        var outline = CreateChildImage(panel.transform, "BorderOutline", theme.panelOutlineSprite, Image.Type.Sliced, theme.borderSubtle, raycast: false);
+        Stretch(outline.GetComponent<RectTransform>());
+
+        return panel;
+    }
+
+    private static void CreateHairline(Transform parent, UITheme theme, bool topAnchor, float yOffset)
+    {
+        GameObject line = CreateChildImage(parent, "Divider", null, Image.Type.Simple, theme.borderSubtle, raycast: false);
+        var rt = line.GetComponent<RectTransform>();
+        rt.anchorMin = new Vector2(0f, topAnchor ? 1f : 0f);
+        rt.anchorMax = new Vector2(1f, topAnchor ? 1f : 0f);
+        rt.pivot = new Vector2(0.5f, 0.5f);
+        rt.anchoredPosition = new Vector2(0f, yOffset);
+        rt.sizeDelta = new Vector2(-24f, 1f);
+    }
+
+    private static void CreateSectionHeader(Transform parent, UITheme theme, string text)
+    {
+        var tmp = CreateTMP(parent, "Header_" + text, theme, 10.5f, TextAlignmentOptions.BottomLeft, theme.textMuted);
+        tmp.rectTransform.sizeDelta = new Vector2(0f, 22f);
+        tmp.text = "   " + text;
+    }
+
+    private static void SetRowHeight(UIRowWidget row, float height)
+    {
+        if (row == null) return;
+        var rt = row.GetComponent<RectTransform>();
+        rt.sizeDelta = new Vector2(rt.sizeDelta.x, height);
+    }
+
     private static void WireWindowBaseProperties(
         SerializedObject so, string id, bool startsOpen, bool blocksGameplay, bool requiresCursor,
         bool closeOnEscape, int sortingOrder, Canvas canvas, CanvasGroup group, RectTransform winRoot)
@@ -1707,15 +1698,6 @@ public static class UIPrefabBuilder
         so.FindProperty("windowCanvas").objectReferenceValue = canvas;
         so.FindProperty("canvasGroup").objectReferenceValue = group;
         so.FindProperty("windowRoot").objectReferenceValue = winRoot;
-    }
-
-    private static void WireDraggable(UIDraggableWindow drag, RectTransform target, UIWindow owner)
-    {
-        var so = new SerializedObject(drag);
-        so.FindProperty("targetWindow").objectReferenceValue = target;
-        so.FindProperty("ownerWindow").objectReferenceValue = owner;
-        so.FindProperty("clampToParent").boolValue = true;
-        so.ApplyModifiedPropertiesWithoutUndo();
     }
 
     private static GameObject CreateChildImage(Transform parent, string name, Sprite sprite, Image.Type type, Color color, bool raycast)
@@ -1757,33 +1739,21 @@ public static class UIPrefabBuilder
         return widget;
     }
 
-    private static UIToggleWidget SpawnToggle(GameObject prefab, Transform parent, string name, string label)
+    private static UIRowWidget SpawnRow(GameObject prefab, Transform parent, string name)
     {
         GameObject go = (GameObject)PrefabUtility.InstantiatePrefab(prefab, parent);
         go.name = name;
-        var widget = go.GetComponent<UIToggleWidget>();
-        var so = new SerializedObject(widget);
-        var lbl = so.FindProperty("label").objectReferenceValue as TMP_Text;
-        if (lbl != null) lbl.text = label;
-        return widget;
+        return go.GetComponent<UIRowWidget>();
     }
 
     private static UITabButtonWidget SpawnTabButton(GameObject prefab, Transform parent, string name, string label, float width)
     {
         GameObject go = (GameObject)PrefabUtility.InstantiatePrefab(prefab, parent);
         go.name = name;
-        go.GetComponent<RectTransform>().sizeDelta = new Vector2(width, 26f);
+        go.GetComponent<RectTransform>().sizeDelta = new Vector2(width, 32f);
         var widget = go.GetComponent<UITabButtonWidget>();
         widget.SetLabel(label);
         return widget;
-    }
-
-    private static GameObject SpawnCard(GameObject prefab, Transform parent, string name, float height)
-    {
-        GameObject go = (GameObject)PrefabUtility.InstantiatePrefab(prefab, parent);
-        go.name = name;
-        go.GetComponent<RectTransform>().sizeDelta = new Vector2(0f, height);
-        return go;
     }
 
     private static GameObject CreateVPanel(Transform parent, string name, float spacing)
@@ -1807,48 +1777,11 @@ public static class UIPrefabBuilder
         var hlg = go.GetComponent<HorizontalLayoutGroup>();
         hlg.spacing = spacing;
         hlg.childControlWidth = expandChildWidth;
-        hlg.childControlHeight = true;
+        hlg.childControlHeight = false;
         hlg.childForceExpandWidth = expandChildWidth;
         hlg.childForceExpandHeight = false;
         hlg.childAlignment = TextAnchor.MiddleLeft;
         return go;
-    }
-
-    private static TMP_Text CreateCardTitle(Transform parent, UITheme theme, string text, Color color)
-    {
-        var tmp = CreateTMP(parent, "Title", theme, 12f, TextAlignmentOptions.MidlineLeft, color);
-        var rt = tmp.rectTransform;
-        rt.anchorMin = new Vector2(0f, 1f); rt.anchorMax = new Vector2(1f, 1f); rt.pivot = new Vector2(0.5f, 1f);
-        rt.anchoredPosition = new Vector2(0f, -8f); rt.sizeDelta = new Vector2(-24f, 20f);
-        tmp.text = text;
-        return tmp;
-    }
-
-    private static GameObject CreateCardRow(Transform parent, string name, float yOffset, float height)
-    {
-        GameObject row = CreateHGroup(parent, name, 8f);
-        var rt = row.GetComponent<RectTransform>();
-        rt.anchorMin = new Vector2(0f, 1f); rt.anchorMax = new Vector2(1f, 1f); rt.pivot = new Vector2(0.5f, 1f);
-        rt.anchoredPosition = new Vector2(0f, yOffset); rt.sizeDelta = new Vector2(-24f, height);
-        return row;
-    }
-
-    private static void AddLegendChip(Transform parent, UITheme theme, Color swatchCol, string text)
-    {
-        GameObject chip = CreateHGroup(parent, "Legend_" + text, 4f);
-        chip.GetComponent<RectTransform>().sizeDelta = new Vector2(68f, 18f);
-        var swatch = CreateChildImage(chip.transform, "Swatch", theme.pillSprite, Image.Type.Sliced, swatchCol, raycast: false);
-        swatch.GetComponent<RectTransform>().sizeDelta = new Vector2(10f, 10f);
-        var lbl = CreateTMP(chip.transform, "Lbl", theme, 10f, TextAlignmentOptions.MidlineLeft, theme.textMuted);
-        lbl.rectTransform.sizeDelta = new Vector2(54f, 16f);
-        lbl.text = text;
-    }
-
-    private static void SetWidgetArray(SerializedProperty prop, params UIButtonWidget[] items)
-    {
-        prop.arraySize = items.Length;
-        for (int i = 0; i < items.Length; i++)
-            prop.GetArrayElementAtIndex(i).objectReferenceValue = items[i];
     }
 
     private static GameObject SavePrefab(GameObject root, string path)
