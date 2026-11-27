@@ -13,7 +13,9 @@ MonoBehaviour:
   m_Name: Zone_OfficeCubicles
   m_EditorClassIdentifier: Assembly-CSharp::BackroomsZoneProfile
   zoneName: Office Cubicle Suites
-  selectionWeight: 1.2
+  theme: 0
+  isolateWithDoubleWall: 0
+  selectionWeight: 0.9
   layout: {fileID: 11400000, guid: e1d2c3b4a5f60718293a4b5c6d7e0008, type: 2}
   hallSize: 16
   hallSizeJitter: 0
@@ -39,5 +41,6 @@ MonoBehaviour:
   customWallpaper: {fileID: 0}
   customCeiling: {fileID: 0}
   customLight: {fileID: 0}
+  thresholdFloorBlock: {fileID: 0}
   temperatureOffset: 0.05
   humVolumeMultiplier: 0.95

@@ -308,8 +308,8 @@ public static class VoxelMeshBuilder
                         Vector2Int tile = blockDef.GetTileForFace(face, atlasSize);
                         float uMin = tile.x       * tileSize + UV_INSET;
                         float uMax = (tile.x + 1) * tileSize - UV_INSET;
-                        float vMax = 1f - tile.y       * tileSize + UV_INSET;
-                        float vMin = 1f - (tile.y + 1) * tileSize - UV_INSET;
+                        float vMax = 1f - tile.y       * tileSize - UV_INSET;
+                        float vMin = 1f - (tile.y + 1) * tileSize + UV_INSET;
 
                         for (int v = 0; v < 4; v++)
                         {

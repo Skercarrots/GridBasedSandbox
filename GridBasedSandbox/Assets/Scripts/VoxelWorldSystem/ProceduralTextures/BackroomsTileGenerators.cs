@@ -525,3 +525,85 @@ public sealed class BackroomsPoolFloorTileGenerator : IProceduralTileGenerator
         }
     }
 }
+
+public sealed class BackroomsDrainGrateTileGenerator : IProceduralTileGenerator
+{
+    public string Id => "backrooms_drain_grate";
+    public string DisplayName => "DRAIN GRATE";
+    public string Category => "Backrooms";
+    public bool IsSeamlessExpected => false; // Framed threshold trench drain grate
+
+    public void Generate(ProceduralPixelCanvas canvas, int seed)
+    {
+        int w = canvas.Width, h = canvas.Height;
+        var dampTile   = Rgba32.Rgb(166, 198, 202);
+        var rimHi      = Rgba32.Rgb(142, 152, 158);
+        var rimDark    = Rgba32.Rgb(58, 63, 68);
+        var barSteel   = Rgba32.Rgb(108, 115, 122);
+        var barHi      = Rgba32.Rgb(132, 140, 148);
+        var slotVoid   = Rgba32.Rgb(18, 22, 25);
+        var screwHead  = Rgba32.Rgb(160, 168, 174);
+
+        for (int y = 0; y < h; y++)
+        for (int x = 0; x < w; x++)
+        {
+            // Outer 2px damp ceramic collar so it seats naturally next to Poolrooms floor
+            if (x < 2 || y < 2 || x >= w - 2 || y >= h - 2)
+            {
+                int grain = (int)((ProceduralTextureNoise.Hash01(seed, x, y, 221) - 0.5f) * 10f);
+                canvas.SetPixel(x, y, dampTile.Offset(grain, grain, grain));
+                continue;
+            }
+
+            // Metal housing frame (x,y in [2..w-3])
+            if (x == 2 || y == 2 || x == w - 3 || y == h - 3)
+            {
+                canvas.SetPixel(x, y, rimDark);
+                continue;
+            }
+            if (x == 3 || y == 3)
+            {
+                canvas.SetPixel(x, y, rimHi);
+                continue;
+            }
+            if (x == w - 4 || y == h - 4)
+            {
+                canvas.SetPixel(x, y, rimDark);
+                continue;
+            }
+
+            // Center crossbeam stiffener + recessed parallel drainage slots
+            int innerX = x - 4;
+            int innerY = y - 4;
+            int innerW = w - 8;
+            int innerH = h - 8;
+            bool onSideBar = innerY < 2 || innerY >= innerH - 2;
+            bool onCenterBar = Math.Abs(innerX - innerW / 2) <= 0;
+
+            if (onSideBar || onCenterBar)
+            {
+                int brush = (int)((ProceduralTextureNoise.Hash01(seed, x, y / 2, 222) - 0.5f) * 12f);
+                canvas.SetPixel(x, y, barSteel.Offset(brush, brush, brush));
+                continue;
+            }
+
+            int modY = innerY % 4;
+            if (modY == 0)
+                canvas.SetPixel(x, y, barHi);
+            else if (modY == 1)
+                canvas.SetPixel(x, y, barSteel);
+            else
+                canvas.SetPixel(x, y, slotVoid);
+        }
+
+        // Corner fastener screws on the top/bottom side bars
+        int[] sx = { 5, w - 7 };
+        int[] sy = { 5, h - 7 };
+        foreach (int px in sx)
+        foreach (int py in sy)
+        {
+            canvas.SetPixel(px, py, screwHead);
+            canvas.SetPixel(px + 1, py + 1, rimDark);
+        }
+    }
+}

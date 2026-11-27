@@ -114,7 +114,7 @@ public static class BackroomsPhase3Verifier
         bool allBlocksValid = reg != null && settings.atlasSize == 8;
         int missingIds = 0;
         int forbiddenSlot = 0;
-        for (byte id = 20; id <= 32; id++)
+        for (byte id = 20; id <= 33; id++)
         {
             var bt = reg != null ? reg.GetBlock(id) : null;
             if (bt == null)
@@ -147,9 +147,9 @@ public static class BackroomsPhase3Verifier
         }
 
         bool pass = allBlocksValid && missingIds == 0 && forbiddenSlot == 0 &&
-                    gens.Count == 13 && layout.Count == 13 && white33 && white77 && seamOk;
+                    gens.Count == 14 && layout.Count == 14 && white33 && white77 && seamOk;
 
-        sb.AppendLine($"[{(pass ? "PASS" : "FAIL")}] 8x8 Atlas & 13 Procedural Blocks: " +
+        sb.AppendLine($"[{(pass ? "PASS" : "FAIL")}] 8x8 Atlas & 14 Procedural Blocks: " +
                       $"AtlasSize={settings.atlasSize}, Tiles={gens.Count}, MissingIDs={missingIds}, " +
                       $"ForbiddenSlot={forbiddenSlot}, White33={white33}, White77={white77}, Seamless={seamOk}");
         return pass;
@@ -178,9 +178,9 @@ public static class BackroomsPhase3Verifier
             }
         }
 
-        bool pass = seenContinents.Count == 4 && seenZones.Count == 9 && seenLayouts.Count == 4;
+        bool pass = seenContinents.Count == 4 && seenZones.Count == 9 && seenLayouts.Count == 5;
         sb.AppendLine($"[{(pass ? "PASS" : "FAIL")}] World Diversity: " +
-                      $"Continents={seenContinents.Count}/4, Zones={seenZones.Count}/9, Layouts={seenLayouts.Count}/4");
+                      $"Continents={seenContinents.Count}/4, Zones={seenZones.Count}/9, Layouts={seenLayouts.Count}/5");
         return pass;
     }
 
@@ -291,23 +291,28 @@ public static class BackroomsPhase3Verifier
             }
         }
 
-        // Scan wider regions to ensure all unique landmark archetypes appear
-        for (int seed = 100; seed <= 140 && seenSpecialRooms.Count < gen.SpecialRooms.Count; seed++)
+        // Scan wider regions to ensure all unique landmark archetypes appear & verify theme isolation
+        int themeMismatches = 0;
+        for (int seed = 100; seed <= 150; seed++)
         {
-            for (int rx = -8; rx <= 8; rx++)
-            for (int rz = -8; rz <= 8; rz++)
+            for (int rx = -10; rx <= 10; rx++)
+            for (int rz = -10; rz <= 10; rz++)
             {
-                if (gen.TryGetSpecialRoomForRegion(seed, rx, rz, regSize, out var r, out _, out _))
-                    seenSpecialRooms.Add(r.roomName);
+                if (!gen.TryGetSpecialRoomForRegion(seed, rx, rz, regSize, out var r, out int rwx, out int rwz))
+                    continue;
+                seenSpecialRooms.Add(r.roomName);
+                var cz = gen.GetZoneAt(rwx + r.width / 2, rwz + r.length / 2, seed);
+                var cTheme = cz != null ? cz.theme : BackroomsZoneTheme.Standard;
+                if (r.requiredTheme != cTheme) themeMismatches++;
             }
         }
 
         double specialPct = spTotal > 0 ? (spReached * 100.0 / spTotal) : 100.0;
-        bool pass = worstPct >= 98.0 && spReached == spTotal && seenSpecialRooms.Count == gen.SpecialRooms.Count;
+        bool pass = worstPct >= 98.0 && spReached == spTotal && seenSpecialRooms.Count == gen.SpecialRooms.Count && themeMismatches == 0;
 
         sb.AppendLine($"[{(pass ? "PASS" : "FAIL")}] 5-Seed Connectivity & Landmarks: " +
                       $"WorstReach={worstPct:F2}%, InteriorSpecialRooms={spReached}/{spTotal} ({specialPct:F1}%), " +
-                      $"UniqueLandmarksSeen={seenSpecialRooms.Count}/{gen.SpecialRooms.Count}");
+                      $"UniqueLandmarksSeen={seenSpecialRooms.Count}/{gen.SpecialRooms.Count}, ThemeMismatches={themeMismatches}");
         return pass;
     }
 

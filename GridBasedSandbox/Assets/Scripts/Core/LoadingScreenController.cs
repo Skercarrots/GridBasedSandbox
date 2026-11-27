@@ -1,3 +1,4 @@
+using System.Text;
 using TMPro;
 using UnityEngine;
 using UnityEngine.UI;
@@ -7,16 +8,6 @@ using UnityEngine.UI;
 //  WorldBootstrapper (Show / SetProgress / Hide). No game logic lives here —
 //  just visuals — so you can restyle or replace this freely without touching
 //  the bootstrap flow.
-//
-//  SCENE SETUP
-//  • A full-screen Canvas, with a CanvasGroup on its root panel (for fading).
-//  • A child Image, Image Type = Filled, Fill Method = Horizontal, as the
-//    progress bar — assign it to progressFillImage.
-//  • Optionally a TextMeshProUGUI showing the percentage — assign it to
-//    progressLabel. The field type is TMP_Text (the base class) so either
-//    TextMeshProUGUI or TextMeshPro can be dropped in from the Inspector.
-//  • Start the GameObject active in the scene (or inactive — Show() activates
-//    it either way) so WorldBootstrapper can find/use it immediately.
 // ─────────────────────────────────────────────────────────────────────────────
 
 public class LoadingScreenController : MonoBehaviour
@@ -26,11 +17,15 @@ public class LoadingScreenController : MonoBehaviour
     [SerializeField] private Image progressFillImage;
     [SerializeField] private TMP_Text progressLabel;
 
+    private int _lastPercent = -1;
+    private readonly StringBuilder _labelSb = new StringBuilder(32);
+
     public void Show()
     {
         gameObject.SetActive(true);
         canvasGroup.alpha = 1f;
         canvasGroup.blocksRaycasts = true;
+        _lastPercent = -1;
         SetProgress(0f);
     }
 
@@ -42,7 +37,16 @@ public class LoadingScreenController : MonoBehaviour
             progressFillImage.fillAmount = t;
 
         if (progressLabel != null)
-            progressLabel.text = $"Generating world… {Mathf.RoundToInt(t * 100f)}%";
+        {
+            int pct = Mathf.RoundToInt(t * 100f);
+            if (pct != _lastPercent)
+            {
+                _lastPercent = pct;
+                _labelSb.Clear();
+                _labelSb.Append("Generating world… ").Append(pct).Append('%');
+                progressLabel.SetText(_labelSb);
+            }
+        }
     }
 
     public void Hide()

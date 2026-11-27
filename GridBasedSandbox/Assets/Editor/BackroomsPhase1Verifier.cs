@@ -97,7 +97,7 @@ public static class BackroomsPhase1Verifier
                 var data = new VoxelChunkData(new Vector2Int(cx, cz), settings.chunkWidth, settings.TotalWorldHeight);
                 gen.Generate(data, settings, seed);
 
-                int lyFloorBedrock = settings.WorldYToLocal(0);
+                int lyFloorBedrock = settings.WorldYToLocal(settings.minHeight);
                 int lyCeiling = settings.WorldYToLocal(2 + hFree);
                 int lyRoofBedrock = settings.WorldYToLocal(3 + hFree + hPlenum);
 

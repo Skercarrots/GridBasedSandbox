@@ -1,0 +1,38 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: d4e5f6a7b8c940118293a4b5c6d70002, type: 3}
+  m_Name: DefaultUITheme
+  m_EditorClassIdentifier: Assembly-CSharp::UITheme
+  windowBg: {r: 0.067, g: 0.078, b: 0.11, a: 0.96}
+  headerBg: {r: 0.043, g: 0.055, b: 0.078, a: 1}
+  cardBg: {r: 0.09, g: 0.11, b: 0.149, a: 0.9}
+  inputBg: {r: 0.051, g: 0.063, b: 0.09, a: 1}
+  borderSubtle: {r: 0.169, g: 0.208, b: 0.282, a: 0.75}
+  buttonBg: {r: 0.122, g: 0.153, b: 0.212, a: 1}
+  buttonHover: {r: 0.169, g: 0.212, b: 0.29, a: 1}
+  tabActive: {r: 0.137, g: 0.188, b: 0.275, a: 1}
+  tabInactive: {r: 0.071, g: 0.086, b: 0.122, a: 0.75}
+  primaryAccent: {r: 0.22, g: 0.741, b: 0.973, a: 1}
+  actionAccent: {r: 0.961, g: 0.62, b: 0.043, a: 1}
+  actionTextDark: {r: 0.059, g: 0.09, b: 0.165, a: 1}
+  successAccent: {r: 0.133, g: 0.773, b: 0.369, a: 1}
+  dangerAccent: {r: 0.937, g: 0.267, b: 0.267, a: 1}
+  textPrimary: {r: 0.945, g: 0.961, b: 0.976, a: 1}
+  textSecondary: {r: 0.796, g: 0.835, b: 0.882, a: 1}
+  textMuted: {r: 0.392, g: 0.455, b: 0.545, a: 1}
+  primaryFont: {fileID: 11400000, guid: 8f586378b4e144a9851e7b34d9b748ee, type: 2}
+  monoFont: {fileID: 11400000, guid: 8f586378b4e144a9851e7b34d9b748ee, type: 2}
+  panelSprite: {fileID: 21300000, guid: 4366d293aa74a7b43ba20e44281be024, type: 3}
+  panelOutlineSprite: {fileID: 21300000, guid: d7bc1d6f8a42a0142a269ba1d5b3eabb, type: 3}
+  pillSprite: {fileID: 21300000, guid: 9166fa02f0b17a4478af597e922fb0c9, type: 3}
+  circleSprite: {fileID: 21300000, guid: e974857fd8a7bcd489dfcbd9ca0f41e9, type: 3}
+  playerArrowSprite: {fileID: 21300000, guid: 6dfa1e7b25ce51d4c89845f99f6b290a, type: 3}

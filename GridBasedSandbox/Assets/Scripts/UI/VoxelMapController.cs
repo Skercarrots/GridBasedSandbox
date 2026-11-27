@@ -1,94 +1,92 @@
 using System.Collections.Generic;
+using System.Text;
+using System.Threading.Tasks;
 using TMPro;
 using UnityEngine;
 using UnityEngine.UI;
 
-// ─────────────────────────────────────────────────────────────────────────────
-//  VoxelMapController — Real-time in-game map and radar for GridBasedSandbox.
-//  Works in both Overworld and Backrooms Level 0.
-//
-//  FEATURES:
-//  • Real-time map rendering centered on player position with player heading arrow.
-//  • Full Backrooms architectural awareness:
-//      - 3x3 Corridors & open rooms (yellow/beige carpet)
-//      - Solid walls (dark ocher wallpaper)
-//      - 3x2 Doorways with lintels (highlighted amber door markers)
-//      - Continental Bulkheads (metallic borders) & Gateways (cyan transit arches)
-//      - Ceiling Light Panels (white luminescent nodes)
-//  • In Overworld: Renders surface biomes, water, and terrain elevation.
-//  • UI displays active Dimension, Continent name, Sub-zone name, Coordinates, and Zoom.
-//  • Hotkey [M] toggles map on/off. Zoom with [+] and [-] or UI buttons.
-//  • Auto-instantiates at runtime so no manual scene setup is required.
-// ─────────────────────────────────────────────────────────────────────────────
-
-public class VoxelMapController : MonoBehaviour
+/// <summary>
+/// High-performance, prefab-driven real-time in-game map for Overworld and Backrooms.
+/// Uses dirty-gated off-thread pixel rendering with double-buffered Color32 arrays
+/// so standing still costs 0 ms and moving never stalls the main thread.
+/// </summary>
+public class VoxelMapController : UIWindow
 {
     public static VoxelMapController Instance { get; private set; }
 
-    [Header("Settings")]
-    [Tooltip("Key to toggle the real-time map.")]
-    [SerializeField] private KeyCode toggleKey = KeyCode.M;
-
-    [Tooltip("If true, map is visible on game start.")]
-    [SerializeField] private bool startsVisible = false;
-
-    [Tooltip("Texture resolution of the map (pixels across).")]
+    [Header("Map Settings")]
     [Range(96, 256)]
-    [SerializeField] private int mapResolution = 160;
+    [SerializeField] private int mapResolution = 128;
 
-    [Tooltip("View radius in world blocks (scale).")]
     [SerializeField] private int viewRadius = 48;
 
-    [Header("Update Frequency")]
-    [Tooltip("Seconds between map texture refreshes.")]
+    [Tooltip("Minimum seconds between async texture rebuilds while moving.")]
     [Range(0.05f, 0.5f)]
-    [SerializeField] private float updateInterval = 0.1f;
+    [SerializeField] private float minRefreshInterval = 0.12f;
 
-    // UI Components
-    private Canvas _rootCanvas;
-    private GameObject _mapPanel;
-    private RawImage _mapImage;
-    private RectTransform _playerArrow;
-    private TextMeshProUGUI _titleText;
-    private TextMeshProUGUI _continentText;
-    private TextMeshProUGUI _zoneText;
-    private TextMeshProUGUI _coordsText;
-    private TextMeshProUGUI _zoomText;
+    [Header("Prefab UI References")]
+    [SerializeField] private RawImage mapImage;
+    [SerializeField] private RectTransform playerArrow;
+    [SerializeField] private TMP_Text titleText;
+    [SerializeField] private TMP_Text continentText;
+    [SerializeField] private TMP_Text zoneText;
+    [SerializeField] private TMP_Text coordsText;
+    [SerializeField] private TMP_Text zoomText;
+    [SerializeField] private UIButtonWidget zoomInButton;
+    [SerializeField] private UIButtonWidget zoomOutButton;
+    [SerializeField] private UIButtonWidget closeButton;
 
-    // Runtime State
-    private bool _isOpen = false;
-    private float _nextUpdateTime = 0f;
+    // Double-buffered textures & async state
     private Texture2D _mapTexture;
-    private Color32[] _pixelBuffer;
+    private Color32[] _frontBuffer;
+    private Color32[] _backBuffer;
+    private volatile bool _isRendering;
+    private volatile bool _uploadReady;
+    private volatile bool _disposed;
+    private bool _dirty = true;
+    private bool _pendingRebuild;
+    private float _nextRebuildTime;
+
+    // Dirty-tracking state
+    private int _lastPlayerX = int.MinValue;
+    private int _lastPlayerY = int.MinValue;
+    private int _lastPlayerZ = int.MinValue;
+    private int _lastViewRadius = -1;
+    private int _lastSeed = int.MinValue;
+    private string _lastDimId;
+    private float _lastArrowYaw = -999f;
+
     private Transform _playerTransform;
+    private readonly StringBuilder _coordsSb = new StringBuilder(48);
 
-    // Color Palette
-    private static readonly Color32 ColCorridorFloor = new Color32(215, 198, 115, 255); // Warm carpet
-    private static readonly Color32 ColRoomFloor     = new Color32(195, 180, 105, 255); // Room interior carpet
-    private static readonly Color32 ColSolidWall     = new Color32(48, 42, 28, 255);    // Dark wallpaper wall
-    private static readonly Color32 ColHalfWall      = new Color32(165, 130, 65, 255);  // Low counter / half-wall
-    private static readonly Color32 ColDoorway       = new Color32(255, 160, 40, 255);  // Amber door marker
-    private static readonly Color32 ColSpecialRoom   = new Color32(130, 195, 210, 255); // Unique landmark floor
-    private static readonly Color32 ColContinentWall = new Color32(30, 32, 38, 255);    // Metallic perimeter bulkhead
-    private static readonly Color32 ColGateway       = new Color32(0, 230, 255, 255);   // Cyan transit gateway
-    private static readonly Color32 ColLight         = new Color32(255, 255, 240, 255); // Fluorescent troffer
-    private static readonly Color32 ColWater         = new Color32(40, 100, 200, 255);
-    private static readonly Color32 ColGrass         = new Color32(80, 160, 60, 255);
-    private static readonly Color32 ColSand          = new Color32(220, 200, 120, 255);
-    private static readonly Color32 ColStone         = new Color32(140, 140, 140, 255);
+    // Reusable scratch buffers owned by the single in-flight background worker
+    private readonly List<BackroomsGenerator.MapSpecialRoomEntry> _specialRoomsScratch = new(16);
+    private BackroomsZoneProfile[] _zoneGridScratch;
+    private BackroomsContinentProfile[] _contGridScratch;
+    private bool[] _isoGridScratch;
 
-    [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
-    private static void AutoInitialize()
+    private static readonly BackroomsGenerator.BackroomsMapPalette BackroomsPalette = new()
     {
-        if (FindFirstObjectByType<VoxelMapController>() == null)
-        {
-            var go = new GameObject("VoxelMapController");
-            go.AddComponent<VoxelMapController>();
-            DontDestroyOnLoad(go);
-        }
-    }
+        corridorFloor = new Color32(215, 198, 115, 255),
+        roomFloor = new Color32(195, 180, 105, 255),
+        solidWall = new Color32(48, 42, 28, 255),
+        halfWall = new Color32(165, 130, 65, 255),
+        doorway = new Color32(255, 160, 40, 255),
+        specialRoom = new Color32(130, 195, 210, 255),
+        poolDeck = new Color32(210, 232, 232, 255),
+        poolShallow = new Color32(95, 190, 205, 255),
+        poolDeep = new Color32(38, 122, 152, 255),
+        drainGrate = new Color32(140, 155, 165, 255),
+        light = new Color32(255, 255, 240, 255)
+    };
 
-    private void Awake()
+    private static readonly Color32 ColWater = new Color32(40, 100, 200, 255);
+    private static readonly Color32 ColGrass = new Color32(80, 160, 60, 255);
+    private static readonly Color32 ColSand = new Color32(220, 200, 120, 255);
+    private static readonly Color32 ColStone = new Color32(140, 140, 140, 255);
+    private static readonly Color32 ColEmpty = new Color32(20, 24, 32, 255);
+
+    protected override void Awake()
     {
         if (Instance != null && Instance != this)
         {
@@ -97,67 +95,105 @@ public class VoxelMapController : MonoBehaviour
         }
 
         Instance = this;
-        _isOpen = startsVisible;
+        base.Awake();
 
-        _pixelBuffer = new Color32[mapResolution * mapResolution];
-        _mapTexture = new Texture2D(mapResolution, mapResolution, TextureFormat.RGBA32, false)
+        EnsureTextureBuffers();
+        BindButtons();
+        UpdateZoomLabel();
+    }
+
+    private void OnDestroy()
+    {
+        _disposed = true;
+        if (_mapTexture != null)
         {
-            filterMode = FilterMode.Point,
-            wrapMode = TextureWrapMode.Clamp
-        };
+            Destroy(_mapTexture);
+            _mapTexture = null;
+        }
+    }
 
-        BuildUI();
-        SetMapVisible(_isOpen);
+    protected override void OnAfterOpen()
+    {
+        _dirty = true;
+        _nextRebuildTime = 0f;
+        _lastArrowYaw = -999f;
+        UpdatePlayerMarker();
+        TryScheduleMapRebuild();
     }
 
     private void Update()
     {
-        if (Input.GetKeyDown(toggleKey))
+        if (!IsOpen) return;
+
+        // Upload completed off-thread texture buffer on main thread
+        if (_uploadReady)
         {
-            ToggleMap();
+            _uploadReady = false;
+            SwapAndUploadTexture();
+            if (_pendingRebuild)
+            {
+                _pendingRebuild = false;
+                _dirty = true;
+            }
         }
 
-        if (!_isOpen) return;
-
-        // Zoom controls
+        // Zoom shortcuts
         if (Input.GetKeyDown(KeyCode.Equals) || Input.GetKeyDown(KeyCode.KeypadPlus))
             AdjustZoom(-16);
         if (Input.GetKeyDown(KeyCode.Minus) || Input.GetKeyDown(KeyCode.KeypadMinus))
             AdjustZoom(+16);
 
-        if (Time.unscaledTime >= _nextUpdateTime)
-        {
-            _nextUpdateTime = Time.unscaledTime + updateInterval;
-            RefreshMap();
-        }
-
         UpdatePlayerMarker();
+        TryScheduleMapRebuild();
     }
 
-    public void ToggleMap()
-    {
-        SetMapVisible(!_isOpen);
-    }
+    public void ToggleMap() => Toggle();
 
-    public void SetMapVisible(bool visible)
-    {
-        _isOpen = visible;
-        if (_mapPanel != null)
-            _mapPanel.SetActive(_isOpen);
-
-        if (_isOpen)
-        {
-            RefreshMap();
-            UpdatePlayerMarker();
-        }
-    }
+    public void SetMapVisible(bool visible) => SetOpen(visible);
 
     public void AdjustZoom(int delta)
     {
-        viewRadius = Mathf.Clamp(viewRadius + delta, 16, 160);
-        if (_zoomText != null)
-            _zoomText.text = $"Radius: {viewRadius}m";
-        RefreshMap();
+        int clamped = Mathf.Clamp(viewRadius + delta, 16, 160);
+        if (clamped == viewRadius) return;
+        viewRadius = clamped;
+        _dirty = true;
+        UpdateZoomLabel();
+        if (IsOpen)
+            TryScheduleMapRebuild();
+    }
+
+    private void EnsureTextureBuffers()
+    {
+        int len = mapResolution * mapResolution;
+        if (_frontBuffer == null || _frontBuffer.Length != len)
+            _frontBuffer = new Color32[len];
+        if (_backBuffer == null || _backBuffer.Length != len)
+            _backBuffer = new Color32[len];
+
+        if (_mapTexture == null)
+        {
+            _mapTexture = new Texture2D(mapResolution, mapResolution, TextureFormat.RGBA32, false)
+            {
+                filterMode = FilterMode.Point,
+                wrapMode = TextureWrapMode.Clamp
+            };
+        }
+
+        if (mapImage != null)
+            mapImage.texture = _mapTexture;
+    }
+
+    private void BindButtons()
+    {
+        zoomInButton?.BindClick(() => AdjustZoom(-16));
+        zoomOutButton?.BindClick(() => AdjustZoom(+16));
+        closeButton?.BindClick(Close);
+    }
+
+    private void UpdateZoomLabel()
+    {
+        if (zoomText != null)
+            zoomText.SetText("Radius: {0}m  [+/-]", viewRadius);
     }
 
     private Transform GetPlayer()
@@ -191,76 +227,168 @@ public class VoxelMapController : MonoBehaviour
     private void UpdatePlayerMarker()
     {
         var player = GetPlayer();
-        if (player == null || _playerArrow == null) return;
+        if (player == null) return;
 
-        // PlayerController rotates its child cameraTransform rather than the root Transform
-        Transform lookTr = null;
-        if (WorldRaycaster.Instance != null && WorldRaycaster.Instance.PlayerCamera != null)
-            lookTr = WorldRaycaster.Instance.PlayerCamera.transform;
-        else
+        if (playerArrow != null)
         {
-            var cam = player.GetComponentInChildren<Camera>();
-            lookTr = cam != null ? cam.transform : (Camera.main != null ? Camera.main.transform : player);
+            Transform lookTr = null;
+            if (WorldRaycaster.Instance != null && WorldRaycaster.Instance.PlayerCamera != null)
+                lookTr = WorldRaycaster.Instance.PlayerCamera.transform;
+            else
+            {
+                var cam = player.GetComponentInChildren<Camera>();
+                lookTr = cam != null ? cam.transform : (Camera.main != null ? Camera.main.transform : player);
+            }
+
+            float yaw = lookTr.eulerAngles.y;
+            if (Mathf.Abs(Mathf.DeltaAngle(_lastArrowYaw, yaw)) > 0.25f)
+            {
+                _lastArrowYaw = yaw;
+                playerArrow.localRotation = Quaternion.Euler(0f, 0f, -yaw);
+            }
         }
 
-        // Rotate arrow to match look yaw (UI rotation in Z axis)
-        float yaw = lookTr.eulerAngles.y;
-        _playerArrow.localRotation = Quaternion.Euler(0f, 0f, -yaw);
+        int px = Mathf.RoundToInt(player.position.x);
+        int py = Mathf.RoundToInt(player.position.y);
+        int pz = Mathf.RoundToInt(player.position.z);
 
-        // Update coordinates readout
-        if (_coordsText != null)
+        if (px != _lastPlayerX || py != _lastPlayerY || pz != _lastPlayerZ)
         {
-            int px = Mathf.RoundToInt(player.position.x);
-            int py = Mathf.RoundToInt(player.position.y);
-            int pz = Mathf.RoundToInt(player.position.z);
-            _coordsText.text = $"POS: <color=#FFFFFF>{px}, {py}, {pz}</color>";
+            if (px != _lastPlayerX || pz != _lastPlayerZ)
+                _dirty = true;
+
+            _lastPlayerX = px;
+            _lastPlayerY = py;
+            _lastPlayerZ = pz;
+
+            if (coordsText != null)
+            {
+                _coordsSb.Clear();
+                _coordsSb.Append("POS: <color=#F1F5F9>").Append(px).Append(", ").Append(py).Append(", ").Append(pz).Append("</color>");
+                coordsText.SetText(_coordsSb);
+            }
         }
     }
 
-    private void RefreshMap()
+    private void TryScheduleMapRebuild()
     {
         var player = GetPlayer();
         if (player == null) return;
 
+        var vwm = VoxelWorldManager.Instance;
+        var dimMgr = DimensionManager.Instance;
+        int seed = vwm != null ? vwm.Seed : 0;
+        string dimId = dimMgr != null ? dimMgr.CurrentDimensionId : "overworld";
+
+        if (seed != _lastSeed || dimId != _lastDimId || viewRadius != _lastViewRadius)
+            _dirty = true;
+
+        if (!_dirty) return;
+        if (Time.unscaledTime < _nextRebuildTime) return;
+
+        if (_isRendering)
+        {
+            _pendingRebuild = true;
+            return;
+        }
+
+        _dirty = false;
+        _lastSeed = seed;
+        _lastDimId = dimId;
+        _lastViewRadius = viewRadius;
+        _nextRebuildTime = Time.unscaledTime + minRefreshInterval;
+
         int playerX = Mathf.RoundToInt(player.position.x);
         int playerZ = Mathf.RoundToInt(player.position.z);
 
-        var vwm = VoxelWorldManager.Instance;
-        var dimMgr = DimensionManager.Instance;
         var backroomsGen = vwm != null ? vwm.WorldGenerator as BackroomsGenerator : null;
         var overworldGen = vwm != null ? vwm.WorldGenerator as OverworldGenerator : null;
-        int seed = vwm != null ? vwm.Seed : 0;
+        var settings = vwm != null ? vwm.Settings : null;
 
+        // Ensure generators have baked thread-safe lookup tables on the main thread
+        backroomsGen?.Prepare();
+        overworldGen?.Prepare();
+
+        UpdateHeaderLabels(playerX, playerZ, seed, dimMgr, backroomsGen);
+
+        EnsureTextureBuffers();
+        int res = mapResolution;
+        int radius = viewRadius;
+        float step = (radius * 2f) / res;
+        float startX = playerX - radius;
+        float startZ = playerZ - radius;
+        Color32[] targetBuffer = _backBuffer;
+
+        _isRendering = true;
+        _ = Task.Run(() =>
+        {
+            try
+            {
+                if (_disposed) return;
+
+                if (backroomsGen != null)
+                {
+                    backroomsGen.FillMapBuffer(
+                        targetBuffer, res, startX, startZ, step, seed,
+                        in BackroomsPalette, _specialRoomsScratch,
+                        ref _zoneGridScratch, ref _contGridScratch, ref _isoGridScratch);
+                }
+                else if (overworldGen != null && settings != null)
+                {
+                    FillOverworldBuffer(targetBuffer, res, startX, startZ, step, seed, overworldGen, settings);
+                }
+                else
+                {
+                    for (int i = 0; i < targetBuffer.Length; i++)
+                        targetBuffer[i] = ColEmpty;
+                }
+
+                if (!_disposed)
+                    _uploadReady = true;
+            }
+            finally
+            {
+                _isRendering = false;
+            }
+        });
+    }
+
+    private void UpdateHeaderLabels(int playerX, int playerZ, int seed, DimensionManager dimMgr, BackroomsGenerator backroomsGen)
+    {
         string dimTitle = dimMgr != null && dimMgr.CurrentDimension != null
             ? dimMgr.CurrentDimension.dimensionName
             : "World Map";
 
-        if (_titleText != null)
-            _titleText.text = $"<b>{dimTitle.ToUpper()}</b>";
+        if (titleText != null)
+            titleText.text = dimTitle.ToUpperInvariant();
 
-        // Update Continent and Sub-zone readouts
         if (backroomsGen != null)
         {
             var cont = backroomsGen.GetContinentAt(playerX, playerZ, seed);
             var zone = backroomsGen.GetZoneAt(playerX, playerZ, seed);
 
-            if (_continentText != null)
-                _continentText.text = cont != null ? $"<color=#00FFFF>CONTINENT:</color> {cont.continentName}" : "";
-            if (_zoneText != null)
-                _zoneText.text = zone != null ? $"<color=#FFD700>SUB-ZONE:</color> {zone.zoneName}" : "";
+            if (continentText != null)
+                continentText.text = cont != null ? $"<color=#38BDF8>CONTINENT:</color> {cont.continentName}" : string.Empty;
+            if (zoneText != null)
+                zoneText.text = zone != null ? $"<color=#FBBF24>SUB-ZONE:</color> {zone.zoneName}" : string.Empty;
         }
         else
         {
-            if (_continentText != null) _continentText.text = "<color=#00FFFF>SURFACE EXPEDITION</color>";
-            if (_zoneText != null) _zoneText.text = "";
+            if (continentText != null) continentText.text = "<color=#38BDF8>SURFACE EXPEDITION</color>";
+            if (zoneText != null) zoneText.text = string.Empty;
         }
+    }
 
-        // Render pixel buffer
-        int res = mapResolution;
-        float step = (viewRadius * 2f) / res;
-        float startX = playerX - viewRadius;
-        float startZ = playerZ - viewRadius;
-
+    private static void FillOverworldBuffer(
+        Color32[] buffer,
+        int res,
+        float startX,
+        float startZ,
+        float step,
+        int seed,
+        OverworldGenerator gen,
+        VoxelWorldSettings settings)
+    {
         for (int py = 0; py < res; py++)
         {
             int wz = Mathf.RoundToInt(startZ + py * step);
@@ -269,215 +397,24 @@ public class VoxelMapController : MonoBehaviour
             for (int px = 0; px < res; px++)
             {
                 int wx = Mathf.RoundToInt(startX + px * step);
-
-                if (backroomsGen != null)
-                {
-                    _pixelBuffer[rowOffset + px] = SampleBackroomsPixel(backroomsGen, vwm, wx, wz, seed);
-                }
-                else if (overworldGen != null)
-                {
-                    _pixelBuffer[rowOffset + px] = SampleOverworldPixel(overworldGen, wx, wz, seed, vwm != null ? vwm.Settings : null);
-                }
-                else
-                {
-                    _pixelBuffer[rowOffset + px] = new Color32(25, 25, 25, 255);
-                }
+                int surfaceY = gen.GetSurfaceY(wx, wz, seed, settings);
+                if (surfaceY < 0) buffer[rowOffset + px] = ColWater;
+                else if (surfaceY < 4) buffer[rowOffset + px] = ColSand;
+                else if (surfaceY > 60) buffer[rowOffset + px] = ColStone;
+                else buffer[rowOffset + px] = ColGrass;
             }
         }
+    }
 
-        _mapTexture.SetPixels32(_pixelBuffer);
+    private void SwapAndUploadTexture()
+    {
+        if (_mapTexture == null || _backBuffer == null) return;
+
+        var temp = _frontBuffer;
+        _frontBuffer = _backBuffer;
+        _backBuffer = temp;
+
+        _mapTexture.SetPixels32(_frontBuffer);
         _mapTexture.Apply(false);
-    }
-
-    private Color32 SampleBackroomsPixel(BackroomsGenerator gen, VoxelWorldManager vwm, int wx, int wz, int seed)
-    {
-        var cell = gen.EvaluateCell(wx, wz, seed, includeSpecialRooms: true);
-
-        if (cell.isSolidWall)
-            return ColSolidWall;
-
-        if (cell.isDoorway)
-            return ColDoorway;
-
-        if (cell.isLight)
-            return ColLight;
-
-        if (cell.spec.wallHeight > 0 && cell.spec.wallIsHalf)
-            return ColHalfWall;
-
-        if (cell.isSpecialRoom)
-            return cell.isCorridor ? ColCorridorFloor : ColSpecialRoom;
-
-        if (cell.isCorridor)
-            return ColCorridorFloor;
-
-        return ColRoomFloor;
-    }
-
-    private Color32 SampleOverworldPixel(OverworldGenerator gen, int wx, int wz, int seed, VoxelWorldSettings settings)
-    {
-        float surfaceY = gen.GetSurfaceY(wx, wz, seed, settings);
-        if (surfaceY < 0f) return ColWater;
-        if (surfaceY < 4f) return ColSand;
-        if (surfaceY > 60f) return ColStone;
-        return ColGrass;
-    }
-
-    // ─────────────────────────────────────────────────────────────────────────
-    //  UI Construction
-    // ─────────────────────────────────────────────────────────────────────────
-
-    private void BuildUI()
-    {
-        // 1. Root Canvas
-        var canvasGo = new GameObject("VoxelMapCanvas");
-        canvasGo.transform.SetParent(transform, false);
-        _rootCanvas = canvasGo.AddComponent<Canvas>();
-        _rootCanvas.renderMode = RenderMode.ScreenSpaceOverlay;
-        _rootCanvas.sortingOrder = 950;
-
-        var scaler = canvasGo.AddComponent<CanvasScaler>();
-        scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
-        scaler.referenceResolution = new Vector2(1920, 1080);
-        scaler.matchWidthOrHeight = 0.5f;
-
-        canvasGo.AddComponent<GraphicRaycaster>();
-
-        // 2. Main Map Panel (Draggable / Centered / Floating window)
-        _mapPanel = new GameObject("MapWindow");
-        _mapPanel.transform.SetParent(canvasGo.transform, false);
-
-        var panelRt = _mapPanel.AddComponent<RectTransform>();
-        panelRt.anchorMin = new Vector2(0.5f, 0.5f);
-        panelRt.anchorMax = new Vector2(0.5f, 0.5f);
-        panelRt.pivot = new Vector2(0.5f, 0.5f);
-        panelRt.sizeDelta = new Vector2(440f, 540f);
-        panelRt.anchoredPosition = new Vector2(0f, 0f);
-
-        var bgImg = _mapPanel.AddComponent<Image>();
-        bgImg.color = new Color(0.06f, 0.07f, 0.08f, 0.94f);
-
-        // Border Outline
-        var outline = _mapPanel.AddComponent<Outline>();
-        outline.effectColor = new Color(0.2f, 0.6f, 0.7f, 0.8f);
-        outline.effectDistance = new Vector2(1.5f, -1.5f);
-
-        // 3. Header & Title
-        var headerGo = new GameObject("Header");
-        headerGo.transform.SetParent(_mapPanel.transform, false);
-        var headerRt = headerGo.AddComponent<RectTransform>();
-        headerRt.anchorMin = new Vector2(0f, 1f);
-        headerRt.anchorMax = new Vector2(1f, 1f);
-        headerRt.pivot = new Vector2(0.5f, 1f);
-        headerRt.sizeDelta = new Vector2(-20f, 32f);
-        headerRt.anchoredPosition = new Vector2(0f, -12f);
-
-        _titleText = headerGo.AddComponent<TextMeshProUGUI>();
-        _titleText.fontSize = 16f;
-        _titleText.color = new Color(0.2f, 0.9f, 1.0f, 1f);
-        _titleText.alignment = TextAlignmentOptions.Center;
-        _titleText.text = "<b>LIMINAL SURVEY // REAL-TIME MAP</b>";
-
-        // Subtitle Continent & Zone
-        var contGo = new GameObject("ContinentLabel");
-        contGo.transform.SetParent(_mapPanel.transform, false);
-        var contRt = contGo.AddComponent<RectTransform>();
-        contRt.anchorMin = new Vector2(0f, 1f);
-        contRt.anchorMax = new Vector2(1f, 1f);
-        contRt.sizeDelta = new Vector2(-24f, 20f);
-        contRt.anchoredPosition = new Vector2(14f, -44f);
-        _continentText = contGo.AddComponent<TextMeshProUGUI>();
-        _continentText.fontSize = 12f;
-        _continentText.color = Color.white;
-        _continentText.text = "CONTINENT: Sector Alpha";
-
-        var zoneGo = new GameObject("ZoneLabel");
-        zoneGo.transform.SetParent(_mapPanel.transform, false);
-        var zoneRt = zoneGo.AddComponent<RectTransform>();
-        zoneRt.anchorMin = new Vector2(0f, 1f);
-        zoneRt.anchorMax = new Vector2(1f, 1f);
-        zoneRt.sizeDelta = new Vector2(-24f, 20f);
-        zoneRt.anchoredPosition = new Vector2(14f, -62f);
-        _zoneText = zoneGo.AddComponent<TextMeshProUGUI>();
-        _zoneText.fontSize = 11f;
-        _zoneText.color = Color.gray;
-        _zoneText.text = "SUB-ZONE: 3x3 Corridor Maze";
-
-        // 4. Map Display Frame & RawImage
-        var frameGo = new GameObject("MapFrame");
-        frameGo.transform.SetParent(_mapPanel.transform, false);
-        var frameRt = frameGo.AddComponent<RectTransform>();
-        frameRt.anchorMin = new Vector2(0.5f, 0.5f);
-        frameRt.anchorMax = new Vector2(0.5f, 0.5f);
-        frameRt.pivot = new Vector2(0.5f, 0.5f);
-        frameRt.sizeDelta = new Vector2(380f, 380f);
-        frameRt.anchoredPosition = new Vector2(0f, -16f);
-
-        var frameImg = frameGo.AddComponent<Image>();
-        frameImg.color = new Color(0.02f, 0.02f, 0.02f, 1f);
-
-        var mapImgGo = new GameObject("MapTexture");
-        mapImgGo.transform.SetParent(frameGo.transform, false);
-        var mapImgRt = mapImgGo.AddComponent<RectTransform>();
-        mapImgRt.anchorMin = Vector2.zero;
-        mapImgRt.anchorMax = Vector2.one;
-        mapImgRt.sizeDelta = Vector2.zero;
-
-        _mapImage = mapImgGo.AddComponent<RawImage>();
-        _mapImage.texture = _mapTexture;
-
-        // Crosshair reticle
-        var reticleGo = new GameObject("Reticle");
-        reticleGo.transform.SetParent(frameGo.transform, false);
-        var reticleRt = reticleGo.AddComponent<RectTransform>();
-        reticleRt.anchorMin = new Vector2(0.5f, 0.5f);
-        reticleRt.anchorMax = new Vector2(0.5f, 0.5f);
-        reticleRt.sizeDelta = new Vector2(16f, 16f);
-
-        // Player Heading Arrow
-        var arrowGo = new GameObject("PlayerArrow");
-        arrowGo.transform.SetParent(frameGo.transform, false);
-        _playerArrow = arrowGo.AddComponent<RectTransform>();
-        _playerArrow.anchorMin = new Vector2(0.5f, 0.5f);
-        _playerArrow.anchorMax = new Vector2(0.5f, 0.5f);
-        _playerArrow.pivot = new Vector2(0.5f, 0.5f);
-        _playerArrow.sizeDelta = new Vector2(14f, 14f);
-
-        var arrowText = arrowGo.AddComponent<TextMeshProUGUI>();
-        arrowText.text = "▲";
-        arrowText.fontSize = 18f;
-        arrowText.color = new Color(1.0f, 0.2f, 0.2f, 1f);
-        arrowText.alignment = TextAlignmentOptions.Center;
-
-        // 5. Bottom Status Bar & Legend
-        var footerGo = new GameObject("Footer");
-        footerGo.transform.SetParent(_mapPanel.transform, false);
-        var footerRt = footerGo.AddComponent<RectTransform>();
-        footerRt.anchorMin = new Vector2(0f, 0f);
-        footerRt.anchorMax = new Vector2(1f, 0f);
-        footerRt.pivot = new Vector2(0.5f, 0f);
-        footerRt.sizeDelta = new Vector2(-24f, 32f);
-        footerRt.anchoredPosition = new Vector2(0f, 10f);
-
-        _coordsText = footerGo.AddComponent<TextMeshProUGUI>();
-        _coordsText.fontSize = 11f;
-        _coordsText.color = new Color(0.7f, 0.7f, 0.7f, 1f);
-        _coordsText.text = "POS: 0, 0, 0";
-
-        // Zoom Readout & Controls
-        var zoomGo = new GameObject("ZoomLabel");
-        zoomGo.transform.SetParent(_mapPanel.transform, false);
-        var zoomRt = zoomGo.AddComponent<RectTransform>();
-        zoomRt.anchorMin = new Vector2(1f, 0f);
-        zoomRt.anchorMax = new Vector2(1f, 0f);
-        zoomRt.pivot = new Vector2(1f, 0f);
-        zoomRt.sizeDelta = new Vector2(160f, 32f);
-        zoomRt.anchoredPosition = new Vector2(-14f, 10f);
-
-        _zoomText = zoomGo.AddComponent<TextMeshProUGUI>();
-        _zoomText.fontSize = 11f;
-        _zoomText.alignment = TextAlignmentOptions.Right;
-        _zoomText.color = new Color(0.5f, 0.8f, 1f, 1f);
-        _zoomText.text = $"Radius: {viewRadius}m  [+/-]";
     }
 }

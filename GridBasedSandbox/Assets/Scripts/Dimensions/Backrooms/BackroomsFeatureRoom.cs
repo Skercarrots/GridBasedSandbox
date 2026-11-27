@@ -59,8 +59,11 @@ public class LandmarkBrush
 [CreateAssetMenu(fileName = "Room_Landmark", menuName = "VoxelWorld/Backrooms/Feature Room (Landmark)")]
 public class BackroomsFeatureRoom : ScriptableObject
 {
-    [Header("Identity")]
+    [Header("Identity & Theme")]
     public string roomName = "Landmark";
+
+    [Tooltip("Determines which zone theme can spawn this landmark (prevents standard office rooms appearing inside Poolrooms).")]
+    public BackroomsZoneTheme requiredTheme = BackroomsZoneTheme.Standard;
 
     [Header("Footprint (blocks)")]
     [Tooltip("Bounding box on X. Used for placement only — brushes may paint anywhere.")]
@@ -176,8 +179,9 @@ public class BackroomsFeatureRoom : ScriptableObject
                 case LandmarkLayer.PlenumLayer:
                     yMin = yMax = ceilingY + 1;
                     break;
-                default: // FloorLayer
-                    yMin = yMax = carpetLocalY;
+                default: // FloorLayer (supports negative offset.y & multi-block size.y for recessed 1-2 deep pools)
+                    yMin = carpetLocalY + brush.offset.y;
+                    yMax = yMin + Mathf.Max(1, brush.size.y) - 1;
                     break;
             }
 
@@ -294,7 +298,9 @@ public class BackroomsFeatureRoom : ScriptableObject
                             int bz0 = b.offset.y * 0 + b.offset.z + rz * b.spacing.y;
                             if (lx >= bx0 && lx < bx0 + sx && lz >= bz0 && lz < bz0 + sz)
                             {
-                                bool solid = b.block != null;
+                                bool solid = (_blockIds != null && i < _blockIds.Length)
+                                    ? _blockIds[i] != 0
+                                    : !ReferenceEquals(b.block, null);
                                 isWall = solid;
                                 isFloor = !solid;
                             }

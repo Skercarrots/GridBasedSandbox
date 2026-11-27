@@ -33,6 +33,7 @@ public static class ProceduralTileCatalog
             new BackroomsIndustrialFloorTileGenerator(),
             new BackroomsPoolTileGenerator(),
             new BackroomsPoolFloorTileGenerator(),
+            new BackroomsDrainGrateTileGenerator(),
         };
     }
 
@@ -57,8 +58,9 @@ public static class ProceduralTileCatalog
             (new BackroomsConcreteWallTileGenerator(),     1, 3),
             (new BackroomsIndustrialFloorTileGenerator(),  2, 3),
             // (3, 3) deliberately reserved/skipped!
-            (new BackroomsPoolTileGenerator(),         4, 3),
+            (new BackroomsPoolTileGenerator(),             4, 3),
             (new BackroomsPoolFloorTileGenerator(),        5, 3),
+            (new BackroomsDrainGrateTileGenerator(),       6, 3),
         };
     }
 }

@@ -34,6 +34,15 @@ public struct BackroomsColumnSpec
     /// <summary>Custom block override for this column (0 = use zone wallpaper).</summary>
     public byte customWallBlock;
 
+    /// <summary>Custom floor block override for y=1 when dry (0 = use zone floor/carpet).</summary>
+    public byte customFloorBlock;
+
+    /// <summary>Recessed pool depth below y=1 surface (0 = dry floor at y=1, 1 = 1-deep water, 2 = 2-deep water).</summary>
+    public byte poolDepth;
+
+    /// <summary>If true, extinguishes ceiling lights in this column for dark atmospheric zones.</summary>
+    public bool forceDark;
+
     /// <summary>True if this column is part of an arterial or branch corridor rather than a room interior.</summary>
     public bool isCorridor;
 

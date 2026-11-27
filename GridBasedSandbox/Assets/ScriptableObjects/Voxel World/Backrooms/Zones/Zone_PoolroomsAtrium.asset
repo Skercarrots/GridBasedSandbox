@@ -13,12 +13,14 @@ MonoBehaviour:
   m_Name: Zone_PoolroomsAtrium
   m_EditorClassIdentifier: Assembly-CSharp::BackroomsZoneProfile
   zoneName: Tiled Poolrooms Atrium
+  theme: 1
+  isolateWithDoubleWall: 1
   selectionWeight: 0.9
-  layout: {fileID: 11400000, guid: e1d2c3b4a5f60718293a4b5c6d7e0001, type: 2}
+  layout: {fileID: 11400000, guid: 9506aabfc0c693f4f8be20a6517fcf09, type: 2}
   hallSize: 24
-  hallSizeJitter: 0.1
-  fullWallProbability: 0.25
-  halfWallProbability: 0.15
+  hallSizeJitter: 0
+  fullWallProbability: 0.35
+  halfWallProbability: 0.1
   openingWidthMin: 6
   openingWidthMax: 10
   halfWallHeight: 1
@@ -32,12 +34,13 @@ MonoBehaviour:
   islandLengthMin: 4
   islandLengthMax: 7
   lightSpacing: 5
-  penumbraProbability: 0.02
+  penumbraProbability: 0.25
   penumbraSize: 16
   missingCeilingProbability: 0
   customCarpet: {fileID: 11400000, guid: a5b6c7d8e9f001122334455667788904, type: 2}
   customWallpaper: {fileID: 11400000, guid: a5b6c7d8e9f001122334455667788903, type: 2}
   customCeiling: {fileID: 11400000, guid: a5b6c7d8e9f001122334455667788903, type: 2}
   customLight: {fileID: 0}
+  thresholdFloorBlock: {fileID: 11400000, guid: a5b6c7d8e9f001122334455667788905, type: 2}
   temperatureOffset: -0.55
   humVolumeMultiplier: 0.4

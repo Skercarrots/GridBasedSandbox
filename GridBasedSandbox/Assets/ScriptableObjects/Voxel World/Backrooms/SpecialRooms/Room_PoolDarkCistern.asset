@@ -1,0 +1,80 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: d1e2f3a4b5c6d7e8f9a01b2c3d4e5f02, type: 3}
+  m_Name: Room_PoolDarkCistern
+  m_EditorClassIdentifier: Assembly-CSharp::BackroomsFeatureRoom
+  roomName: Dark Flooded Cistern
+  requiredTheme: 1
+  width: 22
+  length: 22
+  rarityWeight: 1.0
+  carveAccessCorridors: 1
+  accessCorridorLength: 20
+  accessCorridorWidth: 3
+  extraCeilingHeight: 0
+  brushes:
+  - label: Carve Flooded Cistern
+    layer: 0
+    offset: {x: 0, y: 0, z: 0}
+    size: {x: 22, y: 1, z: 22}
+    repeat: {x: 1, y: 1}
+    spacing: {x: 4, y: 4}
+    block: {fileID: 0}
+  - label: Solid Dark Tiled Ceiling
+    layer: 2
+    offset: {x: 0, y: 0, z: 0}
+    size: {x: 22, y: 1, z: 22}
+    repeat: {x: 1, y: 1}
+    spacing: {x: 4, y: 4}
+    block: {fileID: 11400000, guid: a5b6c7d8e9f001122334455667788903, type: 2}
+  - label: Solid Cistern Bed (y=0)
+    layer: 3
+    offset: {x: 1, y: -1, z: 1}
+    size: {x: 20, y: 1, z: 20}
+    repeat: {x: 1, y: 1}
+    spacing: {x: 4, y: 4}
+    block: {fileID: 11400000, guid: a5b6c7d8e9f001122334455667788904, type: 2}
+  - label: Shallow Wading Flood (Depth 1)
+    layer: 3
+    offset: {x: 2, y: 0, z: 2}
+    size: {x: 18, y: 1, z: 18}
+    repeat: {x: 1, y: 1}
+    spacing: {x: 4, y: 4}
+    block: {fileID: 11400000, guid: b88339c5424085349a2f6499cb7d0574, type: 2}
+  - label: Dry Ceramic Refuge Islands
+    layer: 3
+    offset: {x: 4, y: 0, z: 4}
+    size: {x: 3, y: 1, z: 3}
+    repeat: {x: 2, y: 2}
+    spacing: {x: 11, y: 11}
+    block: {fileID: 11400000, guid: a5b6c7d8e9f001122334455667788903, type: 2}
+  - label: Center Stepping Platform
+    layer: 3
+    offset: {x: 9, y: 0, z: 9}
+    size: {x: 4, y: 1, z: 4}
+    repeat: {x: 1, y: 1}
+    spacing: {x: 4, y: 4}
+    block: {fileID: 11400000, guid: a5b6c7d8e9f001122334455667788904, type: 2}
+  - label: Submerged Baffle Columns
+    layer: 0
+    offset: {x: 6, y: 0, z: 10}
+    size: {x: 2, y: 1, z: 2}
+    repeat: {x: 2, y: 1}
+    spacing: {x: 8, y: 4}
+    block: {fileID: 11400000, guid: a5b6c7d8e9f001122334455667788903, type: 2}
+  - label: Lone Corner Emergency Light
+    layer: 2
+    offset: {x: 3, y: 0, z: 3}
+    size: {x: 1, y: 1, z: 1}
+    repeat: {x: 1, y: 1}
+    spacing: {x: 4, y: 4}
+    block: {fileID: 11400000, guid: c0d49bc9f04e45fd92e1bb85605ed270, type: 2}

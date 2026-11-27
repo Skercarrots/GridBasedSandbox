@@ -10,12 +10,24 @@ using UnityEngine;
 //  push the sliders to build cramped offices, endless galleries, pillar forests…
 // ─────────────────────────────────────────────────────────────────────────────
 
+public enum BackroomsZoneTheme
+{
+    Standard = 0,
+    Poolrooms = 1
+}
+
 [CreateAssetMenu(fileName = "Zone_Backrooms", menuName = "VoxelWorld/Backrooms/Zone Profile")]
 public class BackroomsZoneProfile : ScriptableObject
 {
     [Header("Identification")]
     [Tooltip("Friendly display name for the debug HUD / logs.")]
     public string zoneName = "Lobby Halls";
+
+    [Tooltip("Architectural theme used for border isolation and landmark filtering.")]
+    public BackroomsZoneTheme theme = BackroomsZoneTheme.Standard;
+
+    [Tooltip("Encloses this zone behind a 2-layer perimeter wall (outer biome wall + inner zone wall) with drain-grate threshold passages.")]
+    public bool isolateWithDoubleWall = false;
 
     [Tooltip("Relative chance of this zone being picked for a macro sector, compared to the other zones.")]
     [Range(0.1f, 10f)]
@@ -124,6 +136,9 @@ public class BackroomsZoneProfile : ScriptableObject
     [Tooltip("Leave empty to use the generator's fluorescent light block.")]
     public VoxelBlockType customLight;
 
+    [Tooltip("Floor block placed at threshold passages through isolated double-wall borders (e.g. Backrooms Drain Grate).")]
+    public VoxelBlockType thresholdFloorBlock;
+
     [Header("Zone Atmosphere")]
     [Tooltip("Color temperature offset applied smoothly when the player enters this zone (-0.8 cold, +0.8 warm).")]
     [Range(-0.8f, 0.8f)]
@@ -138,6 +153,7 @@ public class BackroomsZoneProfile : ScriptableObject
     [System.NonSerialized] private byte _cachedWallpaperId;
     [System.NonSerialized] private byte _cachedCeilingId;
     [System.NonSerialized] private byte _cachedLightId;
+    [System.NonSerialized] private byte _cachedThresholdFloorId;
     [System.NonSerialized] private bool _idsCached;
 
     /// <summary>Bakes block IDs so Generate() never touches Unity objects off-thread. Main thread only.</summary>
@@ -147,6 +163,7 @@ public class BackroomsZoneProfile : ScriptableObject
         _cachedWallpaperId = customWallpaper != null ? customWallpaper.blockId : defaultWallpaper;
         _cachedCeilingId = customCeiling != null ? customCeiling.blockId : defaultCeiling;
         _cachedLightId = customLight != null ? customLight.blockId : defaultLight;
+        _cachedThresholdFloorId = thresholdFloorBlock != null ? thresholdFloorBlock.blockId : (byte)0;
         _idsCached = true;
     }
 
@@ -154,6 +171,11 @@ public class BackroomsZoneProfile : ScriptableObject
     public byte GetEffectiveWallpaper(byte defaultWallpaper) => _idsCached ? _cachedWallpaperId : (customWallpaper != null ? customWallpaper.blockId : defaultWallpaper);
     public byte GetEffectiveCeiling(byte defaultCeiling) => _idsCached ? _cachedCeilingId : (customCeiling != null ? customCeiling.blockId : defaultCeiling);
     public byte GetEffectiveLight(byte defaultLight) => _idsCached ? _cachedLightId : (customLight != null ? customLight.blockId : defaultLight);
+    public byte GetEffectiveThresholdFloor(byte fallback = 0)
+    {
+        byte id = _idsCached ? _cachedThresholdFloorId : (thresholdFloorBlock != null ? thresholdFloorBlock.blockId : (byte)0);
+        return id != 0 ? id : fallback;
+    }
 
     private void OnValidate()
     {

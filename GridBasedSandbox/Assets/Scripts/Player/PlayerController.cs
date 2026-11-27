@@ -15,6 +15,7 @@
 // ToggleIDE() unlocks the cursor on open, so that path is already covered.
 
 using UnityEngine;
+using UnityEngine.EventSystems;
 
 [RequireComponent(typeof(Rigidbody))]
 [RequireComponent(typeof(CapsuleCollider))]
@@ -43,6 +44,23 @@ public class PlayerController : MonoBehaviour
     [Tooltip("Terminal velocity in units/sec — the fastest the player can ever fall. " +
              "Prevents long drops from feeling like an ever-accelerating slide.")]
     [SerializeField] private float maxFallSpeed = 40f;
+
+    [Header("Water Physics")]
+    [Tooltip("Horizontal speed multiplier while wading/swimming in water.")]
+    [Range(0.3f, 1.0f)]
+    [SerializeField] private float waterMoveSpeedMultiplier = 0.65f;
+
+    [Tooltip("Steady upward velocity while holding Space submerged in water.")]
+    [SerializeField] private float swimUpSpeed = 4.2f;
+
+    [Tooltip("Upward hop velocity when holding/pressing Space at the water surface to step onto pool ledges.")]
+    [SerializeField] private float waterExitJumpSpeed = 6.2f;
+
+    [Tooltip("Reduced downward gravity while submerged in water.")]
+    [SerializeField] private float waterGravity = -6.5f;
+
+    [Tooltip("Maximum sinking speed in water (negative).")]
+    [SerializeField] private float waterMaxSinkSpeed = -2.2f;
 
     // ── Camera ─────────────────────────────────────────────────────────────
 
@@ -131,6 +149,9 @@ public class PlayerController : MonoBehaviour
     private float           _yaw;
     private bool            _isGrounded;
     private bool            _jumpQueued;
+    private bool            _inWater;
+    private bool            _headInWater;
+    private bool            _swimUpHeld;
     private float           _takeoffSpeed;
 
     // ── Setup ──────────────────────────────────────────────────────────────
@@ -210,55 +231,37 @@ public class PlayerController : MonoBehaviour
         if (isFlying)
         {
             _isGrounded = false;
+            _inWater = false;
+            _headInWater = false;
         }
         else
         {
+            HandleWaterCheck();
             HandleGroundCheck();
-        }
-
-        // Check for Dev Menu hotkey (F1 or F4)
-        if (Input.GetKeyDown(KeyCode.F1) || Input.GetKeyDown(KeyCode.F4))
-        {
-            if (DevMenuController.Instance != null)
-            {
-                DevMenuController.Instance.ToggleMenu();
-            }
-            else
-            {
-                var existing = FindFirstObjectByType<DevMenuController>();
-                if (existing != null)
-                {
-                    existing.ToggleMenu();
-                }
-                else
-                {
-                    var go = new GameObject("DevMenuController");
-                    var dev = go.AddComponent<DevMenuController>();
-                    dev.SetMenuOpen(true);
-                }
-            }
         }
 
         // Suppress gameplay input while IDE or Dev Menu is open
         if (GameState.IsAnyUIOpen) return;
 
-        // Double-tap Space detection for quick flight toggle
+        // Double-tap Space detection for quick flight toggle (disabled while entering from water so swim Space presses don't trigger flight)
         if (Input.GetKeyDown(KeyCode.Space))
         {
-            if (Time.time - _lastSpacePressTime < DoubleTapTimeThreshold)
+            if ((!_inWater || isFlying) && Time.time - _lastSpacePressTime < DoubleTapTimeThreshold)
             {
                 SetFlying(!isFlying);
                 _lastSpacePressTime = -1f;
             }
-            else
+            else if (!_inWater || isFlying)
             {
                 _lastSpacePressTime = Time.time;
             }
         }
 
+        _swimUpHeld = !isFlying && _inWater && Input.GetKey(KeyCode.Space);
+
         if (!isFlying)
         {
-            if (Input.GetButtonDown("Jump") && _isGrounded)
+            if (Input.GetButtonDown("Jump") && _isGrounded && !_inWater)
                 _jumpQueued = true;
         }
 
@@ -344,6 +347,40 @@ public class PlayerController : MonoBehaviour
         );
     }
 
+    private void HandleWaterCheck()
+    {
+        var wm = VoxelWorldManager.Instance;
+        if (wm == null || wm.Settings == null || wm.Settings.blockRegistry == null)
+        {
+            _inWater = false;
+            _headInWater = false;
+            return;
+        }
+
+        int wx = Mathf.FloorToInt(transform.position.x);
+        int wz = Mathf.FloorToInt(transform.position.z);
+        float y = transform.position.y;
+
+        bool feet = IsWaterVoxel(wm, wx, Mathf.FloorToInt(y + 0.15f), wz);
+        bool waist = IsWaterVoxel(wm, wx, Mathf.FloorToInt(y + 0.85f), wz);
+        bool head = IsWaterVoxel(wm, wx, Mathf.FloorToInt(y + 1.50f), wz);
+
+        bool nowInWater = feet || waist || head;
+        if (nowInWater && !_inWater && _rb.linearVelocity.y < -3f)
+            _rb.linearVelocity = new Vector3(_rb.linearVelocity.x, _rb.linearVelocity.y * 0.45f, _rb.linearVelocity.z);
+
+        _inWater = nowInWater;
+        _headInWater = head;
+    }
+
+    private static bool IsWaterVoxel(VoxelWorldManager wm, int wx, int wy, int wz)
+    {
+        byte id = wm.GetBlockAt(wx, wy, wz);
+        if (id == 0) return false;
+        var def = wm.Settings.blockRegistry.GetBlock(id);
+        return def != null && def.isTransparent && !def.isSolid;
+    }
+
     // ── Movement ───────────────────────────────────────────────────────────
 
     private void HandleMovement()
@@ -362,6 +399,7 @@ public class PlayerController : MonoBehaviour
         float v = Input.GetAxisRaw("Vertical");
         bool sprinting = Input.GetKey(KeyCode.LeftShift) && v > 0f;
         float speed = sprinting ? sprintSpeed : walkSpeed;
+        if (_inWater) speed *= waterMoveSpeedMultiplier;
 
         Quaternion yawRotation = Quaternion.Euler(0f, _yaw, 0f);
         Vector3 forward = yawRotation * Vector3.forward;
@@ -370,7 +408,15 @@ public class PlayerController : MonoBehaviour
         if (inputDir.sqrMagnitude > 1f) inputDir.Normalize();
         Vector3 targetVelocity = inputDir * speed;
 
-        if (_isGrounded)
+        if (_inWater)
+        {
+            // Heavy Outlast-style wading / swimming control with smooth water drag
+            Vector3 currentH = new Vector3(_rb.linearVelocity.x, 0f, _rb.linearVelocity.z);
+            Vector3 nextH = Vector3.Lerp(currentH, targetVelocity, Mathf.Clamp01(10f * Time.fixedDeltaTime));
+            _rb.linearVelocity = new Vector3(nextH.x, _rb.linearVelocity.y, nextH.z);
+            _takeoffSpeed = speed;
+        }
+        else if (_isGrounded)
         {
             _rb.linearVelocity = new Vector3(
                 targetVelocity.x,
@@ -406,6 +452,28 @@ public class PlayerController : MonoBehaviour
 
     private void HandleGravity()
     {
+        if (_inWater)
+        {
+            if (_swimUpHeld)
+            {
+                // If near the water surface (head above water) or standing on a shallow ledge, give a clean exit hop boost
+                float targetY = (!_headInWater) ? waterExitJumpSpeed : swimUpSpeed;
+                float nextY = Mathf.MoveTowards(_rb.linearVelocity.y, targetY, 32f * Time.fixedDeltaTime);
+                _rb.linearVelocity = new Vector3(_rb.linearVelocity.x, nextY, _rb.linearVelocity.z);
+            }
+            else if (_isGrounded && _rb.linearVelocity.y <= 0f)
+            {
+                _rb.linearVelocity = new Vector3(_rb.linearVelocity.x, -0.5f, _rb.linearVelocity.z);
+            }
+            else
+            {
+                _rb.AddForce(Vector3.up * waterGravity, ForceMode.Acceleration);
+                if (_rb.linearVelocity.y < waterMaxSinkSpeed)
+                    _rb.linearVelocity = new Vector3(_rb.linearVelocity.x, waterMaxSinkSpeed, _rb.linearVelocity.z);
+            }
+            return;
+        }
+
         if (_isGrounded && _rb.linearVelocity.y <= 0f)
         {
             _rb.linearVelocity = new Vector3(_rb.linearVelocity.x, -2f, _rb.linearVelocity.z);
@@ -427,14 +495,15 @@ public class PlayerController : MonoBehaviour
 
     private void HandleCursorToggle()
     {
-        // NOTE: Escape-to-unlock is intentionally NOT handled here while the IDE
-        // is open — InGameIDEController.Update() takes over Escape in that state
-        // and uses it to close the IDE instead.
-        if (Input.GetKeyDown(KeyCode.Escape))
+        // Skip Escape unlock on the exact frame UIManager consumed Escape to close a window
+        if (Input.GetKeyDown(KeyCode.Escape) && UIManager.LastEscapeConsumedFrame != Time.frameCount)
             UnlockCursor();
 
-        if (Input.GetMouseButtonDown(0) && Cursor.lockState == CursorLockMode.None)
-            LockCursor();
+        if (Input.GetMouseButtonDown(0) && Cursor.lockState == CursorLockMode.None && !GameState.IsAnyUIOpen)
+        {
+            if (EventSystem.current == null || !EventSystem.current.IsPointerOverGameObject())
+                LockCursor();
+        }
     }
 
     // ── Velocity & Teleport ────────────────────────────────────────────────
