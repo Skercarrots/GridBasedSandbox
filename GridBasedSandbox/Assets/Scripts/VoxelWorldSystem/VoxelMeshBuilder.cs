@@ -1,37 +1,179 @@
+using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Runtime.CompilerServices;
 using UnityEngine;
+using UnityEngine.Rendering;
 
 // ─────────────────────────────────────────────────────────────────────────────
-//  VoxelMeshBuilder  — Pure static class that converts a VoxelChunkData into
-//  Unity mesh data using greedy face-culling.
+//  ChunkNeighborhood3x3 — Allocation-free struct holding direct references to
+//  a chunk and its 8 horizontal neighbors. Enables O(1), 100% thread-safe
+//  cross-chunk sampling on worker threads with zero Dictionary access.
+// ─────────────────────────────────────────────────────────────────────────────
+
+public readonly struct ChunkNeighborhood3x3
+{
+    public readonly VoxelChunkData NW, N, NE;
+    public readonly VoxelChunkData W,  C, E;
+    public readonly VoxelChunkData SW, S, SE;
+
+    public ChunkNeighborhood3x3(
+        VoxelChunkData nw, VoxelChunkData n, VoxelChunkData ne,
+        VoxelChunkData w,  VoxelChunkData c, VoxelChunkData e,
+        VoxelChunkData sw, VoxelChunkData s, VoxelChunkData se)
+    {
+        NW = nw; N = n; NE = ne;
+        W  = w;  C = c; E  = e;
+        SW = sw; S = s; SE = se;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public byte Sample(int lx, int ly, int lz, int w, int h)
+    {
+        if ((uint)ly >= (uint)h) return 0;
+
+        // Fast interior path (~85%+ of lookups)
+        if ((uint)lx < (uint)w && (uint)lz < (uint)w)
+            return C.GetBlockUnchecked(lx, ly, lz);
+
+        int ox = 0;
+        if (lx < 0) { ox = -1; lx += w; }
+        else if (lx >= w) { ox = 1; lx -= w; }
+
+        int oz = 0;
+        if (lz < 0) { oz = -1; lz += w; }
+        else if (lz >= w) { oz = 1; lz -= w; }
+
+        if ((uint)lx >= (uint)w || (uint)lz >= (uint)w)
+            return 0;
+
+        VoxelChunkData target = GetNeighbor(ox, oz);
+        return target != null ? target.GetBlockUnchecked(lx, ly, lz) : (byte)0;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private VoxelChunkData GetNeighbor(int ox, int oz)
+    {
+        if (oz < 0)
+            return ox < 0 ? SW : (ox > 0 ? SE : S);
+        if (oz > 0)
+            return ox < 0 ? NW : (ox > 0 ? NE : N);
+        return ox < 0 ? W : (ox > 0 ? E : C);
+    }
+
+    public bool AnyHasLightEmitters(VoxelBlockRegistry registry)
+    {
+        if (C != null && C.HasLightEmitters(registry)) return true;
+        if (N != null && N.HasLightEmitters(registry)) return true;
+        if (S != null && S.HasLightEmitters(registry)) return true;
+        if (E != null && E.HasLightEmitters(registry)) return true;
+        if (W != null && W.HasLightEmitters(registry)) return true;
+        if (NE != null && NE.HasLightEmitters(registry)) return true;
+        if (NW != null && NW.HasLightEmitters(registry)) return true;
+        if (SE != null && SE.HasLightEmitters(registry)) return true;
+        if (SW != null && SW.HasLightEmitters(registry)) return true;
+        return false;
+    }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+//  MeshBuilderBuffers & Pool — Reusable geometry + lighting scratch buffers
+//  eliminating repeated List<T> resizing and byte[] GC churn per chunk build.
+// ─────────────────────────────────────────────────────────────────────────────
+
+public sealed class MeshBuilderBuffers
+{
+    public readonly List<Vector3> Vertices       = new(8192);
+    public readonly List<Vector3> Normals        = new(8192);
+    public readonly List<int>     SolidTriangles = new(12288);
+    public readonly List<int>     WaterTriangles = new(1024);
+    public readonly List<Vector2> UVs            = new(8192);
+    public readonly List<Vector4> LightUVs       = new(8192);
+    public readonly List<Color>   Colors         = new(8192);
+    public readonly List<Vector3> ColVertices    = new(4096);
+    public readonly List<int>     ColTriangles   = new(6144);
+
+    // Reusable block-light BFS scratch arrays (grown on demand)
+    public byte[] LightSolid;
+    public byte[] LightR;
+    public byte[] LightG;
+    public byte[] LightB;
+    public bool[] LightInQueue;
+    public readonly Queue<int> LightQueue = new(256);
+
+    public void ClearGeometry()
+    {
+        Vertices.Clear();
+        Normals.Clear();
+        SolidTriangles.Clear();
+        WaterTriangles.Clear();
+        UVs.Clear();
+        LightUVs.Clear();
+        Colors.Clear();
+        ColVertices.Clear();
+        ColTriangles.Clear();
+    }
+
+    public void EnsureLightCapacity(int total)
+    {
+        if (LightSolid == null || LightSolid.Length < total)
+        {
+            LightSolid   = new byte[total];
+            LightR       = new byte[total];
+            LightG       = new byte[total];
+            LightB       = new byte[total];
+            LightInQueue = new bool[total];
+        }
+        else
+        {
+            Array.Clear(LightSolid, 0, total);
+            Array.Clear(LightR, 0, total);
+            Array.Clear(LightG, 0, total);
+            Array.Clear(LightB, 0, total);
+            Array.Clear(LightInQueue, 0, total);
+        }
+        LightQueue.Clear();
+    }
+}
+
+public static class MeshBuilderBufferPool
+{
+    private const int MAX_POOLED = 24;
+    private static readonly ConcurrentBag<MeshBuilderBuffers> _pool = new();
+
+    public static MeshBuilderBuffers Rent()
+    {
+        if (_pool.TryTake(out var buf))
+        {
+            buf.ClearGeometry();
+            return buf;
+        }
+        return new MeshBuilderBuffers();
+    }
+
+    public static void Return(MeshBuilderBuffers buf)
+    {
+        if (buf == null) return;
+        if (_pool.Count < MAX_POOLED)
+        {
+            buf.ClearGeometry();
+            _pool.Add(buf);
+        }
+    }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+//  VoxelMeshBuilder — Thread-safe voxel mesh builder.
 //
-//  HOW FACE CULLING WORKS
-//  For every solid block, we check each of its 6 neighbours:
-//    • If the neighbour is Air (or transparent), we emit that face.
-//    • If the neighbour is solid and opaque, we skip the face.
-//  This is exactly what Minecraft does — the result is that interior block
-//  faces are never drawn, which massively reduces vertex and triangle counts.
-//
-//  CHANGED FROM THE ORIGINAL
-//  The block loop now walks section-by-section (see VoxelChunkData) and skips
-//  any section flagged as fully air. On a tall world this is most of the sky
-//  above the terrain and most of unlit deep stone with no nearby caves — this
-//  is a straight iteration-count win with no change to the resulting mesh.
-//
-//  CROSS-CHUNK NEIGHBOUR LOOKUP
-//  The builder accepts a IChunkNeighbourSampler so it can ask "what block is
-//  at local x=-1?" and get the answer from the adjacent loaded chunk.
-//  If the neighbour chunk isn't loaded yet, the sampler returns 0 (Air),
-//  which means border faces are emitted — conservative but always correct.
-//
-//  ATLAS UV MAPPING
-//  Each face maps to a tile in the atlas texture using the block's GetTileForFace().
-//  UV coordinates are computed from tile (col, row) + pixel-perfect inset to
-//  avoid bleeding between tiles.
-//
-//  OUTPUT
-//  Returns a MeshData struct (plain arrays) — no Unity API calls needed.
-//  Call ApplyToMesh() on the main thread to push it onto a Mesh object.
+//  PHASE 0 OPTIMIZATIONS
+//  • Zero-allocation pooled MeshBuilderBuffers across worker threads.
+//  • Flat 1D Y-contiguous raw block access + O(1) 256-entry BlockRenderMeta table.
+//  • O(1) cached HasLightEmitters check eliminates Overworld full-column emissive scan.
+//  • Precomputed 6×4 AO tangent/corner lookup tables (zero per-vertex branching).
+//  • Explicit face normals + tight AABB bounds (eliminates main-thread
+//    Mesh.RecalculateNormals() and Mesh.RecalculateBounds()).
+//  • Optional buildCollider flag skips collider geometry for distant chunks.
+//  • Automatic UInt32 index format when vertex count exceeds 65,000.
 // ─────────────────────────────────────────────────────────────────────────────
 
 public static class VoxelMeshBuilder
@@ -45,9 +187,13 @@ public static class VoxelMeshBuilder
         new Vector3Int(-1, 0, 0), Vector3Int.right
     };
 
-    // Four vertices per face in local block space, counter-clockwise when
-    // viewed from outside (Unity's left-hand coordinate system).
-    // Each row is one face; each pair is a vertex offset from block origin.
+    private static readonly Vector3[] FaceNormalsVec3 =
+    {
+        Vector3.up,      Vector3.down,
+        Vector3.forward, Vector3.back,
+        Vector3.left,    Vector3.right
+    };
+
     private static readonly Vector3[,] FaceVertices =
     {
         // Top (+Y)
@@ -64,8 +210,6 @@ public static class VoxelMeshBuilder
         { new(1,0,1), new(1,0,0), new(1,1,0), new(1,1,1) },
     };
 
-    // UV corner assignment per face, matching each face's actual vertex winding
-    // in FaceVertices (0,0)=bottom-left … (1,1)=top-right of the tile.
     private static readonly Vector2[,] FaceUVCorners =
     {
         // Top
@@ -82,288 +226,405 @@ public static class VoxelMeshBuilder
         { new(1,0), new(0,0), new(0,1), new(1,1) },
     };
 
-    // Triangle indices for two triangles forming one quad (relative to quad base)
-    private static readonly int[] QuadTriangles = { 0, 1, 2, 0, 2, 3 };
+    // Precomputed AO side1 / side2 / corner offsets for all 6 faces × 4 vertices
+    private static readonly Vector3Int[] AoS1 = new Vector3Int[24];
+    private static readonly Vector3Int[] AoS2 = new Vector3Int[24];
+    private static readonly Vector3Int[] AoC  = new Vector3Int[24];
 
-    // ── Inset to avoid atlas bleeding (in normalised UV units per tile) ───────
     private const float UV_INSET = 0.001f;
 
-    // ── Directional face shading multipliers (Top, Bottom, Front, Back, Left, Right)
     private static readonly float[] FaceShades = { 1.00f, 0.84f, 0.88f, 0.86f, 0.78f, 0.80f };
+    private static readonly float[] AoCurve    = { 0.50f, 0.67f, 0.84f, 1.00f };
 
-    // ── Minecraft-style vertex AO multipliers (0=deep corner, 3=open face)
-    private static readonly float[] AoCurve = { 0.50f, 0.67f, 0.84f, 1.00f };
+    private static readonly int[] CardinalDX = { 1, -1, 0,  0, 0,  0 };
+    private static readonly int[] CardinalDY = { 0,  0, 1, -1, 0,  0 };
+    private static readonly int[] CardinalDZ = { 0,  0, 0,  0, 1, -1 };
 
-    private static readonly Vector3Int[] CardinalDirs =
+    static VoxelMeshBuilder()
     {
-        new(1, 0, 0), new(-1, 0, 0),
-        new(0, 1, 0), new(0, -1, 0),
-        new(0, 0, 1), new(0, 0, -1)
-    };
+        for (int face = 0; face < 6; face++)
+        {
+            Vector3Int dir = FaceNormals[face];
+            for (int v = 0; v < 4; v++)
+            {
+                Vector3 vo = FaceVertices[face, v];
+                int tx = dir.x == 0 ? (vo.x > 0.5f ? 1 : -1) : 0;
+                int ty = dir.y == 0 ? (vo.y > 0.5f ? 1 : -1) : 0;
+                int tz = dir.z == 0 ? (vo.z > 0.5f ? 1 : -1) : 0;
+
+                Vector3Int s1, s2;
+                if (dir.x != 0)
+                {
+                    s1 = new Vector3Int(0, ty, 0);
+                    s2 = new Vector3Int(0, 0, tz);
+                }
+                else if (dir.y != 0)
+                {
+                    s1 = new Vector3Int(tx, 0, 0);
+                    s2 = new Vector3Int(0, 0, tz);
+                }
+                else
+                {
+                    s1 = new Vector3Int(tx, 0, 0);
+                    s2 = new Vector3Int(0, ty, 0);
+                }
+
+                int idx = face * 4 + v;
+                AoS1[idx] = s1;
+                AoS2[idx] = s2;
+                AoC[idx]  = s1 + s2;
+            }
+        }
+    }
 
     // ─────────────────────────────────────────────────────────────────────────
-    //  Public entry point
+    //  High-Performance Off-Thread Entry Point (Zero Dictionary / Pooled Buffers)
     // ─────────────────────────────────────────────────────────────────────────
 
-    /// <summary>
-    /// Builds mesh data for <paramref name="chunk"/>.
-    /// Safe to call on a background thread — no Unity API calls are made.
-    /// </summary>
+    public static MeshData BuildFast(
+        VoxelChunkData           chunk,
+        in ChunkNeighborhood3x3  neighbors,
+        VoxelWorldSettings       settings,
+        bool                     buildCollider,
+        MeshBuilderBuffers       buffers)
+    {
+        return BuildInternal(chunk, in neighbors, null, settings, buildCollider, buffers);
+    }
+
+    // ─────────────────────────────────────────────────────────────────────────
+    //  Backward-Compatible Entry Point (Legacy / Editor Callers)
+    // ─────────────────────────────────────────────────────────────────────────
+
     public static MeshData Build(
         VoxelChunkData         chunk,
         VoxelWorldSettings     settings,
         IChunkNeighbourSampler sampler)
     {
-        var registry = settings.blockRegistry;
-        float tileSize = settings.TileUVSize;
-        int atlasSize = Mathf.Max(1, settings.atlasSize);
+        var neighbors = new ChunkNeighborhood3x3(null, null, null, null, chunk, null, null, null, null);
+        var buffers   = new MeshBuilderBuffers();
+        return BuildInternal(chunk, in neighbors, sampler, settings, buildCollider: true, buffers);
+    }
 
-        var vertices       = new List<Vector3>();
-        var solidTriangles = new List<int>();
-        var waterTriangles = new List<int>();
-        var uvs            = new List<Vector2>();
-        var lightUVs       = new List<Vector4>();
-        var colors         = new List<Color>();
+    private static MeshData BuildInternal(
+        VoxelChunkData           chunk,
+        in ChunkNeighborhood3x3  neighbors,
+        IChunkNeighbourSampler   legacySampler,
+        VoxelWorldSettings       settings,
+        bool                     buildCollider,
+        MeshBuilderBuffers       buffers)
+    {
+        VoxelBlockRegistry registry  = settings.blockRegistry;
+        bool[]             solidTbl  = registry.SolidTable;
+        BlockRenderMeta[]  metaTbl   = registry.FastMetaTable;
+        float              tileSize  = settings.TileUVSize;
+        int                atlasSize = settings.atlasSize > 1 ? settings.atlasSize : 1;
+        float              waterH    = settings.waterHeight;
+        bool               debugOres = settings.debugOresOnly;
+        byte[]             debugIds  = debugOres ? settings.debugOreBlockIds : null;
 
-        var colVertices  = new List<Vector3>();
-        var colTriangles = new List<int>();
+        int w = chunk.Width;
+        int h = chunk.Height;
+        int sectionCount = chunk.SectionCount;
+        byte[] blocks = chunk.RawBlocks;
+
+        var vertices       = buffers.Vertices;
+        var normals        = buffers.Normals;
+        var solidTriangles = buffers.SolidTriangles;
+        var waterTriangles = buffers.WaterTriangles;
+        var uvs            = buffers.UVs;
+        var lightUVs       = buffers.LightUVs;
+        var colors         = buffers.Colors;
+        var colVertices    = buffers.ColVertices;
+        var colTriangles   = buffers.ColTriangles;
 
         bool hasBlockLight = ComputeBlockLightVolume(
-            chunk, settings, sampler, registry,
-            out byte[] lightR, out byte[] lightG, out byte[] lightB, out int lightPad);
+            chunk, in neighbors, legacySampler, settings, registry, solidTbl, metaTbl, buffers,
+            out int lightPad);
 
-        int lightVolX = chunk.Width + lightPad * 2;
-        int lightVolZ = chunk.Width + lightPad * 2;
-        int lightVolH = chunk.Height;
+        byte[] lightR = hasBlockLight ? buffers.LightR : null;
+        byte[] lightG = hasBlockLight ? buffers.LightG : null;
+        byte[] lightB = hasBlockLight ? buffers.LightB : null;
+        int lightVolX = w + lightPad * 2;
+        int lightVolZ = w + lightPad * 2;
 
-        int[] vAO = new int[4];
+        // Track tight AABB of emitted vertices
+        float minX = float.MaxValue, minY = float.MaxValue, minZ = float.MaxValue;
+        float maxX = float.MinValue, maxY = float.MinValue, maxZ = float.MinValue;
 
-        for (int lx = 0; lx < chunk.Width; lx++)
-        for (int lz = 0; lz < chunk.Width; lz++)
+        int ao0 = 3, ao1 = 3, ao2 = 3, ao3 = 3;
+        bool useNeighbors = legacySampler == null;
+
+        for (int lx = 0; lx < w; lx++)
         {
-            for (int section = 0; section < chunk.SectionCount; section++)
+            for (int lz = 0; lz < w; lz++)
             {
-                if (!chunk.SectionHasBlocks(section)) continue;
+                int colBase = (lx * w + lz) * h;
 
-                int lyStart = section * VoxelChunkData.SECTION_HEIGHT;
-                int lyEnd   = Mathf.Min(lyStart + VoxelChunkData.SECTION_HEIGHT, chunk.Height);
-
-                for (int ly = lyStart; ly < lyEnd; ly++)
+                for (int section = 0; section < sectionCount; section++)
                 {
-                    byte id = chunk.GetBlock(lx, ly, lz);
-                    if (id == 0) continue;   // air — skip
+                    if (!chunk.SectionHasBlocks(section)) continue;
 
-                    // Debug: ore-only mode — skip non-ore blocks for visualization
-                    if (settings.debugOresOnly)
+                    int lyStart = section * VoxelChunkData.SECTION_HEIGHT;
+                    int lyEnd   = lyStart + VoxelChunkData.SECTION_HEIGHT;
+                    if (lyEnd > h) lyEnd = h;
+
+                    for (int ly = lyStart; ly < lyEnd; ly++)
                     {
-                        bool isOre = false;
-                        if (settings.debugOreBlockIds != null && settings.debugOreBlockIds.Length > 0)
+                        byte id = blocks[colBase + ly];
+                        if (id == 0) continue;
+
+                        if (debugOres)
                         {
-                            for (int oi = 0; oi < settings.debugOreBlockIds.Length; oi++)
-                                if (id == settings.debugOreBlockIds[oi]) { isOre = true; break; }
-                        }
-                        else { isOre = id >= 11; }
-                        if (!isOre) continue;
-                    }
-
-                    VoxelBlockType blockDef = registry.GetBlock(id);
-                    if (blockDef == null) continue;
-
-                    bool isWater = blockDef.isTransparent;
-                    bool isEmissive = blockDef.isEmissive;
-
-                    var blockOrigin = new Vector3(lx, ly, lz);
-                    Color vertColor = blockDef.IsPlaceholder
-                        ? blockDef.ResolvedPlaceholderColor
-                        : Color.white;
-
-                    // Water surface height (Minecraft-style, default 0.875 = 14/16 blocks tall)
-                    float waterHeight = settings != null ? settings.waterHeight : 0.875f;
-                    bool isWaterSurface = false;
-                    if (isWater)
-                    {
-                        byte aboveId = SampleNeighbour(chunk, sampler, lx, ly + 1, lz, settings);
-                        isWaterSurface = (aboveId != id);
-                    }
-
-                    for (int face = 0; face < 6; face++)
-                    {
-                        Vector3Int dir = FaceNormals[face];
-                        int nx = lx + dir.x;
-                        int ny = ly + dir.y;
-                        int nz = lz + dir.z;
-
-                        byte neighbourId = SampleNeighbour(chunk, sampler, nx, ny, nz, settings);
-
-                        // Solid opaque neighbour culls the face
-                        if (registry.IsSolid(neighbourId)) continue;
-
-                        // Transparent / fluid block culls faces against the same block (e.g. water against water)
-                        if (isWater && neighbourId == id) continue;
-
-                        int baseVertex = vertices.Count;
-                        float faceShade = FaceShades[face];
-
-                        for (int v = 0; v < 4; v++)
-                        {
-                            Vector3 vertOffset = FaceVertices[face, v];
-                            Vector3 posOffset = vertOffset;
-                            // Lower the water surface if this is the topmost block of the water body
-                            if (isWater && isWaterSurface && posOffset.y > 0.5f)
+                            bool isOre = false;
+                            if (debugIds != null && debugIds.Length > 0)
                             {
-                                posOffset.y = waterHeight;
+                                for (int oi = 0; oi < debugIds.Length; oi++)
+                                    if (id == debugIds[oi]) { isOre = true; break; }
                             }
-
-                            vertices.Add(blockOrigin + posOffset);
-                            colors.Add(vertColor);
-
-                            if (isEmissive)
-                            {
-                                vAO[v] = 3;
-                                lightUVs.Add(new Vector4(1f, 1f, 1f, 2.0f));
-                                continue;
-                            }
-
-                            // Tangent signs on the two axes perpendicular to FaceNormals[face]
-                            int tx = dir.x == 0 ? (vertOffset.x > 0.5f ? 1 : -1) : 0;
-                            int ty = dir.y == 0 ? (vertOffset.y > 0.5f ? 1 : -1) : 0;
-                            int tz = dir.z == 0 ? (vertOffset.z > 0.5f ? 1 : -1) : 0;
-
-                            Vector3Int s1Off, s2Off;
-                            if (dir.x != 0)
-                            {
-                                s1Off = new Vector3Int(0, ty, 0);
-                                s2Off = new Vector3Int(0, 0, tz);
-                            }
-                            else if (dir.y != 0)
-                            {
-                                s1Off = new Vector3Int(tx, 0, 0);
-                                s2Off = new Vector3Int(0, 0, tz);
-                            }
-                            else
-                            {
-                                s1Off = new Vector3Int(tx, 0, 0);
-                                s2Off = new Vector3Int(0, ty, 0);
-                            }
-                            Vector3Int cOff = s1Off + s2Off;
-
-                            byte s1Id = SampleNeighbour(chunk, sampler, nx + s1Off.x, ny + s1Off.y, nz + s1Off.z, settings);
-                            byte s2Id = SampleNeighbour(chunk, sampler, nx + s2Off.x, ny + s2Off.y, nz + s2Off.z, settings);
-                            byte cId  = SampleNeighbour(chunk, sampler, nx + cOff.x,  ny + cOff.y,  nz + cOff.z,  settings);
-
-                            bool s1Solid = registry.IsSolid(s1Id);
-                            bool s2Solid = registry.IsSolid(s2Id);
-                            bool cSolid  = registry.IsSolid(cId);
-
-                            float shade = faceShade;
-                            if (!isWater)
-                            {
-                                int ao = (s1Solid && s2Solid) ? 0 : (3 - ((s1Solid ? 1 : 0) + (s2Solid ? 1 : 0) + (cSolid ? 1 : 0)));
-                                vAO[v] = ao;
-                                shade *= AoCurve[ao];
-                            }
-                            else
-                            {
-                                vAO[v] = 3;
-                            }
-
-                            if (hasBlockLight)
-                            {
-                                SampleSmoothedLight(
-                                    nx, ny, nz,
-                                    s1Off, s2Off, cOff,
-                                    s1Solid, s2Solid, cSolid,
-                                    lightPad, lightVolX, lightVolH, lightVolZ,
-                                    lightR, lightG, lightB,
-                                    out float lr, out float lg, out float lb);
-                                lightUVs.Add(new Vector4(lr, lg, lb, shade));
-                            }
-                            else
-                            {
-                                lightUVs.Add(new Vector4(0f, 0f, 0f, shade));
-                            }
+                            else { isOre = id >= 11; }
+                            if (!isOre) continue;
                         }
 
+                        ref readonly BlockRenderMeta meta = ref metaTbl[id];
+                        if (!meta.Exists) continue;
+
+                        bool isWater    = meta.IsTransparent;
+                        bool isEmissive = meta.IsEmissive;
+                        bool isSolidBlk = meta.IsSolid;
+
+                        bool isWaterSurface = false;
                         if (isWater)
                         {
-                            foreach (int t in QuadTriangles)
-                                waterTriangles.Add(baseVertex + t);
-                        }
-                        else if (!isEmissive && (vAO[0] + vAO[2] < vAO[1] + vAO[3]))
-                        {
-                            // Flip quad diagonal to eliminate AO interpolation artifacts across corners
-                            solidTriangles.Add(baseVertex + 1);
-                            solidTriangles.Add(baseVertex + 2);
-                            solidTriangles.Add(baseVertex + 3);
-                            solidTriangles.Add(baseVertex + 1);
-                            solidTriangles.Add(baseVertex + 3);
-                            solidTriangles.Add(baseVertex + 0);
-                        }
-                        else
-                        {
-                            foreach (int t in QuadTriangles)
-                                solidTriangles.Add(baseVertex + t);
+                            byte aboveId = (ly + 1 < h) ? blocks[colBase + ly + 1] : (byte)0;
+                            isWaterSurface = (aboveId != id);
                         }
 
-                        Vector2Int tile = blockDef.GetTileForFace(face, atlasSize);
-                        float uMin = tile.x       * tileSize + UV_INSET;
-                        float uMax = (tile.x + 1) * tileSize - UV_INSET;
-                        float vMax = 1f - tile.y       * tileSize - UV_INSET;
-                        float vMin = 1f - (tile.y + 1) * tileSize + UV_INSET;
+                        bool emittedAnyFace = false;
+                        Color vertColor = meta.VertexColor;
+                        var blockOrigin = new Vector3(lx, ly, lz);
 
-                        for (int v = 0; v < 4; v++)
+                        for (int face = 0; face < 6; face++)
                         {
-                            Vector2 corner = FaceUVCorners[face, v];
-                            float u = Mathf.Lerp(uMin, uMax, corner.x);
+                            Vector3Int dir = FaceNormals[face];
+                            int nx = lx + dir.x;
+                            int ny = ly + dir.y;
+                            int nz = lz + dir.z;
 
-                            // For side water faces, crop the top UV proportionally to avoid stretching
-                            float cornerY = corner.y;
-                            if (isWater && isWaterSurface && face >= 2 && cornerY > 0.5f)
+                            byte neighbourId = useNeighbors
+                                ? neighbors.Sample(nx, ny, nz, w, h)
+                                : SampleLegacy(chunk, legacySampler, nx, ny, nz, settings);
+
+                            // Solid opaque neighbour culls the face
+                            if (solidTbl[neighbourId]) continue;
+
+                            // Transparent / fluid block culls faces against identical fluid
+                            if (isWater && neighbourId == id) continue;
+
+                            emittedAnyFace = true;
+                            int baseVertex = vertices.Count;
+                            float faceShade = FaceShades[face];
+                            Vector3 faceNormal = FaceNormalsVec3[face];
+                            int aoTableBase = face * 4;
+
+                            for (int v = 0; v < 4; v++)
                             {
-                                cornerY = waterHeight;
+                                Vector3 vertOffset = FaceVertices[face, v];
+                                Vector3 posOffset = vertOffset;
+                                if (isWater && isWaterSurface && posOffset.y > 0.5f)
+                                    posOffset.y = waterH;
+
+                                vertices.Add(blockOrigin + posOffset);
+                                normals.Add(faceNormal);
+                                colors.Add(vertColor);
+
+                                if (isEmissive)
+                                {
+                                    SetCornerAO(v, 3, ref ao0, ref ao1, ref ao2, ref ao3);
+                                    lightUVs.Add(new Vector4(1f, 1f, 1f, 2.0f));
+                                    continue;
+                                }
+
+                                int aoIdx = aoTableBase + v;
+                                Vector3Int s1Off = AoS1[aoIdx];
+                                Vector3Int s2Off = AoS2[aoIdx];
+                                Vector3Int cOff  = AoC[aoIdx];
+
+                                byte s1Id, s2Id, cId;
+                                if (useNeighbors)
+                                {
+                                    s1Id = neighbors.Sample(nx + s1Off.x, ny + s1Off.y, nz + s1Off.z, w, h);
+                                    s2Id = neighbors.Sample(nx + s2Off.x, ny + s2Off.y, nz + s2Off.z, w, h);
+                                    cId  = neighbors.Sample(nx + cOff.x,  ny + cOff.y,  nz + cOff.z,  w, h);
+                                }
+                                else
+                                {
+                                    s1Id = SampleLegacy(chunk, legacySampler, nx + s1Off.x, ny + s1Off.y, nz + s1Off.z, settings);
+                                    s2Id = SampleLegacy(chunk, legacySampler, nx + s2Off.x, ny + s2Off.y, nz + s2Off.z, settings);
+                                    cId  = SampleLegacy(chunk, legacySampler, nx + cOff.x,  ny + cOff.y,  nz + cOff.z,  settings);
+                                }
+
+                                bool s1Solid = solidTbl[s1Id];
+                                bool s2Solid = solidTbl[s2Id];
+                                bool cSolid  = solidTbl[cId];
+
+                                float shade = faceShade;
+                                if (!isWater)
+                                {
+                                    int ao = (s1Solid && s2Solid) ? 0 : (3 - ((s1Solid ? 1 : 0) + (s2Solid ? 1 : 0) + (cSolid ? 1 : 0)));
+                                    SetCornerAO(v, ao, ref ao0, ref ao1, ref ao2, ref ao3);
+                                    shade *= AoCurve[ao];
+                                }
+                                else
+                                {
+                                    SetCornerAO(v, 3, ref ao0, ref ao1, ref ao2, ref ao3);
+                                }
+
+                                if (hasBlockLight)
+                                {
+                                    SampleSmoothedLight(
+                                        nx, ny, nz,
+                                        s1Off, s2Off, cOff,
+                                        s1Solid, s2Solid, cSolid,
+                                        lightPad, lightVolX, h, lightVolZ,
+                                        lightR, lightG, lightB,
+                                        out float lr, out float lg, out float lb);
+                                    lightUVs.Add(new Vector4(lr, lg, lb, shade));
+                                }
+                                else
+                                {
+                                    lightUVs.Add(new Vector4(0f, 0f, 0f, shade));
+                                }
                             }
 
-                            float vCoord = Mathf.Lerp(vMin, vMax, cornerY);
-                            uvs.Add(new Vector2(u, vCoord));
+                            if (isWater)
+                            {
+                                waterTriangles.Add(baseVertex);
+                                waterTriangles.Add(baseVertex + 1);
+                                waterTriangles.Add(baseVertex + 2);
+                                waterTriangles.Add(baseVertex);
+                                waterTriangles.Add(baseVertex + 2);
+                                waterTriangles.Add(baseVertex + 3);
+                            }
+                            else if (!isEmissive && (ao0 + ao2 < ao1 + ao3))
+                            {
+                                // Flip quad diagonal to eliminate AO interpolation artifacts across corners
+                                solidTriangles.Add(baseVertex + 1);
+                                solidTriangles.Add(baseVertex + 2);
+                                solidTriangles.Add(baseVertex + 3);
+                                solidTriangles.Add(baseVertex + 1);
+                                solidTriangles.Add(baseVertex + 3);
+                                solidTriangles.Add(baseVertex);
+                            }
+                            else
+                            {
+                                solidTriangles.Add(baseVertex);
+                                solidTriangles.Add(baseVertex + 1);
+                                solidTriangles.Add(baseVertex + 2);
+                                solidTriangles.Add(baseVertex);
+                                solidTriangles.Add(baseVertex + 2);
+                                solidTriangles.Add(baseVertex + 3);
+                            }
+
+                            Vector2Int tile = meta.GetTileForFace(face, atlasSize);
+                            float uMin = tile.x       * tileSize + UV_INSET;
+                            float uMax = (tile.x + 1) * tileSize - UV_INSET;
+                            float vMax = 1f - tile.y       * tileSize - UV_INSET;
+                            float vMin = 1f - (tile.y + 1) * tileSize + UV_INSET;
+                            float uSpan = uMax - uMin;
+                            float vSpan = vMax - vMin;
+
+                            for (int v = 0; v < 4; v++)
+                            {
+                                Vector2 corner = FaceUVCorners[face, v];
+                                float u = uMin + uSpan * corner.x;
+
+                                float cornerY = corner.y;
+                                if (isWater && isWaterSurface && face >= 2 && cornerY > 0.5f)
+                                    cornerY = waterH;
+
+                                float vCoord = vMin + vSpan * cornerY;
+                                uvs.Add(new Vector2(u, vCoord));
+                            }
+
+                            if (buildCollider && isSolidBlk)
+                            {
+                                int baseColVertex = colVertices.Count;
+                                colVertices.Add(blockOrigin + FaceVertices[face, 0]);
+                                colVertices.Add(blockOrigin + FaceVertices[face, 1]);
+                                colVertices.Add(blockOrigin + FaceVertices[face, 2]);
+                                colVertices.Add(blockOrigin + FaceVertices[face, 3]);
+
+                                colTriangles.Add(baseColVertex);
+                                colTriangles.Add(baseColVertex + 1);
+                                colTriangles.Add(baseColVertex + 2);
+                                colTriangles.Add(baseColVertex);
+                                colTriangles.Add(baseColVertex + 2);
+                                colTriangles.Add(baseColVertex + 3);
+                            }
                         }
 
-                        // Only physically solid blocks receive mesh collision geometry
-                        if (blockDef.isSolid)
+                        if (emittedAnyFace)
                         {
-                            int baseColVertex = colVertices.Count;
-                            for (int v = 0; v < 4; v++)
-                                colVertices.Add(blockOrigin + FaceVertices[face, v]);
-
-                            foreach (int t in QuadTriangles)
-                                colTriangles.Add(baseColVertex + t);
+                            if (lx < minX) minX = lx;
+                            if (ly < minY) minY = ly;
+                            if (lz < minZ) minZ = lz;
+                            if (lx + 1 > maxX) maxX = lx + 1;
+                            if (ly + 1 > maxY) maxY = ly + 1;
+                            if (lz + 1 > maxZ) maxZ = lz + 1;
                         }
                     }
                 }
             }
         }
 
-        bool hasNonSolid = colVertices.Count != vertices.Count;
-        return new MeshData(vertices, solidTriangles, waterTriangles, uvs, colors,
-                            hasNonSolid ? colVertices : null,
-                            hasNonSolid ? colTriangles : null,
-                            lightUVs);
+        Bounds bounds;
+        if (vertices.Count > 0)
+        {
+            var bMin = new Vector3(minX, minY, minZ);
+            var bMax = new Vector3(maxX, maxY, maxZ);
+            bounds = new Bounds((bMin + bMax) * 0.5f, bMax - bMin);
+        }
+        else
+        {
+            bounds = new Bounds(Vector3.zero, Vector3.zero);
+        }
+
+        bool hasSeparateCol = buildCollider && colVertices.Count != vertices.Count;
+        return new MeshData(
+            vertices, normals, solidTriangles, waterTriangles, uvs, colors,
+            hasSeparateCol ? colVertices : null,
+            hasSeparateCol ? colTriangles : null,
+            lightUVs,
+            bounds,
+            buildCollider,
+            buffers);
     }
 
-    // ── Block Light Propagation (6-neighbor BFS) ─────────────────────────────
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static void SetCornerAO(int v, int ao, ref int ao0, ref int ao1, ref int ao2, ref int ao3)
+    {
+        switch (v)
+        {
+            case 0: ao0 = ao; break;
+            case 1: ao1 = ao; break;
+            case 2: ao2 = ao; break;
+            default: ao3 = ao; break;
+        }
+    }
+
+    // ── Block Light Propagation (6-neighbor BFS with O(1) Overworld skip) ────
 
     private static bool ComputeBlockLightVolume(
-        VoxelChunkData chunk,
-        VoxelWorldSettings settings,
-        IChunkNeighbourSampler sampler,
-        VoxelBlockRegistry registry,
-        out byte[] lightR,
-        out byte[] lightG,
-        out byte[] lightB,
-        out int pad)
+        VoxelChunkData          chunk,
+        in ChunkNeighborhood3x3 neighbors,
+        IChunkNeighbourSampler  legacySampler,
+        VoxelWorldSettings      settings,
+        VoxelBlockRegistry      registry,
+        bool[]                  solidTbl,
+        BlockRenderMeta[]       metaTbl,
+        MeshBuilderBuffers      buffers,
+        out int                 pad)
     {
-        lightR = null;
-        lightG = null;
-        lightB = null;
         pad = 0;
 
         if (registry == null || !registry.HasEmissiveBlocks)
@@ -371,32 +632,21 @@ public static class VoxelMeshBuilder
 
         int w = chunk.Width;
         int h = chunk.Height;
+        bool useNeighbors = legacySampler == null;
 
-        // Tall worlds (Overworld): quick-exit if no section in this chunk contains any emissive blocks
-        // and avoid heavy cross-chunk full-height scans when none exist.
+        // O(1) cached emissive check!
+        // Tall worlds (Overworld): skip immediately unless this chunk itself contains a light emitter.
         if (h > 32)
         {
-            bool anyInChunk = false;
-            for (int section = 0; section < chunk.SectionCount && !anyInChunk; section++)
-            {
-                if (!chunk.SectionHasBlocks(section)) continue;
-                int y0 = section * VoxelChunkData.SECTION_HEIGHT;
-                int y1 = Mathf.Min(y0 + VoxelChunkData.SECTION_HEIGHT, h);
-                for (int lx = 0; lx < w && !anyInChunk; lx++)
-                for (int lz = 0; lz < w && !anyInChunk; lz++)
-                for (int ly = y0; ly < y1; ly++)
-                {
-                    byte bid = chunk.GetBlock(lx, ly, lz);
-                    if (bid == 0) continue;
-                    var def = registry.GetBlock(bid);
-                    if (def != null && def.lightEmission > 0) { anyInChunk = true; break; }
-                }
-            }
-            if (!anyInChunk) return false;
+            if (!chunk.HasLightEmitters(registry))
+                return false;
             pad = 8;
         }
         else
         {
+            // Enclosed short worlds (Backrooms): check 3×3 neighborhood in O(1)
+            if (useNeighbors && !neighbors.AnyHasLightEmitters(registry))
+                return false;
             pad = 12;
         }
 
@@ -404,12 +654,13 @@ public static class VoxelMeshBuilder
         int vz = w + pad * 2;
         int total = vx * h * vz;
 
-        byte[] solid = new byte[total];
-        lightR = new byte[total];
-        lightG = new byte[total];
-        lightB = new byte[total];
-        bool[] inQueue = new bool[total];
-        var queue = new Queue<int>(256);
+        buffers.EnsureLightCapacity(total);
+        byte[] solid   = buffers.LightSolid;
+        byte[] lightR  = buffers.LightR;
+        byte[] lightG  = buffers.LightG;
+        byte[] lightB  = buffers.LightB;
+        bool[] inQueue = buffers.LightInQueue;
+        var queue      = buffers.LightQueue;
 
         int strideZ = h;
         int strideX = h * vz;
@@ -424,20 +675,22 @@ public static class VoxelMeshBuilder
 
                 for (int ly = 0; ly < h; ly++)
                 {
-                    byte id = SampleNeighbour(chunk, sampler, lx, ly, lz, settings);
+                    byte id = useNeighbors
+                        ? neighbors.Sample(lx, ly, lz, w, h)
+                        : SampleLegacy(chunk, legacySampler, lx, ly, lz, settings);
                     if (id == 0) continue;
 
-                    var def = registry.GetBlock(id);
-                    if (def == null) continue;
+                    ref readonly BlockRenderMeta meta = ref metaTbl[id];
+                    if (!meta.Exists) continue;
 
                     int idx = colBase + ly;
-                    if (def.isSolid) solid[idx] = 1;
+                    if (meta.IsSolid) solid[idx] = 1;
 
-                    if (def.lightEmission > 0)
+                    if (meta.LightEmission > 0)
                     {
-                        byte er = (byte)Mathf.Clamp(Mathf.RoundToInt(def.lightEmission * def.lightColor.r), 0, 15);
-                        byte eg = (byte)Mathf.Clamp(Mathf.RoundToInt(def.lightEmission * def.lightColor.g), 0, 15);
-                        byte eb = (byte)Mathf.Clamp(Mathf.RoundToInt(def.lightEmission * def.lightColor.b), 0, 15);
+                        byte er = meta.LightR;
+                        byte eg = meta.LightG;
+                        byte eb = meta.LightB;
                         if ((er | eg | eb) != 0)
                         {
                             lightR[idx] = er;
@@ -452,10 +705,7 @@ public static class VoxelMeshBuilder
         }
 
         if (queue.Count == 0)
-        {
-            lightR = lightG = lightB = null;
             return false;
-        }
 
         while (queue.Count > 0)
         {
@@ -471,17 +721,16 @@ public static class VoxelMeshBuilder
             byte nb = cb > 1 ? (byte)(cb - 1) : (byte)0;
             if ((nr | ng | nb) == 0) continue;
 
-            int ix = idx / strideX;
+            int ix  = idx / strideX;
             int rem = idx - ix * strideX;
-            int iz = rem / strideZ;
-            int ly = rem - iz * strideZ;
+            int iz  = rem / strideZ;
+            int ly  = rem - iz * strideZ;
 
             for (int d = 0; d < 6; d++)
             {
-                Vector3Int dir = CardinalDirs[d];
-                int nix = ix + dir.x;
-                int nly = ly + dir.y;
-                int niz = iz + dir.z;
+                int nix = ix + CardinalDX[d];
+                int nly = ly + CardinalDY[d];
+                int niz = iz + CardinalDZ[d];
                 if ((uint)nix >= (uint)vx || (uint)nly >= (uint)h || (uint)niz >= (uint)vz) continue;
 
                 int nidx = nix * strideX + niz * strideZ + nly;
@@ -503,6 +752,7 @@ public static class VoxelMeshBuilder
         return true;
     }
 
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static void SampleSmoothedLight(
         int nx, int ny, int nz,
         Vector3Int s1Off, Vector3Int s2Off, Vector3Int cOff,
@@ -534,6 +784,7 @@ public static class VoxelMeshBuilder
         outB = sumB * inv;
     }
 
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static void AccumulateLightCell(
         int lx, int ly, int lz,
         int pad, int vx, int h, int vz,
@@ -551,18 +802,19 @@ public static class VoxelMeshBuilder
         count++;
     }
 
-    // ── Neighbour sampling helper ─────────────────────────────────────────────
+    // ── Legacy fallback sampler ───────────────────────────────────────────────
 
-    private static byte SampleNeighbour(
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static byte SampleLegacy(
         VoxelChunkData         chunk,
         IChunkNeighbourSampler sampler,
         int lx, int ly, int lz,
         VoxelWorldSettings     settings)
     {
-        if (ly < 0 || ly >= chunk.Height) return 0;
+        if ((uint)ly >= (uint)chunk.Height) return 0;
 
-        if (lx >= 0 && lx < chunk.Width && lz >= 0 && lz < chunk.Width)
-            return chunk.GetBlock(lx, ly, lz);
+        if ((uint)lx < (uint)chunk.Width && (uint)lz < (uint)chunk.Width)
+            return chunk.GetBlockUnchecked(lx, ly, lz);
 
         if (sampler == null) return 0;
 
@@ -574,26 +826,33 @@ public static class VoxelMeshBuilder
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-//  MeshData  — Plain data struct, no Unity API.
-//  Build it on a thread; call ApplyToMesh() on the main thread.
+//  MeshData  — Plain data struct, no Unity API during construction.
+//  Built off-thread into pooled buffers; call ApplyToMesh() on the main thread,
+//  then return MeshData.Buffers to MeshBuilderBufferPool.
 // ─────────────────────────────────────────────────────────────────────────────
 
 public readonly struct MeshData
 {
-    public readonly List<Vector3> Vertices;
-    public readonly List<int>     SolidTriangles;
-    public readonly List<int>     WaterTriangles;
-    public readonly List<Vector2> UVs;
-    public readonly List<Color>   Colors;
-    public readonly List<Vector4> LightUVs;
+    public readonly List<Vector3>      Vertices;
+    public readonly List<Vector3>      Normals;
+    public readonly List<int>          SolidTriangles;
+    public readonly List<int>          WaterTriangles;
+    public readonly List<Vector2>      UVs;
+    public readonly List<Color>        Colors;
+    public readonly List<Vector4>      LightUVs;
+    public readonly List<Vector3>      ColliderVertices;
+    public readonly List<int>          ColliderTriangles;
+    public readonly Bounds             Bounds;
+    public readonly bool               HasColliderData;
+    public readonly MeshBuilderBuffers Buffers;
 
-    public readonly List<Vector3> ColliderVertices;
-    public readonly List<int>     ColliderTriangles;
-
-    public MeshData(List<Vector3> v, List<int> solidTri, List<int> waterTri, List<Vector2> u, List<Color> c = null,
-                    List<Vector3> colV = null, List<int> colT = null, List<Vector4> lightUVs = null)
+    public MeshData(
+        List<Vector3> v, List<Vector3> n, List<int> solidTri, List<int> waterTri,
+        List<Vector2> u, List<Color> c, List<Vector3> colV, List<int> colT,
+        List<Vector4> lightUVs, Bounds bounds, bool hasColliderData, MeshBuilderBuffers buffers)
     {
         Vertices          = v;
+        Normals           = n;
         SolidTriangles    = solidTri;
         WaterTriangles    = waterTri;
         UVs               = u;
@@ -601,20 +860,27 @@ public readonly struct MeshData
         LightUVs          = lightUVs;
         ColliderVertices  = colV;
         ColliderTriangles = colT;
+        Bounds            = bounds;
+        HasColliderData   = hasColliderData;
+        Buffers           = buffers;
     }
 
-    public bool IsEmpty => Vertices == null || Vertices.Count == 0;
-    public bool HasWater => WaterTriangles != null && WaterTriangles.Count > 0;
-    public bool HasSolid => SolidTriangles != null && SolidTriangles.Count > 0;
-    public bool HasSeparateCollider => ColliderVertices != null;
+    public bool IsEmpty             => Vertices == null || Vertices.Count == 0;
+    public bool HasWater            => WaterTriangles != null && WaterTriangles.Count > 0;
+    public bool HasSolid            => SolidTriangles != null && SolidTriangles.Count > 0;
+    public bool HasSeparateCollider => ColliderVertices != null && ColliderVertices.Count > 0;
 
-    /// <summary>Pushes the data into a Unity Mesh with submeshes for solid and water.</summary>
+    /// <summary>Pushes the data into a Unity Mesh with explicit normals and bounds (no RecalculateNormals).</summary>
     public void ApplyToMesh(Mesh mesh)
     {
-        mesh.Clear();
+        mesh.Clear(keepVertexLayout: true);
         if (IsEmpty) return;
 
+        mesh.indexFormat = Vertices.Count > 65000 ? IndexFormat.UInt32 : IndexFormat.UInt16;
+
         mesh.SetVertices(Vertices);
+        if (Normals != null && Normals.Count == Vertices.Count)
+            mesh.SetNormals(Normals);
         mesh.SetUVs(0, UVs);
         if (LightUVs != null && LightUVs.Count > 0)
             mesh.SetUVs(1, LightUVs);
@@ -624,34 +890,37 @@ public readonly struct MeshData
         if (HasWater && HasSolid)
         {
             mesh.subMeshCount = 2;
-            mesh.SetTriangles(SolidTriangles, 0);
-            mesh.SetTriangles(WaterTriangles, 1);
+            mesh.SetTriangles(SolidTriangles, 0, calculateBounds: false);
+            mesh.SetTriangles(WaterTriangles, 1, calculateBounds: false);
         }
         else if (HasWater)
         {
             mesh.subMeshCount = 2;
-            mesh.SetTriangles(System.Array.Empty<int>(), 0);
-            mesh.SetTriangles(WaterTriangles, 1);
+            mesh.SetTriangles(Array.Empty<int>(), 0, calculateBounds: false);
+            mesh.SetTriangles(WaterTriangles, 1, calculateBounds: false);
         }
         else
         {
             mesh.subMeshCount = 1;
-            mesh.SetTriangles(SolidTriangles, 0);
+            mesh.SetTriangles(SolidTriangles, 0, calculateBounds: false);
         }
 
-        mesh.RecalculateNormals();
-        mesh.RecalculateBounds();
+        if (Normals == null || Normals.Count != Vertices.Count)
+            mesh.RecalculateNormals();
+
+        mesh.bounds = Bounds;
     }
 
     /// <summary>Pushes solid-only collider data into a Unity Mesh. Call on the main thread only.</summary>
     public void ApplyToColliderMesh(Mesh colMesh)
     {
-        colMesh.Clear();
+        colMesh.Clear(keepVertexLayout: true);
         if (ColliderVertices == null || ColliderVertices.Count == 0) return;
 
+        colMesh.indexFormat = ColliderVertices.Count > 65000 ? IndexFormat.UInt32 : IndexFormat.UInt16;
         colMesh.SetVertices(ColliderVertices);
-        colMesh.SetTriangles(ColliderTriangles, 0);
-        colMesh.RecalculateBounds();
+        colMesh.SetTriangles(ColliderTriangles, 0, calculateBounds: false);
+        colMesh.bounds = Bounds;
     }
 }
 

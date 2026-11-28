@@ -160,9 +160,15 @@ public class DimensionEnvironmentController : MonoBehaviour
         bool useSolidFogBg = _activeProfile.matchCameraBackgroundToFog && _activeProfile.skyboxMaterial == null;
         Color targetBg = RenderSettings.fogColor;
 
+        var wm = VoxelWorldManager.Instance;
+        float targetFarClip = (wm != null && wm.Settings != null)
+            ? Mathf.Clamp(wm.Settings.viewDistanceInChunks * wm.Settings.chunkWidth + 64f, 128f, 1200f)
+            : 600f;
+
         void ApplyToCam(Camera cam)
         {
             if (cam == null) return;
+            cam.farClipPlane = targetFarClip;
             if (useSolidFogBg)
             {
                 cam.clearFlags = CameraClearFlags.SolidColor;
@@ -233,8 +239,11 @@ public class DimensionEnvironmentController : MonoBehaviour
             float maxViewDist = (wm != null && wm.Settings != null)
                 ? wm.Settings.viewDistanceInChunks * wm.Settings.chunkWidth
                 : 80f;
-            float fogStart = Mathf.Clamp(profile.linearFogStart, 0f, maxViewDist * 0.25f);
-            float fogEnd = Mathf.Max(fogStart + 12f, maxViewDist * profile.fogEndViewDistanceFraction);
+            bool isEnclosed = wm != null && wm.CurrentDimensionProfile != null && wm.CurrentDimensionProfile.isEnclosed;
+            float fogStart = isEnclosed
+                ? Mathf.Clamp(profile.linearFogStart, 0f, maxViewDist * 0.25f)
+                : Mathf.Max(profile.linearFogStart, maxViewDist * 0.58f);
+            float fogEnd = Mathf.Max(fogStart + (isEnclosed ? 12f : 32f), maxViewDist * profile.fogEndViewDistanceFraction);
             RenderSettings.fogMode = FogMode.Linear;
             RenderSettings.fogStartDistance = fogStart;
             RenderSettings.fogEndDistance = fogEnd;

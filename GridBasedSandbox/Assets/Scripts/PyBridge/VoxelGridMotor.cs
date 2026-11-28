@@ -36,11 +36,26 @@
 // will read the wrong block Y — see its header for details. Fix the prefab:
 // empty root at feet, cube/mesh child offset Y+0.5.
 
+using System.Collections.Generic;
 using UnityEngine;
 
 [RequireComponent(typeof(Rigidbody))]
 public class VoxelGridMotor : MonoBehaviour
 {
+    /// <summary>Live registry of active physics-driven voxel motors so VoxelWorldManager
+    /// keeps chunk colliders active under robots without any FindObjectsByType scans.</summary>
+    public static readonly List<VoxelGridMotor> ActiveMotors = new();
+
+    private void OnEnable()
+    {
+        if (!ActiveMotors.Contains(this))
+            ActiveMotors.Add(this);
+    }
+
+    private void OnDisable()
+    {
+        ActiveMotors.Remove(this);
+    }
     [Header("Speed")]
     [Tooltip("Units (voxels) per second for a single move step. Change at runtime with SetMoveSpeed().")]
     [SerializeField] private float moveSpeed = 2f;

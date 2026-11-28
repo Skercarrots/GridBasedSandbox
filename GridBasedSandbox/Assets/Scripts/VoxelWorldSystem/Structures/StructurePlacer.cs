@@ -123,15 +123,12 @@ public static class StructurePlacer
                 int anchorWY = surfaceY + 1;
                 int anchorWZ = candidateWZ;
 
-                // Generate structure data
+                // Fetch pre-baked oriented variant (zero HashSet/List/Rotate90 allocations!)
                 int variantSeed = (int)rng.NextRaw();
-                StructureData structure = feature.GetStructureData(variantSeed);
-                if (structure == null || structure.blocks == null || structure.blocks.Length == 0) continue;
-
-                // Apply random 90-degree rotations and X-mirror for variety
                 int rotCount = rng.NextInt(0, 4);
-                for (int r = 0; r < rotCount; r++) structure = structure.Rotate90();
-                if (rng.NextBool()) structure = structure.MirrorX();
+                bool mirrorX = rng.NextBool();
+                StructureData structure = feature.GetOrientedVariant(variantSeed, rotCount, mirrorX);
+                if (structure == null || structure.blocks == null || structure.blocks.Length == 0) continue;
 
                 // Place blocks within this chunk
                 var blocks = structure.blocks;

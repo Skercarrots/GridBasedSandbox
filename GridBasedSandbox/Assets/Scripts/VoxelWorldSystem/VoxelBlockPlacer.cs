@@ -147,7 +147,8 @@ public class VoxelBlockPlacer : MonoBehaviour
 
         int hitLayer = raycaster.Collider.gameObject.layer;
         bool matchesLayer = chunkLayer.value != 0 && ((1 << hitLayer) & chunkLayer.value) != 0;
-        bool isChunk = raycaster.Collider.GetComponent<VoxelChunk>() != null;
+        bool isChunk = raycaster.Collider.GetComponent<VoxelChunk>() != null
+                    || raycaster.Collider.GetComponent<VoxelTerrainCollider>() != null;
 
         if (!matchesLayer && !isChunk)
         {

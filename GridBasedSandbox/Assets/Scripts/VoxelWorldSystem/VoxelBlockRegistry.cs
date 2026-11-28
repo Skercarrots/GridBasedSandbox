@@ -1,5 +1,77 @@
 using System.Collections.Generic;
+using System.Runtime.CompilerServices;
 using UnityEngine;
+
+// ─────────────────────────────────────────────────────────────────────────────
+//  BlockRenderMeta — Pre-baked value-type snapshot of a VoxelBlockType's hot
+//  meshing/lighting properties. Stored in a flat 256-entry array inside
+//  VoxelBlockRegistry so meshing and light propagation never touch managed
+//  Dictionaries, ScriptableObject getters, or per-block HSV color hashing.
+// ─────────────────────────────────────────────────────────────────────────────
+
+public readonly struct BlockRenderMeta
+{
+    public readonly bool       Exists;
+    public readonly bool       IsSolid;
+    public readonly bool       IsTransparent;
+    public readonly bool       IsEmissive;
+    public readonly byte       LightEmission;
+    public readonly byte       LightR;
+    public readonly byte       LightG;
+    public readonly byte       LightB;
+    public readonly bool       IsPlaceholder;
+    public readonly Color      VertexColor;
+    public readonly Vector2Int DefaultTile;
+    public readonly Vector2Int TileTop;
+    public readonly Vector2Int TileBottom;
+    public readonly Vector2Int TileFront;
+    public readonly Vector2Int TileBack;
+    public readonly Vector2Int TileLeft;
+    public readonly Vector2Int TileRight;
+
+    public BlockRenderMeta(VoxelBlockType def)
+    {
+        Exists        = true;
+        IsSolid       = def.isSolid;
+        IsTransparent = def.isTransparent;
+        IsEmissive    = def.isEmissive;
+        LightEmission = def.lightEmission;
+        LightR        = (byte)Mathf.Clamp(Mathf.RoundToInt(def.lightEmission * def.lightColor.r), 0, 15);
+        LightG        = (byte)Mathf.Clamp(Mathf.RoundToInt(def.lightEmission * def.lightColor.g), 0, 15);
+        LightB        = (byte)Mathf.Clamp(Mathf.RoundToInt(def.lightEmission * def.lightColor.b), 0, 15);
+        IsPlaceholder = def.IsPlaceholder;
+        VertexColor   = IsPlaceholder ? def.ResolvedPlaceholderColor : Color.white;
+        DefaultTile   = def.defaultTile;
+        TileTop       = def.tileTop;
+        TileBottom    = def.tileBottom;
+        TileFront     = def.tileFront;
+        TileBack      = def.tileBack;
+        TileLeft      = def.tileLeft;
+        TileRight     = def.tileRight;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public Vector2Int GetTileForFace(int faceIndex, int atlasSize)
+    {
+        if (IsPlaceholder)
+        {
+            int maxIdx = atlasSize > 1 ? atlasSize - 1 : 0;
+            return new Vector2Int(maxIdx, maxIdx);
+        }
+
+        Vector2Int candidate = faceIndex switch
+        {
+            0 => TileTop,
+            1 => TileBottom,
+            2 => TileFront,
+            3 => TileBack,
+            4 => TileLeft,
+            5 => TileRight,
+            _ => DefaultTile
+        };
+        return candidate.x < 0 ? DefaultTile : candidate;
+    }
+}
 
 // ─────────────────────────────────────────────────────────────────────────────
 //  VoxelBlockRegistry  — ScriptableObject that maps byte IDs → VoxelBlockType.
@@ -20,8 +92,13 @@ public class VoxelBlockRegistry : ScriptableObject
 {
     [SerializeField] private List<VoxelBlockType> blocks = new();
 
-    // Built at runtime from the list above — O(1) lookup.
-    private Dictionary<byte, VoxelBlockType> _lookup;
+    // Flat 256-entry tables built once in Initialize() — O(1) direct indexing,
+    // zero dictionary hashing, safe for concurrent reads on worker threads.
+    private VoxelBlockType[]  _blocksById;
+    private bool[]            _isSolid;
+    private byte[]            _lightEmission;
+    private BlockRenderMeta[] _fastMeta;
+    private int               _count;
 
     /// <summary>True if at least one registered block emits light (lightEmission > 0).</summary>
     public bool HasEmissiveBlocks { get; private set; }
@@ -34,46 +111,100 @@ public class VoxelBlockRegistry : ScriptableObject
     public void Initialize()
     {
         _instance = this;
-        _lookup   = new Dictionary<byte, VoxelBlockType>(blocks.Count);
-        HasEmissiveBlocks = false;
 
-        foreach (var block in blocks)
+        var blocksById    = new VoxelBlockType[256];
+        var isSolid       = new bool[256];
+        var lightEmission = new byte[256];
+        var fastMeta      = new BlockRenderMeta[256];
+        int count         = 0;
+        bool hasEmissive  = false;
+
+        for (int i = 0; i < blocks.Count; i++)
         {
+            VoxelBlockType block = blocks[i];
             if (block == null) continue;
 
-            if (_lookup.ContainsKey(block.blockId))
+            byte id = block.blockId;
+            if (blocksById[id] != null)
             {
-                Debug.LogWarning($"[VoxelBlockRegistry] Duplicate blockId {block.blockId} on '{block.blockName}'. Skipping.");
+                Debug.LogWarning($"[VoxelBlockRegistry] Duplicate blockId {id} on '{block.blockName}'. Skipping.");
                 continue;
             }
-            _lookup[block.blockId] = block;
+
+            blocksById[id]    = block;
+            isSolid[id]       = id != 0 && block.isSolid;
+            lightEmission[id] = block.lightEmission;
+            fastMeta[id]      = new BlockRenderMeta(block);
+            count++;
+
             if (block.lightEmission > 0)
-                HasEmissiveBlocks = true;
+                hasEmissive = true;
         }
 
-        if (!_lookup.ContainsKey(0))
+        if (blocksById[0] == null)
             Debug.LogError("[VoxelBlockRegistry] No Air block (id 0) found! Add a VoxelBlockType with blockId = 0.");
+
+        // Publish built tables atomically so background threads always see consistent arrays.
+        _isSolid          = isSolid;
+        _lightEmission    = lightEmission;
+        _fastMeta         = fastMeta;
+        _count            = count;
+        HasEmissiveBlocks = hasEmissive;
+        _blocksById       = blocksById;
+    }
+
+    // ── Fast table accessors (hot path: meshing & lighting) ───────────────────
+
+    public bool[] SolidTable
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        get
+        {
+            if (_isSolid == null) Initialize();
+            return _isSolid;
+        }
+    }
+
+    public byte[] LightEmissionTable
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        get
+        {
+            if (_lightEmission == null) Initialize();
+            return _lightEmission;
+        }
+    }
+
+    public BlockRenderMeta[] FastMetaTable
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        get
+        {
+            if (_fastMeta == null) Initialize();
+            return _fastMeta;
+        }
     }
 
     // ── Public API ────────────────────────────────────────────────────────────
 
     /// <summary>Returns the block definition for the given id, or null for Air/unknown.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public VoxelBlockType GetBlock(byte id)
     {
-        if (_lookup == null) Initialize();
-        _lookup.TryGetValue(id, out VoxelBlockType block);
-        return block;
+        if (_blocksById == null) Initialize();
+        return _blocksById[id];
     }
 
     /// <summary>Returns true if the block at this id is solid (should cull neighbours).</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public bool IsSolid(byte id)
     {
         if (id == 0) return false;
-        if (_lookup == null) Initialize();
-        return _lookup.TryGetValue(id, out var b) && b.isSolid;
+        if (_isSolid == null) Initialize();
+        return _isSolid[id];
     }
 
-    public int Count => _lookup?.Count ?? 0;
+    public int Count => _count;
 
     /// <summary>Returns the underlying registered block list.</summary>
     public IReadOnlyList<VoxelBlockType> RegisteredBlocks => blocks;

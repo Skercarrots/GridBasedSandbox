@@ -21,6 +21,15 @@ MonoBehaviour:
   maxHeight: 15
   viewDistanceInChunks: 5
   maxChunkBuildsPerFrame: 4
+  meshUploadBudgetMs: 2
+  physicsCollisionRadiusInChunks: 3
+  useBurstBrgPipeline: 1
+  enableLodRings: 0
+  lod0RadiusInChunks: 12
+  lod1RadiusInChunks: 24
+  enableCaveOcclusionCulling: 1
+  packedChunkShader: {fileID: 4800000, guid: 9b6c3d4e5f6a7b8c9d0e1f2a3b4c5e01, type: 3}
+  packedWaterShader: {fileID: 4800000, guid: 9b6c3d4e5f6a7b8c9d0e1f2a3b4c5e02, type: 3}
   seed: 0
   maxConcurrentChunkGenerations: 0
   atlasSize: 8

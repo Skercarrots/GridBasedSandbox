@@ -169,6 +169,12 @@ Shader "Universal Render Pipeline/Voxel/Chunk"
             float3 _LightDirection;
             float3 _LightPosition;
 
+            CBUFFER_START(UnityPerMaterial)
+                float4 _BaseMap_ST;
+                float4 _BaseColor;
+                float  _Cutoff;
+            CBUFFER_END
+
             struct Attributes
             {
                 float4 positionOS   : POSITION;
@@ -211,6 +217,12 @@ Shader "Universal Render Pipeline/Voxel/Chunk"
             #pragma fragment DepthOnlyFragment
 
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
+
+            CBUFFER_START(UnityPerMaterial)
+                float4 _BaseMap_ST;
+                float4 _BaseColor;
+                float  _Cutoff;
+            CBUFFER_END
 
             struct Attributes
             {

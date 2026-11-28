@@ -59,6 +59,36 @@ public class VoxelWorldSettings : ScriptableObject
              "Chunk DATA generation is no longer bound by this; see VoxelWorldManager.")]
     [Range(1, 8)] public int maxChunkBuildsPerFrame = 2;
 
+    [Tooltip("Maximum main-thread milliseconds spent uploading finished chunk meshes per frame.")]
+    [Range(0.5f, 8f)] public float meshUploadBudgetMs = 2.0f;
+
+    [Tooltip("Radius (in chunks) around the player that receives active PhysX MeshColliders. " +
+             "Distant chunks render visually with zero PhysX cooking or broadphase overhead.")]
+    [Range(1, 8)] public int physicsCollisionRadiusInChunks = 3;
+
+    // ── Burst + BRG + LOD Rings (Phases 1–3) ─────────────────────────────────
+    [Header("High-Performance Engine (Burst + BRG + LOD)")]
+    [Tooltip("Enables 16×16×16 subchunks, Burst Binary Greedy Meshing, Texture2DArray packed vertices, and Unity 6 BatchRendererGroup.")]
+    public bool useBurstBrgPipeline = true;
+
+    [Tooltip("Enables 3-tier quantized LOD rings (LOD0 1×1×1, LOD1 2×2×2, LOD2 4×4×4) on open outdoor dimensions for 32–64+ chunk render distances.")]
+    public bool enableLodRings = true;
+
+    [Tooltip("Full-detail editable LOD0 radius in chunks (quantized to multiples of 2). Beyond this, exact-Y LOD1 (2×1×2) takes over.")]
+    [Range(4, 32)] public int lod0RadiusInChunks = 18;
+
+    [Tooltip("Mid-range exact-Y LOD1 (2×1×2) outer radius in chunks (quantized to multiples of 4). Beyond this, exact-Y LOD2 (4×1×4) covers out to viewDistanceInChunks.")]
+    [Range(8, 64)] public int lod1RadiusInChunks = 32;
+
+    [Tooltip("Enables Minecraft/Sodium-style BFS 15-bit subchunk cave occlusion culling for LOD0 subchunks.")]
+    public bool enableCaveOcclusionCulling = true;
+
+    [Tooltip("Optional explicit reference to VoxelChunkPacked.shader so standalone builds always include it.")]
+    public Shader packedChunkShader;
+
+    [Tooltip("Optional explicit reference to VoxelWaterPacked.shader so standalone builds always include it.")]
+    public Shader packedWaterShader;
+
     // ── Generation ─────────────────────────────────────────────────────────────
     [Header("Generation")]
     [Tooltip("Master seed. 0 = random at runtime.")]

@@ -33,5 +33,5 @@ MonoBehaviour:
   colorTemperature: 0
   ambientMultiplier: 1
   matchCameraBackgroundToFog: 0
-  autoFitFogToViewDistance: 0
-  fogEndViewDistanceFraction: 0.85
+  autoFitFogToViewDistance: 1
+  fogEndViewDistanceFraction: 0.96

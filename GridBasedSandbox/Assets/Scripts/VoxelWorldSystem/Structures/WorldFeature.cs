@@ -70,6 +70,58 @@ public class WorldFeature : ScriptableObject
         }
     }
 
+    // ── Pre-baked variant cache (zero-GC thread-safe lookup) ─────────────────
+    private const int PREBAKED_VARIANTS = 16;
+    // Flat [variantIndex * 8 + rot * 2 + (mirror ? 1 : 0)]
+    [System.NonSerialized] private StructureData[] _bakedVariants;
+
+    /// <summary>Pre-generates deterministic structure variants and all 8 rotations/mirrors
+    /// on the main thread during Prepare() so StructurePlacer never allocates HashSets or
+    /// clones arrays per chunk on worker threads.</summary>
+    public void BakeVariantCache()
+    {
+        int count = bakedTemplate != null ? 1 : PREBAKED_VARIANTS;
+        var cache = new StructureData[count * 8];
+        int nameHash = name != null ? name.GetHashCode() : 1337;
+
+        for (int vi = 0; vi < count; vi++)
+        {
+            int vSeed = DeterministicRng.Hash(nameHash, vi, 31337, 9001);
+            StructureData baseData = GetStructureData(vSeed);
+            if (baseData == null || baseData.blocks == null || baseData.blocks.Length == 0)
+                continue;
+
+            StructureData cur = baseData;
+            for (int rot = 0; rot < 4; rot++)
+            {
+                if (rot > 0) cur = cur.Rotate90();
+                cache[vi * 8 + rot * 2]     = cur;
+                cache[vi * 8 + rot * 2 + 1] = cur.MirrorX();
+            }
+        }
+
+        _bakedVariants = cache;
+    }
+
+    /// <summary>Zero-GC thread-safe variant fetch with pre-applied rotation and X-mirror.</summary>
+    public StructureData GetOrientedVariant(int variantSeed, int rotCount, bool mirrorX)
+    {
+        StructureData[] cache = _bakedVariants;
+        if (cache != null && cache.Length >= 8)
+        {
+            int varCount = cache.Length >> 3;
+            int vi = (int)((uint)variantSeed % (uint)varCount);
+            int idx = (vi << 3) + ((rotCount & 3) << 1) + (mirrorX ? 1 : 0);
+            return cache[idx];
+        }
+
+        StructureData s = GetStructureData(variantSeed);
+        if (s == null || s.blocks == null || s.blocks.Length == 0) return s;
+        for (int r = 0; r < rotCount; r++) s = s.Rotate90();
+        if (mirrorX) s = s.MirrorX();
+        return s;
+    }
+
     /// <summary>Returns thread-safe StructureData for placement. Safe off-thread.</summary>
     public StructureData GetStructureData(int seed)
     {

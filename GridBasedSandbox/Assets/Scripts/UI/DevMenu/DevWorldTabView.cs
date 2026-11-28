@@ -113,13 +113,7 @@ public class DevWorldTabView : MonoBehaviour
         var wm = VoxelWorldManager.Instance;
         if (wm == null) return;
 
-        var chunks = FindObjectsByType<VoxelChunk>(FindObjectsSortMode.None);
-        foreach (var c in chunks)
-        {
-            if (c.gameObject.activeInHierarchy && c.Data != null)
-                wm.EnqueueRebuild(c.Data.ChunkCoord);
-        }
-
+        wm.RebuildAllActiveChunks();
         _statusReporter?.Invoke("Queued active chunks for rebuild");
     }
 
@@ -139,7 +133,8 @@ public class DevWorldTabView : MonoBehaviour
         var wm = VoxelWorldManager.Instance;
         if (wm != null && wm.Settings != null)
         {
-            wm.Settings.viewDistanceInChunks = Mathf.Clamp(wm.Settings.viewDistanceInChunks + delta, 1, 32);
+            wm.Settings.viewDistanceInChunks = Mathf.Clamp(wm.Settings.viewDistanceInChunks + delta, 1, 64);
+            wm.ForceRefreshStreaming();
             DimensionEnvironmentController.Instance?.RefreshActiveEnvironment();
             RefreshStats();
         }

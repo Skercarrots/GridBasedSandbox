@@ -156,8 +156,16 @@ public class VoxelDebugHUD : UIWindow
             _leftSb.Append("<color=#9CA3AF>Dimension</color>  <color=#F3F4F6>").Append(dimName).AppendLine("</color>");
             _leftSb.Append("<color=#9CA3AF>Seed</color>       <color=#F3F4F6>").Append(seed).AppendLine("</color>");
             _leftSb.Append("<color=#9CA3AF>Chunks</color>     <color=#F3F4F6>").Append(worldManager.ActiveChunkCount)
-                   .Append("</color> <color=#6B7280>active · ").Append(worldManager.CachedChunkCount)
-                   .Append(" cached · ").Append(worldManager.RebuildQueueCount).AppendLine(" queued</color>");
+                   .Append("</color> <color=#6B7280>LOD0 · ").Append(worldManager.Lod1ColumnCount)
+                   .Append(" LOD1 · ").Append(worldManager.Lod2ColumnCount)
+                   .Append(" LOD2 · ").Append(worldManager.GenQueueCount).Append(" gen · ")
+                   .Append(worldManager.RebuildQueueCount).AppendLine(" mesh</color>");
+            if (worldManager.IsBrgActive)
+            {
+                _leftSb.Append("<color=#9CA3AF>BRG</color>        <color=#F3F4F6>").Append(worldManager.BrgSubchunkCount)
+                       .Append("</color> <color=#6B7280>subchunks · ").Append(worldManager.VisibleLod0Subchunks)
+                       .Append(" vis · ").Append(worldManager.ActiveColliderCount).AppendLine(" col</color>");
+            }
         }
         else
         {

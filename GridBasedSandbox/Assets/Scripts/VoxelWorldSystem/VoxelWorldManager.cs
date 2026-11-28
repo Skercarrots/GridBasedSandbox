@@ -1,48 +1,27 @@
 using System.Collections.Generic;
 using UnityEngine;
+using Stopwatch = System.Diagnostics.Stopwatch;
 
 // ─────────────────────────────────────────────────────────────────────────────
-//  VoxelWorldManager  — The central brain of the voxel world system.
+//  VoxelWorldManager — Central orchestrator for the voxel world system.
 //
-//  RESPONSIBILITIES
-//  1. Tracks the player's chunk coordinate.
-//  2. Loads (generates + meshes) chunks that enter view distance.
-//  3. Unloads chunks that leave view distance, returning them to a pool.
-//  4. Manages a rebuild queue — dirty chunks get remeshed in budget slices.
-//  5. Implements IChunkNeighbourSampler so the mesh builder can query
-//     cross-chunk block data without circular dependencies.
-//
-//  HOW TO SET UP IN UNITY
-//  • Create a GameObject → Add VoxelWorldManager.
-//  • Assign a VoxelWorldSettings SO in the Inspector.
-//  • Assign your VoxelChunk prefab (has MeshFilter, MeshRenderer, MeshCollider).
-//  • EITHER assign a player Transform directly in the Inspector (simple case,
-//    world streams around whatever is already in the scene) OR leave it empty
-//    and call AttachPlayer() at runtime once you've spawned your player prefab
-//    — see WorldBootstrapper for the recommended spawn-with-loading-screen flow.
-//
-//  ASYNC CHUNK GENERATION
-//  Chunk DATA generation (WorldGenerator.Generate()) now runs on background
-//  threads via ChunkGenerationScheduler — see that class for details. Mesh
-//  building stays on the main thread, budgeted by maxChunkBuildsPerFrame, same
-//  as before. This applies uniformly: normal streaming as the player walks,
-//  AND the initial pre-spawn load via BeginAreaLoad(), share one pipeline.
-//
-//  INTEGRATION WITH EXISTING GridSystem
-//  VoxelWorldManager does NOT touch your existing GridSystem.cs.
-//  The two systems share a coordinate convention (1 unit = 1 cell) but are
-//  otherwise independent. If you want to place GridSystem objects ON TOP of
-//  the voxel terrain, query TryGetBlockWorld() or GetTopSolidY() to find the
-//  surface height and then use your existing GridSystem.GridToWorldPosition().
+//  UNIFIED HIGH-PERFORMANCE PIPELINE (Phases 0–3, enabled via useBurstBrgPipeline):
+//  1. 3-Tier Quantized LOD Rings (zero overlap, zero gaps):
+//       • LOD 0 (1×1×1, editable, caves, ores, trees) out to lod0RadiusInChunks
+//       • LOD 1 (2×2×2, 32m super-columns, surface+water+canopy) out to lod1RadiusInChunks
+//       • LOD 2 (4×4×4, 64m mega-columns, heightmap+water) out to viewDistanceInChunks
+//  2. Burst SIMD Overworld + LOD generation with 4-block coarse climate blending.
+//  3. 16×16×16 vertical subchunks meshed off-thread via Burst Binary Greedy
+//     Meshing into 16-byte VoxelPackedVertex buffers + Texture2DArray.
+//  4. Unity 6 BatchRendererGroup (BRG) GPU-driven rendering with URP shadows,
+//     depth, and Burst BFS 15-bit Cave Occlusion Culling (0 chunk GameObjects!).
+//  5. Distance-gated Physics Bubble (radius 3 around player + radius 1 around
+//     active VoxelGridMotor robots) with async Physics.BakeMesh(EntityId) jobs.
+//  6. Retains Phase 0 GameObject fallback when useBurstBrgPipeline == false.
 // ─────────────────────────────────────────────────────────────────────────────
 
 public class VoxelWorldManager : MonoBehaviour, IChunkNeighbourSampler
 {
-    // Convenience singleton — lets device components (e.g. VoxelBodySensor)
-    // query the world without every prefab needing a manual Inspector
-    // reference. Assumes a single VoxelWorldManager in the scene, which
-    // matches how the rest of this system (chunk streaming, spawn point)
-    // already assumes one world.
     public static VoxelWorldManager Instance { get; private set; }
 
     // ── Inspector ─────────────────────────────────────────────────────────────
@@ -58,65 +37,95 @@ public class VoxelWorldManager : MonoBehaviour, IChunkNeighbourSampler
     [SerializeField] private Transform playerTransform;
     [SerializeField] private GameObject chunkPrefab;
 
-    // ── State ─────────────────────────────────────────────────────────────────
-    // Active chunks keyed by chunk coord (cx, cz)
-    private readonly Dictionary<Vector2Int, VoxelChunk>     _activeChunks = new();
-    // Chunk data keyed by chunk coord (kept alive even when chunk is pooled
-    // so we don't re-generate terrain when the player comes back)
+    // ── Core State ────────────────────────────────────────────────────────────
     private readonly Dictionary<Vector2Int, VoxelChunkData> _chunkDataCache = new();
+    private readonly HashSet<Vector2Int>                    _modifiedChunks = new();
 
-    // Object pool for VoxelChunk GameObjects
-    private readonly Queue<VoxelChunk>  _pool        = new();
+    // BRG Subchunk Engine (Phases 1–3 primary path)
+    private VoxelSubchunkEngine          _subchunkEngine;
+    private readonly HashSet<Vector2Int> _activeBrgColumns = new();
+    private readonly HashSet<VoxelSubchunkEngine.LodCellKey> _desiredLodCells = new();
 
-    // Rebuild queue — dirty chunks waiting for a remesh
-    private readonly Queue<Vector2Int>   _rebuildQueue   = new();
-    private readonly HashSet<Vector2Int> _queuedRebuilds = new();
+    // Legacy / Fallback GameObject chunks (used only when useBurstBrgPipeline == false)
+    private readonly Dictionary<Vector2Int, VoxelChunk> _activeChunks = new();
+    private readonly Queue<VoxelChunk>                  _pool         = new();
+    private ChunkMeshScheduler                          _meshScheduler;
+    private readonly List<CompletedMeshResult>          _drainMeshBuffer = new(64);
+    private readonly Queue<CompletedMeshResult>         _pendingUploads  = new(64);
+    private readonly List<VoxelChunk>                   _bakingChunks    = new(32);
 
-    // Which chunk coords SHOULD currently be loaded — persisted across frames
-    // (not just a local variable) so DrainGeneratedChunks knows, when a
-    // background generation finishes, whether it's still wanted or the player
-    // has since moved away.
-    private HashSet<Vector2Int> _desiredChunks = new();
+    // Streaming sets (LOD0)
+    private HashSet<Vector2Int>          _desiredActiveChunks = new();
+    private HashSet<Vector2Int>          _desiredDataChunks   = new();
+    private readonly HashSet<Vector2Int> _pendingActivation   = new();
+    private readonly Queue<Vector2Int>   _readyToActivate     = new();
+    private readonly HashSet<Vector2Int> _readyToActivateSet  = new();
 
-    // Background generation. Data creation happens on worker threads; this is
-    // where finished results land until the main thread picks them up.
+    // Background data generation scheduler
     private ChunkGenerationScheduler _scheduler;
-    private readonly List<(Vector2Int coord, VoxelChunkData data)> _drainBuffer = new();
+    private readonly List<(Vector2Int coord, VoxelChunkData data)> _drainDataBuffer = new(64);
 
-    // Track last known chunk coordinate to avoid re-scanning every frame
+    // Distance-gated Physics Bubble & Shadow Casting tracking
+    private readonly HashSet<Vector2Int> _activeColliderChunks = new();
+    private readonly HashSet<Vector2Int> _activeShadowChunks   = new();
+
+    // Reusable scratch collections
+    private readonly List<Vector2Int> _scratchCoords   = new(256);
+    private readonly List<Vector2Int> _scratchToRemove = new(64);
+
+    // Streaming focus tracking
     private Vector2Int _lastPlayerChunkCoord = new Vector2Int(int.MinValue, int.MinValue);
+    private Vector2Int _currentFocusCoord    = Vector2Int.zero;
+    private int        _lastViewDistance     = -1;
+    private int        _lastLod0Radius       = -1;
+    private int        _lastLod1Radius       = -1;
+    private bool       _lastEnableLod        = false;
+    private bool       _isBootstrapMode      = false;
+    private float      _nextDynamicBubbleCheckTime;
+    private float      _nextFocusSyncTime;
 
-    // Resolved seed (may be randomised if settings.seed == 0)
-    private int _seed;
-
-    // Session base seed (first dimension's settings.seed, or random if that is 0).
-    // Every dimension derives its own seed from this — see ResolveDimensionSeed().
-    private int _masterSeed;
-
-    // Guards EnsureInitialized() so it only ever does its work once, no matter
-    // whether it's triggered by Awake() or by an early GetSpawnPosition() call.
+    // Seeds & init guard
+    private int  _seed;
+    private int  _masterSeed;
     private bool _initialized = false;
 
-    // ── Public Accessors ──────────────────────────────────────────────────────
-    public DimensionProfile CurrentDimensionProfile => currentDimensionProfile;
-    public VoxelWorldSettings Settings => settings;
-    public WorldGenerator WorldGenerator => worldGenerator;
-    public Transform PlayerTransform => playerTransform;
-    public int Seed => _seed;
-    public int MasterSeed => _masterSeed;
+    private static readonly Vector2Int[] OrthogonalOffsets =
+    {
+        new(-1,  0),
+        new( 1,  0),
+        new( 0, -1),
+        new( 0,  1)
+    };
 
-    /// <summary>
-    /// Seed for a dimension: its own settings.seed if set, otherwise the session master seed,
-    /// then salted through DimensionSeed (salt 0 = unchanged).
-    /// </summary>
+    private bool UseBrgPipeline => settings != null && settings.useBurstBrgPipeline && _subchunkEngine != null;
+
+    // ── Public Accessors & HUD Telemetry ──────────────────────────────────────
+    public DimensionProfile   CurrentDimensionProfile => currentDimensionProfile;
+    public VoxelWorldSettings Settings                => settings;
+    public WorldGenerator     WorldGenerator          => worldGenerator;
+    public Transform          PlayerTransform         => playerTransform;
+    public int                Seed                    => _seed;
+    public int                MasterSeed              => _masterSeed;
+
+    public bool IsBrgActive           => UseBrgPipeline;
+    public int ActiveChunkCount       => UseBrgPipeline ? _activeBrgColumns.Count : _activeChunks.Count;
+    public int CachedChunkCount       => _chunkDataCache.Count;
+    public int GenQueueCount          => _scheduler != null ? _scheduler.PendingCount : 0;
+    public int RebuildQueueCount      => UseBrgPipeline
+        ? (_subchunkEngine.PendingSubchunkMeshes + _subchunkEngine.PendingLodJobs + _readyToActivate.Count)
+        : ((_meshScheduler != null ? _meshScheduler.PendingCount : 0) + _pendingUploads.Count + _readyToActivate.Count);
+    public int ActiveColliderCount    => UseBrgPipeline ? _subchunkEngine.ActiveColliderSubchunks : _activeColliderChunks.Count;
+    public int ActiveShadowChunkCount => _activeShadowChunks.Count;
+    public int BrgSubchunkCount       => UseBrgPipeline ? _subchunkEngine.TotalBrgSubchunks : 0;
+    public int VisibleLod0Subchunks   => UseBrgPipeline ? _subchunkEngine.VisibleLod0Subchunks : 0;
+    public int Lod1ColumnCount        => UseBrgPipeline ? _subchunkEngine.LiveLod1Columns : 0;
+    public int Lod2ColumnCount        => UseBrgPipeline ? _subchunkEngine.LiveLod2Columns : 0;
+
     private int ResolveDimensionSeed(DimensionProfile profile, VoxelWorldSettings dimensionSettings)
     {
         int baseSeed = dimensionSettings != null && dimensionSettings.seed != 0 ? dimensionSettings.seed : _masterSeed;
         return DimensionSeed.Derive(baseSeed, profile.dimensionId, profile.seedSalt);
     }
-    public int ActiveChunkCount => _activeChunks.Count;
-    public int CachedChunkCount => _chunkDataCache.Count;
-    public int RebuildQueueCount => _rebuildQueue.Count;
 
     // ── Unity lifecycle ───────────────────────────────────────────────────────
 
@@ -126,14 +135,16 @@ public class VoxelWorldManager : MonoBehaviour, IChunkNeighbourSampler
         EnsureInitialized();
     }
 
-    /// <summary>
-    /// One-time setup: validates references, initializes the block registry, and
-    /// resolves the world seed. Normally this just runs from Awake(). It's pulled
-    /// out into its own method — and called again from GetSpawnPosition() — so a
-    /// spawn script can safely ask for a spawn point from ITS OWN Awake(), without
-    /// relying on Unity having already run VoxelWorldManager.Awake() first (Unity
-    /// doesn't guarantee Awake() order between different components).
-    /// </summary>
+    private void OnDestroy()
+    {
+        _scheduler?.CancelAndClear();
+        _meshScheduler?.CancelAndClear();
+        ClearPendingUploads();
+        _subchunkEngine?.Dispose();
+        _subchunkEngine = null;
+        VoxelAtlasArrayBuilder.DisposeAll();
+    }
+
     private void EnsureInitialized()
     {
         if (_initialized) return;
@@ -151,21 +162,35 @@ public class VoxelWorldManager : MonoBehaviour, IChunkNeighbourSampler
         _masterSeed = settings != null && settings.seed != 0 ? settings.seed : Random.Range(1, int.MaxValue);
         _seed = currentDimensionProfile != null ? ResolveDimensionSeed(currentDimensionProfile, settings) : _masterSeed;
 
-        // Let the generator bake anything it'll need off-thread (e.g. an
-        // AnimationCurve → LUT) BEFORE we ever dispatch a background Generate().
         if (worldGenerator != null)
             worldGenerator.Prepare();
 
-        if (worldGenerator != null && settings != null)
-            _scheduler = new ChunkGenerationScheduler(worldGenerator, settings, _seed, settings.maxConcurrentChunkGenerations);
+        int chunkLayer = chunkPrefab != null ? chunkPrefab.layer : 11;
+        _subchunkEngine = new VoxelSubchunkEngine(transform, chunkLayer);
+        if (settings != null && settings.useBurstBrgPipeline)
+            _subchunkEngine.ConfigureDimension(settings, worldGenerator, _seed);
 
+        CreateSchedulers();
         _initialized = true;
     }
 
+    private void CreateSchedulers()
+    {
+        _scheduler?.CancelAndClear();
+        _meshScheduler?.CancelAndClear();
+
+        if (worldGenerator != null && settings != null)
+        {
+            _scheduler = new ChunkGenerationScheduler(worldGenerator, settings, _seed, settings.maxConcurrentChunkGenerations);
+            if (!settings.useBurstBrgPipeline)
+                _meshScheduler = new ChunkMeshScheduler(settings);
+            else
+                _meshScheduler = null;
+        }
+    }
+
     /// <summary>
-    /// Switches the active dimension. Unloads and pools active chunk GameObjects,
-    /// cancels background generation for the previous dimension, swaps generator/settings,
-    /// swaps in the target dimension's chunk data cache, and prepares streaming.
+    /// Switches the active dimension cleanly across both BRG and fallback paths.
     /// </summary>
     public void SwitchDimension(DimensionProfile newProfile, Dictionary<Vector2Int, VoxelChunkData> targetCache)
     {
@@ -175,78 +200,75 @@ public class VoxelWorldManager : MonoBehaviour, IChunkNeighbourSampler
             return;
         }
 
-        // 1. Unload all active chunks into pool
-        var activeList = new List<Vector2Int>(_activeChunks.Keys);
-        for (int i = 0; i < activeList.Count; i++)
-        {
-            UnloadChunk(activeList[i]);
-        }
-        _activeChunks.Clear();
-        _desiredChunks.Clear();
-        _rebuildQueue.Clear();
-        _queuedRebuilds.Clear();
+        // 1. Cancel background schedulers & clear renderers
+        _scheduler?.CancelAndClear();
+        _meshScheduler?.CancelAndClear();
+        ClearPendingUploads();
+        _subchunkEngine?.ClearAllRenderData();
 
-        // 2. Cancel and clear background generation scheduler
-        if (_scheduler != null)
-        {
-            _scheduler.CancelAndClear();
-        }
+        // 2. Unload legacy active chunks into pool
+        _scratchCoords.Clear();
+        foreach (var coord in _activeChunks.Keys)
+            _scratchCoords.Add(coord);
+        for (int i = 0; i < _scratchCoords.Count; i++)
+            UnloadLegacyChunk(_scratchCoords[i]);
+
+        _activeChunks.Clear();
+        _activeBrgColumns.Clear();
+        _desiredActiveChunks.Clear();
+        _desiredDataChunks.Clear();
+        _desiredLodCells.Clear();
+        _pendingActivation.Clear();
+        _readyToActivate.Clear();
+        _readyToActivateSet.Clear();
+        _activeColliderChunks.Clear();
+        _activeShadowChunks.Clear();
+        _bakingChunks.Clear();
+        _modifiedChunks.Clear();
 
         // 3. Swap profile, settings, generator
         currentDimensionProfile = newProfile;
-        settings = newProfile.settings;
-        worldGenerator = newProfile.generator;
+        settings                = newProfile.settings;
+        worldGenerator          = newProfile.generator;
 
         if (settings != null && settings.blockRegistry != null)
-        {
             settings.blockRegistry.Initialize();
-        }
 
-        // Derive dimension seed (stable hash; salt 0 keeps the base seed untouched — see DimensionSeed)
         _seed = ResolveDimensionSeed(newProfile, settings);
 
-        // Prepare generator
         if (worldGenerator != null)
-        {
             worldGenerator.Prepare();
-        }
 
         // 4. Swap chunk data cache reference
         _chunkDataCache.Clear();
         if (targetCache != null)
         {
             foreach (var kvp in targetCache)
-            {
                 _chunkDataCache[kvp.Key] = kvp.Value;
-            }
         }
 
-        // 5. Create fresh scheduler
-        if (worldGenerator != null && settings != null)
-        {
-            _scheduler = new ChunkGenerationScheduler(worldGenerator, settings, _seed, settings.maxConcurrentChunkGenerations);
-        }
+        // 5. Reconfigure BRG engine & fresh schedulers
+        if (settings != null && settings.useBurstBrgPipeline && _subchunkEngine != null)
+            _subchunkEngine.ConfigureDimension(settings, worldGenerator, _seed);
+
+        CreateSchedulers();
 
         // 6. Reset player tracking coord
         _lastPlayerChunkCoord = new Vector2Int(int.MinValue, int.MinValue);
+        _lastViewDistance     = -1;
+        _isBootstrapMode      = false;
     }
 
-    /// <summary>Copies current chunk cache contents into the destination dictionary.</summary>
     public void ExportChunkDataCache(Dictionary<Vector2Int, VoxelChunkData> destination)
     {
         if (destination == null) return;
         destination.Clear();
         foreach (var kvp in _chunkDataCache)
-        {
             destination[kvp.Key] = kvp.Value;
-        }
     }
 
     private void Start()
     {
-        // If no player was assigned in the Inspector, someone (e.g.
-        // WorldBootstrapper) is going to call AttachPlayer() later once it's
-        // spawned the player prefab — streaming simply doesn't start until then.
         if (playerTransform != null)
             UpdateStreamingFromPlayer(force: true);
     }
@@ -256,211 +278,802 @@ public class VoxelWorldManager : MonoBehaviour, IChunkNeighbourSampler
         if (playerTransform != null)
             UpdateStreamingFromPlayer(force: false);
 
+        SyncSchedulerFocusIfDue();
         DrainGeneratedChunks();
-        ProcessRebuildQueue();
+        ProcessReadyActivations();
+
+        if (UseBrgPipeline)
+        {
+            _subchunkEngine.Tick(
+                _chunkDataCache,
+                IsInPhysicsBubble,
+                IsInShadowRange,
+                ResolveActiveCamera(),
+                _isBootstrapMode);
+        }
+        else
+        {
+            DrainBuiltMeshesLegacy();
+            FinalizeCompletedColliderBakesLegacy();
+        }
+
+        if (playerTransform != null && VoxelGridMotor.ActiveMotors.Count > 0 && Time.unscaledTime >= _nextDynamicBubbleCheckTime)
+        {
+            _nextDynamicBubbleCheckTime = Time.unscaledTime + 0.25f;
+            RefreshPhysicsAndShadowBubbles();
+        }
     }
 
-    // ── Streaming ─────────────────────────────────────────────────────────────
+    public void ForceRefreshStreaming()
+    {
+        if (playerTransform != null)
+            UpdateStreamingFromPlayer(force: true);
+    }
+
+    /// <summary>Rebuilds all currently active chunks (used by DevMenu Debug Ores / Rebuild).</summary>
+    public void RebuildAllActiveChunks()
+    {
+        if (UseBrgPipeline)
+        {
+            foreach (var coord in _activeBrgColumns)
+            {
+                if (_chunkDataCache.TryGetValue(coord, out VoxelChunkData data))
+                    _subchunkEngine.EnqueueColumn(coord, data, _chunkDataCache, IsInPhysicsBubble(coord), highPriority: false);
+            }
+            // Refresh LOD rings so debug mode updates distant rings too
+            _subchunkEngine.UpdateDesiredLodRings(null);
+            _subchunkEngine.UpdateDesiredLodRings(_desiredLodCells);
+        }
+        else
+        {
+            foreach (var coord in _activeChunks.Keys)
+                EnqueueRebuild(coord);
+        }
+    }
+
+    // ── Streaming & 3-Tier Quantized LOD Ring Planning ────────────────────────
 
     private void UpdateStreamingFromPlayer(bool force)
     {
         Vector2Int playerChunkCoord = WorldToChunkCoord(playerTransform.position);
+        int currentViewDist = settings != null ? settings.viewDistanceInChunks : 8;
+        int currentLod0     = settings != null ? settings.lod0RadiusInChunks : 12;
+        int currentLod1     = settings != null ? settings.lod1RadiusInChunks : 24;
+        bool currentUseLod  = settings != null && settings.enableLodRings;
 
-        if (!force && playerChunkCoord == _lastPlayerChunkCoord) return;
-        _lastPlayerChunkCoord = playerChunkCoord;
-
-        UpdateStreamingAround(playerChunkCoord, settings.viewDistanceInChunks);
-    }
-
-    /// <summary>
-    /// Core streaming step: unloads active chunks outside range of
-    /// centerChunkCoord, and requests (possibly async) loading for every chunk
-    /// inside it that isn't active yet. Shared by per-frame player streaming and
-    /// by BeginAreaLoad()'s pre-spawn load, so there's exactly one code path for
-    /// "make this area exist" — no risk of the two drifting apart.
-    /// </summary>
-    private void UpdateStreamingAround(Vector2Int centerChunkCoord, int range)
-    {
-        // ── Collect which chunks SHOULD be loaded ─────────────────────────
-        var desired = new HashSet<Vector2Int>();
-        for (int cx = -range; cx <= range; cx++)
-        for (int cz = -range; cz <= range; cz++)
-            desired.Add(centerChunkCoord + new Vector2Int(cx, cz));
-
-        // ── Unload chunks that are now out of range ────────────────────────
-        var toUnload = new List<Vector2Int>();
-        foreach (var coord in _activeChunks.Keys)
-            if (!desired.Contains(coord)) toUnload.Add(coord);
-
-        foreach (var coord in toUnload) UnloadChunk(coord);
-
-        _desiredChunks = desired;
-
-        // ── Request load/activate for chunks that are now in range ─────────
-        // Sort requests by distance to player so closest chunks generate and load first
-        var toRequest = new List<Vector2Int>();
-        foreach (var coord in desired)
-        {
-            if (!_activeChunks.ContainsKey(coord))
-                toRequest.Add(coord);
-        }
-
-        toRequest.Sort((a, b) =>
-        {
-            int distA = (a.x - centerChunkCoord.x) * (a.x - centerChunkCoord.x) + (a.y - centerChunkCoord.y) * (a.y - centerChunkCoord.y);
-            int distB = (b.x - centerChunkCoord.x) * (b.x - centerChunkCoord.x) + (b.y - centerChunkCoord.y) * (b.y - centerChunkCoord.y);
-            return distA.CompareTo(distB);
-        });
-
-        for (int i = 0; i < toRequest.Count; i++)
-            RequestChunkLoad(toRequest[i]);
-    }
-
-    // ── Chunk load / unload ───────────────────────────────────────────────────
-
-    /// <summary>Loads coord's data immediately if it's already cached (e.g. the
-    /// player revisiting a chunk), otherwise queues background generation —
-    /// ActivateChunk() runs later, from DrainGeneratedChunks(), once it's ready.</summary>
-    private void RequestChunkLoad(Vector2Int coord)
-    {
-        if (_chunkDataCache.TryGetValue(coord, out VoxelChunkData data))
-        {
-            ActivateChunk(coord, data);
+        if (!force &&
+            playerChunkCoord == _lastPlayerChunkCoord &&
+            currentViewDist  == _lastViewDistance &&
+            currentLod0      == _lastLod0Radius &&
+            currentLod1      == _lastLod1Radius &&
+            currentUseLod    == _lastEnableLod)
             return;
+
+        _lastPlayerChunkCoord = playerChunkCoord;
+        _lastViewDistance     = currentViewDist;
+        _lastLod0Radius       = currentLod0;
+        _lastLod1Radius       = currentLod1;
+        _lastEnableLod        = currentUseLod;
+        _currentFocusCoord    = playerChunkCoord;
+        _isBootstrapMode      = false;
+
+        UpdateStreamingAround(playerChunkCoord, currentViewDist, circular: true);
+        RefreshPhysicsAndShadowBubbles();
+        EnforceCacheBudget();
+    }
+
+    private void SyncSchedulerFocusIfDue()
+    {
+        if (Time.unscaledTime < _nextFocusSyncTime) return;
+        _nextFocusSyncTime = Time.unscaledTime + 0.2f;
+
+        Vector3 forward = ResolveLookForward();
+        _scheduler?.UpdateFocusAndPrune(_currentFocusCoord, forward, null);
+        _meshScheduler?.UpdateFocusAndPrune(_currentFocusCoord, forward, null);
+    }
+
+    private Camera ResolveActiveCamera()
+    {
+        if (WorldRaycaster.Instance != null && WorldRaycaster.Instance.PlayerCamera != null)
+            return WorldRaycaster.Instance.PlayerCamera;
+        return Camera.main;
+    }
+
+    private Vector3 ResolveLookForward()
+    {
+        Camera cam = ResolveActiveCamera();
+        if (cam != null) return cam.transform.forward;
+        return playerTransform != null ? playerTransform.forward : Vector3.forward;
+    }
+
+    private static int FloorDiv(int a, int b)
+        => a >= 0 ? a / b : (a - b + 1) / b;
+
+    private void UpdateStreamingAround(Vector2Int centerChunkCoord, int range, bool circular)
+    {
+        _currentFocusCoord = centerChunkCoord;
+
+        bool canUseLodRings = circular
+            && UseBrgPipeline
+            && settings.enableLodRings
+            && (currentDimensionProfile == null || !currentDimensionProfile.isEnclosed)
+            && worldGenerator is OverworldGenerator
+            && range > settings.lod0RadiusInChunks;
+
+        var desiredActive = new HashSet<Vector2Int>();
+        var desiredData   = new HashSet<Vector2Int>();
+        _desiredLodCells.Clear();
+
+        int effectiveLod0Radius = range;
+
+        if (canUseLodRings)
+        {
+            // Exact crack-free, overlap-free quantized 3-tier partition:
+            //   4×4 mega-cells -> either LOD2 (64m) OR 4×(2×2 super-cells)
+            //   2×2 super-cells -> either LOD1 (32m) OR 4×(1×1 LOD0 chunks)
+            int r0 = Mathf.Max(4, (Mathf.Min(range, settings.lod0RadiusInChunks) / 2) * 2);
+            int r1 = Mathf.Max(r0, (Mathf.Min(range, settings.lod1RadiusInChunks) / 4) * 4);
+            int r2 = ((range + 3) / 4) * 4;
+            effectiveLod0Radius = r0 + 2;
+
+            int q0x = FloorDiv(centerChunkCoord.x, 2) * 2;
+            int q0z = FloorDiv(centerChunkCoord.y, 2) * 2;
+            int q1x = FloorDiv(centerChunkCoord.x, 4) * 4;
+            int q1z = FloorDiv(centerChunkCoord.y, 4) * 4;
+
+            int centerMx = q1x / 4;
+            int centerMz = q1z / 4;
+            int megaSpan = r2 / 4 + 1;
+
+            int r0Sq = r0 * r0;
+            int r1Sq = r1 * r1;
+            int r2Sq = r2 * r2;
+
+            int q0CenterX = q0x + 1;
+            int q0CenterZ = q0z + 1;
+            int q1CenterX = q1x + 2;
+            int q1CenterZ = q1z + 2;
+
+            for (int dmx = -megaSpan; dmx <= megaSpan; dmx++)
+            {
+                int mx = centerMx + dmx;
+                int mcx = mx * 4 + 2;
+                int mdx = mcx - q1CenterX;
+
+                for (int dmz = -megaSpan; dmz <= megaSpan; dmz++)
+                {
+                    int mz = centerMz + dmz;
+                    int mcz = mz * 4 + 2;
+                    int mdz = mcz - q1CenterZ;
+
+                    int d2Mega = mdx * mdx + mdz * mdz;
+                    if (d2Mega > r2Sq) continue;
+
+                    if (d2Mega > r1Sq)
+                    {
+                        _desiredLodCells.Add(new VoxelSubchunkEngine.LodCellKey(2, mx, mz));
+                    }
+                    else
+                    {
+                        // Subdivide into 4 exact 2×2 super-cells
+                        for (int ox = 0; ox < 2; ox++)
+                        for (int oz = 0; oz < 2; oz++)
+                        {
+                            int sx = mx * 2 + ox;
+                            int sz = mz * 2 + oz;
+                            int scx = sx * 2 + 1;
+                            int scz = sz * 2 + 1;
+                            int sdx = scx - q0CenterX;
+                            int sdz = scz - q0CenterZ;
+
+                            if (sdx * sdx + sdz * sdz <= r0Sq)
+                            {
+                                // Subdivide into 4 exact 1×1 LOD0 chunks
+                                for (int ix = 0; ix < 2; ix++)
+                                for (int iz = 0; iz < 2; iz++)
+                                {
+                                    var c = new Vector2Int(sx * 2 + ix, sz * 2 + iz);
+                                    desiredActive.Add(c);
+                                }
+                            }
+                            else
+                            {
+                                _desiredLodCells.Add(new VoxelSubchunkEngine.LodCellKey(1, sx, sz));
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Data ring = every LOD0 chunk + its 4 orthogonal neighbors for 100% seamless border culling
+            foreach (var c in desiredActive)
+            {
+                desiredData.Add(c);
+                desiredData.Add(new Vector2Int(c.x - 1, c.y));
+                desiredData.Add(new Vector2Int(c.x + 1, c.y));
+                desiredData.Add(new Vector2Int(c.x, c.y - 1));
+                desiredData.Add(new Vector2Int(c.x, c.y + 1));
+            }
+        }
+        else
+        {
+            int dataRange = range + 1;
+            int activeRadiusSq = range * range;
+            int dataRadiusSq   = dataRange * dataRange;
+
+            for (int dx = -dataRange; dx <= dataRange; dx++)
+            {
+                for (int dz = -dataRange; dz <= dataRange; dz++)
+                {
+                    int distSq = dx * dx + dz * dz;
+                    if (circular && distSq > dataRadiusSq) continue;
+
+                    var coord = new Vector2Int(centerChunkCoord.x + dx, centerChunkCoord.y + dz);
+                    desiredData.Add(coord);
+
+                    bool inActive = circular
+                        ? (distSq <= activeRadiusSq)
+                        : (Mathf.Abs(dx) <= range && Mathf.Abs(dz) <= range);
+
+                    if (inActive)
+                        desiredActive.Add(coord);
+                }
+            }
         }
 
-        _scheduler.Enqueue(coord);
+        // ── Unload LOD0 chunks outside desiredActive ──────────────────────────
+        _scratchToRemove.Clear();
+        if (UseBrgPipeline)
+        {
+            foreach (var coord in _activeBrgColumns)
+            {
+                if (!desiredActive.Contains(coord))
+                    _scratchToRemove.Add(coord);
+            }
+            for (int i = 0; i < _scratchToRemove.Count; i++)
+                UnloadBrgColumn(_scratchToRemove[i]);
+
+            int sectionCount = (settings.TotalWorldHeight + VoxelChunkData.SECTION_HEIGHT - 1) / VoxelChunkData.SECTION_HEIGHT;
+            _subchunkEngine.UpdateFocus(centerChunkCoord, effectiveLod0Radius, sectionCount, settings.minHeight);
+            _subchunkEngine.UpdateDesiredLodRings(_desiredLodCells);
+        }
+        else
+        {
+            foreach (var coord in _activeChunks.Keys)
+            {
+                if (!desiredActive.Contains(coord))
+                    _scratchToRemove.Add(coord);
+            }
+            for (int i = 0; i < _scratchToRemove.Count; i++)
+                UnloadLegacyChunk(_scratchToRemove[i]);
+        }
+
+        // Prune pending activation set
+        _scratchToRemove.Clear();
+        foreach (var coord in _pendingActivation)
+        {
+            if (!desiredActive.Contains(coord))
+                _scratchToRemove.Add(coord);
+        }
+        for (int i = 0; i < _scratchToRemove.Count; i++)
+            _pendingActivation.Remove(_scratchToRemove[i]);
+
+        _desiredActiveChunks = desiredActive;
+        _desiredDataChunks   = desiredData;
+
+        // Prune out-of-range queued work from background schedulers
+        Vector3 forward = ResolveLookForward();
+        _scheduler?.UpdateFocusAndPrune(centerChunkCoord, forward, _desiredDataChunks);
+        _meshScheduler?.UpdateFocusAndPrune(centerChunkCoord, forward, _desiredActiveChunks);
+
+        // ── Request missing chunk DATA, closest-first ─────────────────────────
+        _scratchCoords.Clear();
+        foreach (var coord in _desiredDataChunks)
+        {
+            if (!_chunkDataCache.ContainsKey(coord))
+                _scratchCoords.Add(coord);
+        }
+
+        if (_scratchCoords.Count > 0)
+        {
+            SortByDistance(_scratchCoords, centerChunkCoord);
+            _scheduler?.EnqueueBatch(_scratchCoords);
+        }
+
+        // ── Activate desiredActive LOD0 chunks whose neighbors are ready ──────
+        _scratchCoords.Clear();
+        foreach (var coord in _desiredActiveChunks)
+        {
+            if (IsColumnActive(coord)) continue;
+
+            if (_chunkDataCache.ContainsKey(coord) && HasAllOrthogonalNeighborsCached(coord))
+            {
+                _pendingActivation.Remove(coord);
+                _scratchCoords.Add(coord);
+            }
+            else
+            {
+                _pendingActivation.Add(coord);
+            }
+        }
+
+        if (_scratchCoords.Count > 0)
+        {
+            SortByDistance(_scratchCoords, centerChunkCoord);
+            for (int i = 0; i < _scratchCoords.Count; i++)
+                QueueForActivation(_scratchCoords[i]);
+        }
     }
 
-    /// <summary>Attaches data to a (possibly pooled) VoxelChunk GameObject and
-    /// queues it for a mesh rebuild. Main thread only.</summary>
-    private void ActivateChunk(Vector2Int coord, VoxelChunkData data)
+    private bool IsColumnActive(Vector2Int coord)
+        => UseBrgPipeline ? _activeBrgColumns.Contains(coord) : _activeChunks.ContainsKey(coord);
+
+    private static void SortByDistance(List<Vector2Int> coords, Vector2Int center)
     {
-        VoxelChunk chunk = GetOrCreateChunkObject();
-        chunk.gameObject.SetActive(true);
-        chunk.SetData(data, settings, settings.chunkMaterial);
-        _activeChunks[coord] = chunk;
-
-        EnqueueRebuild(coord);
-
-        // Rebuild active orthogonal neighbours so cross-chunk boundary faces
-        // (water surface/interior, cave borders, etc.) are properly culled against this new chunk.
-        EnqueueRebuildIfActive(coord + new Vector2Int(-1, 0));
-        EnqueueRebuildIfActive(coord + new Vector2Int( 1, 0));
-        EnqueueRebuildIfActive(coord + new Vector2Int( 0,-1));
-        EnqueueRebuildIfActive(coord + new Vector2Int( 0, 1));
+        coords.Sort((a, b) =>
+        {
+            int da = (a.x - center.x) * (a.x - center.x) + (a.y - center.y) * (a.y - center.y);
+            int db = (b.x - center.x) * (b.x - center.x) + (b.y - center.y) * (b.y - center.y);
+            return da.CompareTo(db);
+        });
     }
 
-    private void UnloadChunk(Vector2Int coord)
+    private bool HasAllOrthogonalNeighborsCached(Vector2Int coord)
+    {
+        return _chunkDataCache.ContainsKey(new Vector2Int(coord.x - 1, coord.y))
+            && _chunkDataCache.ContainsKey(new Vector2Int(coord.x + 1, coord.y))
+            && _chunkDataCache.ContainsKey(new Vector2Int(coord.x, coord.y - 1))
+            && _chunkDataCache.ContainsKey(new Vector2Int(coord.x, coord.y + 1));
+    }
+
+    private void QueueForActivation(Vector2Int coord)
+    {
+        if (IsColumnActive(coord)) return;
+        if (_readyToActivateSet.Add(coord))
+            _readyToActivate.Enqueue(coord);
+    }
+
+    // ── Chunk Load / Unload ───────────────────────────────────────────────────
+
+    private void ActivateColumn(Vector2Int coord, VoxelChunkData data)
+    {
+        bool castShadows  = IsInShadowRange(coord);
+        bool wantCollider = IsInPhysicsBubble(coord);
+
+        if (castShadows)  _activeShadowChunks.Add(coord);
+        if (wantCollider) _activeColliderChunks.Add(coord);
+
+        if (UseBrgPipeline)
+        {
+            _activeBrgColumns.Add(coord);
+            _subchunkEngine.EnqueueColumn(coord, data, _chunkDataCache, buildCollider: wantCollider, highPriority: _isBootstrapMode);
+        }
+        else
+        {
+            VoxelChunk chunk = GetOrCreateChunkObject();
+            chunk.gameObject.SetActive(true);
+            chunk.SetData(data, settings, settings.chunkMaterial);
+            chunk.SetShadowCasting(castShadows);
+            _activeChunks[coord] = chunk;
+            DispatchMeshBuildLegacy(coord, chunk, buildCollider: wantCollider, highPriority: _isBootstrapMode);
+        }
+    }
+
+    private void UnloadBrgColumn(Vector2Int coord)
+    {
+        if (!_activeBrgColumns.Remove(coord)) return;
+        _activeColliderChunks.Remove(coord);
+        _activeShadowChunks.Remove(coord);
+        _subchunkEngine.UnloadColumn(coord);
+    }
+
+    private void UnloadLegacyChunk(Vector2Int coord)
     {
         if (!_activeChunks.TryGetValue(coord, out VoxelChunk chunk)) return;
 
-        _queuedRebuilds.Remove(coord);
+        _activeColliderChunks.Remove(coord);
+        _activeShadowChunks.Remove(coord);
+        _bakingChunks.Remove(chunk);
+
         chunk.Reset();
         chunk.gameObject.SetActive(false);
         _pool.Enqueue(chunk);
         _activeChunks.Remove(coord);
-        // NOTE: _chunkDataCache keeps the data so re-entering doesn't re-generate
     }
 
-    /// <summary>Returns coord's chunk data from cache, generating it SYNCHRONOUSLY
-    /// (blocking, main thread) if it isn't cached yet. Deliberately not async —
-    /// used only by GetSpawnPosition(), which needs a single chunk's answer
-    /// immediately, once, at startup. Everything else goes through the async
-    /// RequestChunkLoad()/ChunkGenerationScheduler path instead.</summary>
     private VoxelChunkData GetOrGenerateChunkData(Vector2Int coord)
     {
         if (!_chunkDataCache.TryGetValue(coord, out VoxelChunkData data))
         {
             data = new VoxelChunkData(coord, settings.chunkWidth, settings.TotalWorldHeight);
             worldGenerator.Generate(data, settings, _seed);
+            data.PrecomputeLightEmitterFlag(settings.blockRegistry);
             _chunkDataCache[coord] = data;
         }
         return data;
     }
 
-    /// <summary>Main thread. Picks up every chunk the background scheduler has
-    /// finished generating since last frame, caches it, and activates it if it's
-    /// still desired (the player may have moved away while it was generating).</summary>
+    // ── Frame Pipelines ───────────────────────────────────────────────────────
+
     private void DrainGeneratedChunks()
     {
-        _drainBuffer.Clear();
-        _scheduler.DrainCompleted(_drainBuffer, int.MaxValue); // cheap — just data handoff, no mesh work here
+        if (_scheduler == null) return;
 
-        // Pass 1: Cache all finished chunk datas first so any cross-chunk neighbour
-        // lookup from any chunk activated in Pass 2 immediately sees its neighbours.
-        for (int i = 0; i < _drainBuffer.Count; i++)
+        _drainDataBuffer.Clear();
+        _scheduler.DrainCompleted(_drainDataBuffer, 128);
+        if (_drainDataBuffer.Count == 0) return;
+
+        for (int i = 0; i < _drainDataBuffer.Count; i++)
         {
-            _chunkDataCache[_drainBuffer[i].coord] = _drainBuffer[i].data;
+            var (coord, data) = _drainDataBuffer[i];
+            if (!_chunkDataCache.ContainsKey(coord))
+                _chunkDataCache[coord] = data;
         }
 
-        // Pass 2: Activate chunks that are desired.
-        for (int i = 0; i < _drainBuffer.Count; i++)
+        for (int i = 0; i < _drainDataBuffer.Count; i++)
         {
-            var (coord, data) = _drainBuffer[i];
-            if (_desiredChunks.Contains(coord) && !_activeChunks.ContainsKey(coord))
-                ActivateChunk(coord, data);
+            Vector2Int coord = _drainDataBuffer[i].coord;
+            TryPromotePendingActivation(coord);
+            for (int d = 0; d < 4; d++)
+                TryPromotePendingActivation(coord + OrthogonalOffsets[d]);
         }
     }
 
-    // ── Rebuild queue ─────────────────────────────────────────────────────────
+    private void TryPromotePendingActivation(Vector2Int coord)
+    {
+        if (!_pendingActivation.Contains(coord)) return;
+        if (IsColumnActive(coord))
+        {
+            _pendingActivation.Remove(coord);
+            return;
+        }
 
-    /// <summary>Adds coord to the rebuild queue (deduplicated).</summary>
+        if (_chunkDataCache.ContainsKey(coord) && HasAllOrthogonalNeighborsCached(coord))
+        {
+            _pendingActivation.Remove(coord);
+            QueueForActivation(coord);
+        }
+    }
+
+    private void ProcessReadyActivations()
+    {
+        if (_readyToActivate.Count == 0) return;
+
+        int maxPerFrame = _isBootstrapMode ? 64 : (UseBrgPipeline ? 32 : 16);
+        int activated = 0;
+
+        while (_readyToActivate.Count > 0 && activated < maxPerFrame)
+        {
+            Vector2Int coord = _readyToActivate.Dequeue();
+            _readyToActivateSet.Remove(coord);
+
+            if (!_desiredActiveChunks.Contains(coord)) continue;
+            if (IsColumnActive(coord)) continue;
+            if (!_chunkDataCache.TryGetValue(coord, out VoxelChunkData data)) continue;
+
+            ActivateColumn(coord, data);
+            activated++;
+        }
+    }
+
+    // ── Legacy Fallback Mesh Path (when useBurstBrgPipeline == false) ─────────
+
+    private void DispatchMeshBuildLegacy(Vector2Int coord, VoxelChunk chunk, bool buildCollider, bool highPriority)
+    {
+        if (_meshScheduler == null || chunk == null || chunk.Data == null) return;
+
+        chunk.IsMeshDirty = true;
+        ChunkNeighborhood3x3 neighbors = CaptureNeighborhood3x3(coord, chunk.Data);
+        var req = new MeshBuildRequest(coord, chunk.Data, in neighbors, chunk.Data.Version, buildCollider, highPriority);
+        _meshScheduler.Enqueue(in req);
+    }
+
+    private ChunkNeighborhood3x3 CaptureNeighborhood3x3(Vector2Int c, VoxelChunkData center)
+    {
+        _chunkDataCache.TryGetValue(new Vector2Int(c.x - 1, c.y + 1), out var nw);
+        _chunkDataCache.TryGetValue(new Vector2Int(c.x,     c.y + 1), out var n);
+        _chunkDataCache.TryGetValue(new Vector2Int(c.x + 1, c.y + 1), out var ne);
+        _chunkDataCache.TryGetValue(new Vector2Int(c.x - 1, c.y),     out var w);
+        _chunkDataCache.TryGetValue(new Vector2Int(c.x + 1, c.y),     out var e);
+        _chunkDataCache.TryGetValue(new Vector2Int(c.x - 1, c.y - 1), out var sw);
+        _chunkDataCache.TryGetValue(new Vector2Int(c.x,     c.y - 1), out var s);
+        _chunkDataCache.TryGetValue(new Vector2Int(c.x + 1, c.y - 1), out var se);
+        return new ChunkNeighborhood3x3(nw, n, ne, w, center, e, sw, s, se);
+    }
+
     public void EnqueueRebuild(Vector2Int coord)
     {
-        if (_queuedRebuilds.Add(coord))
+        if (UseBrgPipeline)
         {
-            _rebuildQueue.Enqueue(coord);
-            if (_activeChunks.TryGetValue(coord, out VoxelChunk chunk))
-                chunk.IsMeshDirty = true;
+            if (_activeBrgColumns.Contains(coord) && _chunkDataCache.TryGetValue(coord, out VoxelChunkData data))
+                _subchunkEngine.EnqueueColumn(coord, data, _chunkDataCache, IsInPhysicsBubble(coord), highPriority: false);
+            return;
+        }
+
+        if (_activeChunks.TryGetValue(coord, out VoxelChunk chunk) && chunk.Data != null)
+            DispatchMeshBuildLegacy(coord, chunk, buildCollider: IsInPhysicsBubble(coord), highPriority: false);
+    }
+
+    private void DrainBuiltMeshesLegacy()
+    {
+        if (_meshScheduler != null)
+        {
+            _drainMeshBuffer.Clear();
+            _meshScheduler.DrainCompleted(_drainMeshBuffer, 64);
+
+            for (int i = 0; i < _drainMeshBuffer.Count; i++)
+            {
+                CompletedMeshResult res = _drainMeshBuffer[i];
+                if (res.HighPriority)
+                    ApplyCompletedMeshResultLegacy(in res, immediateCollider: true);
+                else
+                    _pendingUploads.Enqueue(res);
+            }
+        }
+
+        if (_pendingUploads.Count == 0) return;
+
+        double budgetMs = _isBootstrapMode
+            ? 8.0
+            : (settings != null ? Mathf.Clamp(settings.meshUploadBudgetMs, 0.5f, 8f) : 2.0);
+
+        Stopwatch sw = Stopwatch.StartNew();
+        int uploaded = 0;
+
+        while (_pendingUploads.Count > 0)
+        {
+            if (uploaded > 0 && sw.Elapsed.TotalMilliseconds >= budgetMs)
+                break;
+
+            CompletedMeshResult res = _pendingUploads.Dequeue();
+            if (ApplyCompletedMeshResultLegacy(in res, immediateCollider: _isBootstrapMode))
+                uploaded++;
         }
     }
 
-    private void ProcessRebuildQueue()
+    private bool ApplyCompletedMeshResultLegacy(in CompletedMeshResult res, bool immediateCollider)
     {
-        int minBuilds = settings != null ? Mathf.Max(1, settings.maxChunkBuildsPerFrame) : 2;
-        int processed = 0;
-        var sw = System.Diagnostics.Stopwatch.StartNew();
-
-        while (_rebuildQueue.Count > 0)
+        bool applied = false;
+        try
         {
-            // Process at least minBuilds, and keep building if within 4ms frame budget
-            if (processed >= minBuilds && sw.ElapsedMilliseconds >= 4)
-                break;
+            if (_activeChunks.TryGetValue(res.Coord, out VoxelChunk chunk) &&
+                chunk.Data != null &&
+                chunk.Data.Version == res.Version)
+            {
+                bool wantCollider = IsInPhysicsBubble(res.Coord);
+                chunk.ApplyMesh(in res.MeshData, wantCollider: wantCollider, immediateCollider: immediateCollider);
 
-            Vector2Int coord = _rebuildQueue.Dequeue();
-            _queuedRebuilds.Remove(coord);
+                if (chunk.IsColliderBaking && !_bakingChunks.Contains(chunk))
+                    _bakingChunks.Add(chunk);
 
-            if (!_activeChunks.TryGetValue(coord, out VoxelChunk chunk)) continue;
-            if (chunk.Data == null) continue;
+                if (wantCollider)
+                {
+                    _activeColliderChunks.Add(res.Coord);
+                    if (!res.HasColliderData && chunk.HasWaterGeometry && chunk.HasSolidGeometry)
+                        DispatchMeshBuildLegacy(res.Coord, chunk, buildCollider: true, highPriority: true);
+                }
+                else
+                {
+                    _activeColliderChunks.Remove(res.Coord);
+                }
 
-            MeshData meshData = VoxelMeshBuilder.Build(chunk.Data, settings, this);
-            chunk.ApplyMesh(meshData);
-            processed++;
+                applied = true;
+            }
         }
+        finally
+        {
+            MeshBuilderBufferPool.Return(res.MeshData.Buffers);
+        }
+
+        return applied;
+    }
+
+    private void FinalizeCompletedColliderBakesLegacy()
+    {
+        for (int i = _bakingChunks.Count - 1; i >= 0; i--)
+        {
+            VoxelChunk chunk = _bakingChunks[i];
+            if (chunk == null || !chunk.IsColliderBaking)
+            {
+                _bakingChunks.RemoveAt(i);
+                continue;
+            }
+
+            if (chunk.TryFinalizeColliderBake(forceComplete: _isBootstrapMode))
+                _bakingChunks.RemoveAt(i);
+        }
+    }
+
+    private void ClearPendingUploads()
+    {
+        while (_pendingUploads.Count > 0)
+        {
+            var res = _pendingUploads.Dequeue();
+            MeshBuilderBufferPool.Return(res.MeshData.Buffers);
+        }
+    }
+
+    // ── Distance-Gated Physics Bubble & Shadow Range ──────────────────────────
+
+    private int GetPhysicsRadius()
+        => settings != null ? Mathf.Max(1, settings.physicsCollisionRadiusInChunks) : 3;
+
+    private int GetShadowChunkRadius()
+    {
+        int chunkW = settings != null ? Mathf.Max(1, settings.chunkWidth) : 16;
+        float shadowDist = QualitySettings.shadowDistance;
+        if (shadowDist <= 0.1f) shadowDist = 50f;
+        return Mathf.CeilToInt(shadowDist / chunkW) + 1;
+    }
+
+    private bool IsInPhysicsBubble(Vector2Int coord)
+    {
+        int physR = GetPhysicsRadius();
+        if (Mathf.Abs(coord.x - _currentFocusCoord.x) <= physR &&
+            Mathf.Abs(coord.y - _currentFocusCoord.y) <= physR)
+            return true;
+
+        var motors = VoxelGridMotor.ActiveMotors;
+        for (int i = 0; i < motors.Count; i++)
+        {
+            VoxelGridMotor motor = motors[i];
+            if (motor == null) continue;
+            Vector2Int mc = WorldToChunkCoord(motor.transform.position);
+            if (Mathf.Abs(coord.x - mc.x) <= 1 && Mathf.Abs(coord.y - mc.y) <= 1)
+                return true;
+        }
+
+        return false;
+    }
+
+    private bool IsInShadowRange(Vector2Int coord)
+    {
+        int sr = GetShadowChunkRadius();
+        int dx = coord.x - _currentFocusCoord.x;
+        int dz = coord.y - _currentFocusCoord.y;
+        return (dx * dx + dz * dz) <= sr * sr;
+    }
+
+    private void RefreshPhysicsAndShadowBubbles()
+    {
+        // 1. Disable colliders leaving Physics Bubble
+        _scratchToRemove.Clear();
+        foreach (var coord in _activeColliderChunks)
+        {
+            if (!IsInPhysicsBubble(coord))
+            {
+                if (UseBrgPipeline)
+                    _subchunkEngine.UpdateColumnCollision(coord, false, false);
+                else if (_activeChunks.TryGetValue(coord, out VoxelChunk chunk))
+                    chunk.UpdateCollisionState(false);
+
+                _scratchToRemove.Add(coord);
+            }
+        }
+        for (int i = 0; i < _scratchToRemove.Count; i++)
+            _activeColliderChunks.Remove(_scratchToRemove[i]);
+
+        // 2. Enable colliders entering Player & Robot Physics Bubbles
+        EnableCollidersAround(_currentFocusCoord, GetPhysicsRadius());
+        var motors = VoxelGridMotor.ActiveMotors;
+        for (int i = 0; i < motors.Count; i++)
+        {
+            VoxelGridMotor motor = motors[i];
+            if (motor != null) EnableCollidersAround(WorldToChunkCoord(motor.transform.position), 1);
+        }
+
+        // 3. Disable shadows leaving ShadowDistance
+        _scratchToRemove.Clear();
+        foreach (var coord in _activeShadowChunks)
+        {
+            if (!IsInShadowRange(coord))
+            {
+                if (UseBrgPipeline)
+                    _subchunkEngine.UpdateColumnShadowCasting(coord, false);
+                else if (_activeChunks.TryGetValue(coord, out VoxelChunk chunk))
+                    chunk.SetShadowCasting(false);
+
+                _scratchToRemove.Add(coord);
+            }
+        }
+        for (int i = 0; i < _scratchToRemove.Count; i++)
+            _activeShadowChunks.Remove(_scratchToRemove[i]);
+
+        // 4. Enable shadows entering ShadowDistance
+        int sr = GetShadowChunkRadius();
+        int srSq = sr * sr;
+        for (int dx = -sr; dx <= sr; dx++)
+        for (int dz = -sr; dz <= sr; dz++)
+        {
+            if (dx * dx + dz * dz > srSq) continue;
+            var coord = new Vector2Int(_currentFocusCoord.x + dx, _currentFocusCoord.y + dz);
+            if (_activeShadowChunks.Contains(coord)) continue;
+
+            if (UseBrgPipeline)
+            {
+                if (_activeBrgColumns.Contains(coord))
+                {
+                    _subchunkEngine.UpdateColumnShadowCasting(coord, true);
+                    _activeShadowChunks.Add(coord);
+                }
+            }
+            else if (_activeChunks.TryGetValue(coord, out VoxelChunk chunk))
+            {
+                chunk.SetShadowCasting(true);
+                _activeShadowChunks.Add(coord);
+            }
+        }
+    }
+
+    private void EnableCollidersAround(Vector2Int center, int radius)
+    {
+        for (int dx = -radius; dx <= radius; dx++)
+        for (int dz = -radius; dz <= radius; dz++)
+        {
+            var coord = new Vector2Int(center.x + dx, center.y + dz);
+            if (_activeColliderChunks.Contains(coord)) continue;
+
+            if (UseBrgPipeline)
+            {
+                if (!_activeBrgColumns.Contains(coord)) continue;
+                _subchunkEngine.UpdateColumnCollision(coord, true, immediate: _isBootstrapMode);
+                _activeColliderChunks.Add(coord);
+            }
+            else
+            {
+                if (!_activeChunks.TryGetValue(coord, out VoxelChunk chunk) || !chunk.HasAppliedMesh)
+                    continue;
+
+                bool needsRebuild = chunk.UpdateCollisionState(true, immediateCollider: _isBootstrapMode);
+                if (needsRebuild)
+                    DispatchMeshBuildLegacy(coord, chunk, buildCollider: true, highPriority: true);
+                else if (chunk.IsColliderBaking && !_bakingChunks.Contains(chunk))
+                    _bakingChunks.Add(chunk);
+
+                _activeColliderChunks.Add(coord);
+            }
+        }
+    }
+
+    // ── Bounded LRU Eviction for Unmodified Chunks ────────────────────────────
+
+    private void EnforceCacheBudget()
+    {
+        int maxCached = Mathf.Max(_desiredDataChunks.Count + 512, 1024);
+        if (_chunkDataCache.Count <= maxCached) return;
+
+        int targetEvictions = _chunkDataCache.Count - maxCached;
+        _scratchToRemove.Clear();
+
+        foreach (var coord in _chunkDataCache.Keys)
+        {
+            if (_desiredDataChunks.Contains(coord)) continue;
+            if (IsColumnActive(coord)) continue;
+            if (_modifiedChunks.Contains(coord)) continue;
+            _scratchToRemove.Add(coord);
+        }
+
+        if (_scratchToRemove.Count == 0) return;
+
+        Vector2Int center = _currentFocusCoord;
+        _scratchToRemove.Sort((a, b) =>
+        {
+            int da = (a.x - center.x) * (a.x - center.x) + (a.y - center.y) * (a.y - center.y);
+            int db = (b.x - center.x) * (b.x - center.x) + (b.y - center.y) * (b.y - center.y);
+            return db.CompareTo(da);
+        });
+
+        int count = Mathf.Min(targetEvictions, _scratchToRemove.Count);
+        for (int i = 0; i < count; i++)
+            _chunkDataCache.Remove(_scratchToRemove[i]);
     }
 
     // ── IChunkNeighbourSampler ────────────────────────────────────────────────
 
-    /// <summary>
-    /// Returns the block id at world-space block position (wx, wy, wz).
-    /// Used by VoxelMeshBuilder to resolve cross-chunk border faces.
-    /// </summary>
     public byte GetBlockAt(int wx, int wy, int wz)
     {
-        // Convert world block position to chunk coord
         Vector2Int coord = BlockToChunkCoord(wx, wz);
 
-        // If the chunk is active, query its data directly
-        if (_activeChunks.TryGetValue(coord, out VoxelChunk chunk) && chunk.Data != null)
-        {
-            int ly = settings.WorldYToLocal(wy);
-            int lx = wx - chunk.Data.WorldOriginX;
-            int lz = wz - chunk.Data.WorldOriginZ;
-            return chunk.Data.GetBlock(lx, ly, lz);
-        }
-
-        // If chunk data is cached but not active (e.g. just outside view)
         if (_chunkDataCache.TryGetValue(coord, out VoxelChunkData data))
         {
             int ly = settings.WorldYToLocal(wy);
@@ -469,47 +1082,89 @@ public class VoxelWorldManager : MonoBehaviour, IChunkNeighbourSampler
             return data.GetBlock(lx, ly, lz);
         }
 
-        return 0; // unknown chunk → treat as air
+        return 0;
     }
 
-    /// <summary>
-    /// True if the block at world-space block position (wx, wy, wz) is solid.
-    /// Convenience wrapper around GetBlockAt() + the block registry, meant for
-    /// device sensors (see VoxelBodySensor) that just need a yes/no answer.
-    /// Unloaded chunks read as air, same convention as GetBlockAt().
-    /// </summary>
     public bool IsSolidBlock(int wx, int wy, int wz)
         => settings.blockRegistry.IsSolid(GetBlockAt(wx, wy, wz));
 
-    // ── Public block editing API ──────────────────────────────────────────────
+    // ── Public Block Editing API (16× Faster Single-Subchunk Remesh in BRG!) ─
 
-    /// <summary>
-    /// Places or removes a block at world-space block position.
-    /// Automatically flags the chunk (and affected neighbours) for rebuild.
-    /// </summary>
     public bool TrySetBlock(int wx, int wy, int wz, byte id)
     {
         Vector2Int coord = BlockToChunkCoord(wx, wz);
+        if (!IsColumnActive(coord)) return false;
+        if (!_chunkDataCache.TryGetValue(coord, out VoxelChunkData data)) return false;
 
-        if (!_activeChunks.TryGetValue(coord, out VoxelChunk chunk)) return false;
-        if (!chunk.TrySetBlockWorld(wx, wy, wz, id, settings)) return false;
+        int lx = wx - data.WorldOriginX;
+        int ly = settings.WorldYToLocal(wy);
+        int lz = wz - data.WorldOriginZ;
+        if (!data.IsInBounds(lx, ly, lz)) return false;
 
-        EnqueueRebuild(coord);
+        data.SetBlock(lx, ly, lz, id);
+        _modifiedChunks.Add(coord);
 
-        // If the block is on a chunk border, flag the neighbour too
-        int localX = wx - chunk.Data.WorldOriginX;
-        int localZ = wz - chunk.Data.WorldOriginZ;
-        int w = settings.chunkWidth - 1;
+        int wMax = settings.chunkWidth - 1;
 
-        if (localX == 0)              EnqueueRebuildIfActive(coord + new Vector2Int(-1, 0));
-        if (localX == w)              EnqueueRebuildIfActive(coord + new Vector2Int( 1, 0));
-        if (localZ == 0)              EnqueueRebuildIfActive(coord + new Vector2Int( 0,-1));
-        if (localZ == w)              EnqueueRebuildIfActive(coord + new Vector2Int( 0, 1));
+        if (UseBrgPipeline)
+        {
+            int sy = ly >> 4;
+            int secCount = data.SectionCount;
+
+            void EnqueueSubIfActive(int cx, int secY, int cz)
+            {
+                if ((uint)secY >= (uint)secCount) return;
+                var c = new Vector2Int(cx, cz);
+                if (!_activeBrgColumns.Contains(c)) return;
+                _subchunkEngine.EnqueueSubchunk(
+                    new VoxelSubchunkEngine.SubchunkKey(cx, secY, cz),
+                    buildCollider: IsInPhysicsBubble(c),
+                    highPriority: true);
+            }
+
+            // Remesh ONLY the affected 16³ subchunk (and directly touching seam subchunks!)
+            EnqueueSubIfActive(coord.x, sy, coord.y);
+            int localInSecY = ly & 15;
+            if (localInSecY == 0)  EnqueueSubIfActive(coord.x, sy - 1, coord.y);
+            if (localInSecY == 15) EnqueueSubIfActive(coord.x, sy + 1, coord.y);
+
+            if (lx == 0)    EnqueueSubIfActive(coord.x - 1, sy, coord.y);
+            if (lx == wMax) EnqueueSubIfActive(coord.x + 1, sy, coord.y);
+            if (lz == 0)    EnqueueSubIfActive(coord.x, sy, coord.y - 1);
+            if (lz == wMax) EnqueueSubIfActive(coord.x, sy, coord.y + 1);
+
+            if (lx == 0    && lz == 0)    EnqueueSubIfActive(coord.x - 1, sy, coord.y - 1);
+            if (lx == 0    && lz == wMax) EnqueueSubIfActive(coord.x - 1, sy, coord.y + 1);
+            if (lx == wMax && lz == 0)    EnqueueSubIfActive(coord.x + 1, sy, coord.y - 1);
+            if (lx == wMax && lz == wMax) EnqueueSubIfActive(coord.x + 1, sy, coord.y + 1);
+            return true;
+        }
+
+        // Legacy column rebuild path
+        if (_activeChunks.TryGetValue(coord, out VoxelChunk chunk))
+        {
+            chunk.IsMeshDirty = true;
+            DispatchMeshBuildLegacy(coord, chunk, IsInPhysicsBubble(coord), highPriority: true);
+
+            void RebuildNeighbor(Vector2Int nc)
+            {
+                if (_activeChunks.TryGetValue(nc, out VoxelChunk nChunk) && nChunk.Data != null)
+                    DispatchMeshBuildLegacy(nc, nChunk, IsInPhysicsBubble(nc), highPriority: true);
+            }
+
+            if (lx == 0)    RebuildNeighbor(coord + new Vector2Int(-1, 0));
+            if (lx == wMax) RebuildNeighbor(coord + new Vector2Int( 1, 0));
+            if (lz == 0)    RebuildNeighbor(coord + new Vector2Int( 0,-1));
+            if (lz == wMax) RebuildNeighbor(coord + new Vector2Int( 0, 1));
+            if (lx == 0    && lz == 0)    RebuildNeighbor(coord + new Vector2Int(-1, -1));
+            if (lx == 0    && lz == wMax) RebuildNeighbor(coord + new Vector2Int(-1,  1));
+            if (lx == wMax && lz == 0)    RebuildNeighbor(coord + new Vector2Int( 1, -1));
+            if (lx == wMax && lz == wMax) RebuildNeighbor(coord + new Vector2Int( 1,  1));
+        }
 
         return true;
     }
 
-    /// <summary>Returns the highest solid block Y at world X/Z, or minHeight-1 if none.</summary>
     public int GetTopSolidY(int wx, int wz)
     {
         Vector2Int coord = BlockToChunkCoord(wx, wz);
@@ -517,33 +1172,17 @@ public class VoxelWorldManager : MonoBehaviour, IChunkNeighbourSampler
 
         int lx = wx - data.WorldOriginX;
         int lz = wz - data.WorldOriginZ;
+        bool[] solidTbl = settings.blockRegistry.SolidTable;
 
         for (int ly = data.Height - 1; ly >= 0; ly--)
         {
             byte id = data.GetBlock(lx, ly, lz);
-            if (settings.blockRegistry.IsSolid(id))
+            if (solidTbl[id])
                 return settings.LocalYToWorld(ly);
         }
         return settings.minHeight - 1;
     }
 
-    /// <summary>
-    /// Finds a safe spawn point at world block X/Z: the space directly above the
-    /// highest solid block in that column (e.g. GetSpawnPosition(0, 0) for the
-    /// world's center column). Unlike GetTopSolidY(), this GENERATES the chunk on
-    /// demand if it isn't cached yet — which is the usual case at startup, since
-    /// chunk streaming only loads chunks around wherever the player already is.
-    /// That's what makes it safe to call before the player has been placed.
-    ///
-    /// Caves are never carved within caveMinDepthBelowSurface blocks of the
-    /// surface (see OverworldGenerator), so the highest solid block in a column
-    /// is always the true ground surface, never the roof of a cave — the player
-    /// will never spawn underground.
-    /// </summary>
-    /// <param name="wx">World block X (0 = world center column).</param>
-    /// <param name="wz">World block Z (0 = world center column).</param>
-    /// <returns>World-space position centered on the block, one block above the
-    /// surface. Nudge Y up further if your character controller needs more headroom.</returns>
     public Vector3 GetSpawnPosition(int wx, int wz)
     {
         EnsureInitialized();
@@ -554,34 +1193,26 @@ public class VoxelWorldManager : MonoBehaviour, IChunkNeighbourSampler
         int lx = wx - data.WorldOriginX;
         int lz = wz - data.WorldOriginZ;
 
-        // In enclosed indoor dimensions (e.g. Backrooms), we don't spawn on top of the roof!
-        // Pick the floor with the MOST headroom (a room floor beats the cramped ceiling void),
-        // searching outward from the requested column if that column is solid (pillar/wall).
         if (currentDimensionProfile != null && currentDimensionProfile.isEnclosed &&
             TryFindEnclosedSpawn(wx, wz, currentDimensionProfile.minSpawnClearance, out Vector3 enclosedPos))
         {
             return enclosedPos;
         }
 
+        bool[] solidTbl = settings.blockRegistry.SolidTable;
         for (int ly = data.Height - 1; ly >= 0; ly--)
         {
             byte id = data.GetBlock(lx, ly, lz);
-            if (settings.blockRegistry.IsSolid(id))
+            if (solidTbl[id])
             {
                 int surfaceY = settings.LocalYToWorld(ly);
                 return new Vector3(wx + 0.5f, surfaceY + 1f, wz + 0.5f);
             }
         }
 
-        // Column came back fully air (shouldn't normally happen) — fall back to
-        // just above the world floor instead of leaving the caller with garbage.
         return new Vector3(wx + 0.5f, settings.minHeight + 1f, wz + 0.5f);
     }
 
-    /// <summary>
-    /// Asks the active dimension's generator for a guaranteed arrival point (safe spawn + optional
-    /// wall anchor for the return rift). Returns false if the generator doesn't provide one.
-    /// </summary>
     public bool TryGetArrivalPoint(out DimensionArrivalPoint point)
     {
         EnsureInitialized();
@@ -590,7 +1221,6 @@ public class VoxelWorldManager : MonoBehaviour, IChunkNeighbourSampler
                worldGenerator.TryGetArrivalPoint(settings, _seed, out point);
     }
 
-    /// <summary>Spiral search (ring by ring) for the nearest column offering a valid indoor floor.</summary>
     private bool TryFindEnclosedSpawn(int wx, int wz, int minClearance, out Vector3 position)
     {
         const int maxRing = 16;
@@ -611,19 +1241,19 @@ public class VoxelWorldManager : MonoBehaviour, IChunkNeighbourSampler
         return false;
     }
 
-    /// <summary>Returns the solid block in the column with the largest contiguous air gap above it, if that gap is at least minClearance.</summary>
     private bool TryFindEnclosedFloor(int wx, int wz, int minClearance, out Vector3 position)
     {
         VoxelChunkData data = GetOrGenerateChunkData(BlockToChunkCoord(wx, wz));
         int lx = wx - data.WorldOriginX;
         int lz = wz - data.WorldOriginZ;
+        bool[] solidTbl = settings.blockRegistry.SolidTable;
 
         int bestFloor = -1;
         int bestClearance = 0;
 
         for (int ly = 0; ly < data.Height - 1; ly++)
         {
-            if (!settings.blockRegistry.IsSolid(data.GetBlock(lx, ly, lz))) continue;
+            if (!solidTbl[data.GetBlock(lx, ly, lz)]) continue;
 
             int clearance = 0;
             while (ly + 1 + clearance < data.Height && data.GetBlock(lx, ly + 1 + clearance, lz) == 0)
@@ -646,27 +1276,16 @@ public class VoxelWorldManager : MonoBehaviour, IChunkNeighbourSampler
         return false;
     }
 
-    // ── Pre-spawn bootstrapping (see WorldBootstrapper) ─────────────────────────
+    // ── Pre-spawn Bootstrapping ───────────────────────────────────────────────
 
-    /// <summary>
-    /// Requests every chunk within radiusInChunks of the chunk containing world
-    /// block (wx, wz) — no player Transform required. Generation happens in the
-    /// background same as normal streaming; poll IsAreaReady() to know when it's
-    /// safe to spawn something on that ground. Typically called once, at startup,
-    /// with a small radius (1–2), just to guarantee solid ground under the spawn
-    /// point before the player prefab is instantiated.
-    /// </summary>
     public void BeginAreaLoad(int wx, int wz, int radiusInChunks)
     {
         EnsureInitialized();
-        UpdateStreamingAround(BlockToChunkCoord(wx, wz), radiusInChunks);
+        _isBootstrapMode = true;
+        UpdateStreamingAround(BlockToChunkCoord(wx, wz), radiusInChunks, circular: false);
+        RefreshPhysicsAndShadowBubbles();
     }
 
-    /// <summary>
-    /// True once every chunk within radiusInChunks of world block (wx, wz) is
-    /// both generated AND meshed (i.e. has real collision — safe to stand on).
-    /// progress is readyCount/totalCount, for driving a loading bar.
-    /// </summary>
     public bool IsAreaReady(int wx, int wz, int radiusInChunks, out float progress)
     {
         Vector2Int center = BlockToChunkCoord(wx, wz);
@@ -677,28 +1296,44 @@ public class VoxelWorldManager : MonoBehaviour, IChunkNeighbourSampler
         {
             total++;
             Vector2Int coord = center + new Vector2Int(cx, cz);
-            if (_activeChunks.TryGetValue(coord, out VoxelChunk chunk) && !chunk.IsMeshDirty)
-                ready++;
+
+            if (UseBrgPipeline)
+            {
+                if (_activeBrgColumns.Contains(coord) &&
+                    _chunkDataCache.TryGetValue(coord, out VoxelChunkData data) &&
+                    _subchunkEngine.IsColumnReady(coord, data, requireCollider: true))
+                {
+                    ready++;
+                }
+            }
+            else
+            {
+                if (_activeChunks.TryGetValue(coord, out VoxelChunk chunk) &&
+                    chunk.HasAppliedMesh &&
+                    !chunk.IsMeshDirty)
+                {
+                    if (chunk.IsColliderBaking)
+                        chunk.TryFinalizeColliderBake(forceComplete: true);
+
+                    if (!chunk.HasSolidGeometry || chunk.HasActiveCollider)
+                        ready++;
+                }
+            }
         }
 
         progress = total == 0 ? 1f : ready / (float)total;
         return ready == total;
     }
 
-    /// <summary>
-    /// Hands the manager a live player Transform and immediately starts normal
-    /// distance-based streaming around it. Call this once, right after
-    /// instantiating the player prefab — WorldBootstrapper does this itself once
-    /// IsAreaReady() confirms the spawn point has solid, meshed ground.
-    /// </summary>
     public void AttachPlayer(Transform player)
     {
-        playerTransform = player;
-        _lastPlayerChunkCoord = new Vector2Int(int.MinValue, int.MinValue); // force a full recompute
+        playerTransform       = player;
+        _isBootstrapMode      = false;
+        _lastPlayerChunkCoord = new Vector2Int(int.MinValue, int.MinValue);
         UpdateStreamingFromPlayer(force: true);
     }
 
-    // ── Coordinate helpers ────────────────────────────────────────────────────
+    // ── Coordinate Helpers ────────────────────────────────────────────────────
 
     private Vector2Int WorldToChunkCoord(Vector3 worldPos)
     {
@@ -715,7 +1350,7 @@ public class VoxelWorldManager : MonoBehaviour, IChunkNeighbourSampler
         return new Vector2Int(cx, cz);
     }
 
-    // ── Pool helpers ──────────────────────────────────────────────────────────
+    // ── Pool Helpers ──────────────────────────────────────────────────────────
 
     private VoxelChunk GetOrCreateChunkObject()
     {
@@ -724,12 +1359,6 @@ public class VoxelWorldManager : MonoBehaviour, IChunkNeighbourSampler
 
         GameObject go = Instantiate(chunkPrefab, transform);
         return go.GetComponent<VoxelChunk>();
-    }
-
-    private void EnqueueRebuildIfActive(Vector2Int coord)
-    {
-        if (_activeChunks.ContainsKey(coord))
-            EnqueueRebuild(coord);
     }
 
     // ── Validation ────────────────────────────────────────────────────────────
@@ -744,9 +1373,5 @@ public class VoxelWorldManager : MonoBehaviour, IChunkNeighbourSampler
             Debug.LogError("[VoxelWorldManager] Missing chunk prefab!", this);
         if (settings != null && settings.chunkMaterial == null)
             Debug.LogWarning("[VoxelWorldManager] No chunk material assigned — chunks will be pink.", this);
-        // playerTransform is intentionally NOT validated here — it's fine to be
-        // unset at startup if you're using WorldBootstrapper / AttachPlayer() to
-        // spawn the player once the world is ready, instead of hand-placing one
-        // in the scene ahead of time.
     }
 }
