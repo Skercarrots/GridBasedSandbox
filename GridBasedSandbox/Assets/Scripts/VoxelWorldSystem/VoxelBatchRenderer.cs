@@ -59,9 +59,11 @@ public struct BrgSubchunkRecord
     public byte        LodLevel;        // 0 = LOD0, 1 = LOD1, 2 = LOD2
     public byte        HasSolid;        // submesh 0 exists
     public byte        HasWater;        // submesh 1 exists
+    public byte        HasCustom;       // secondary custom micro-voxel mesh exists
     public byte        CastShadows;     // 1 = cast shadows in shadow pass
     public byte        CaveVisible;     // 1 = passed BFS cave culling (always 1 for LOD1/LOD2)
     public BatchMeshID MeshID;
+    public BatchMeshID CustomMeshID;
     public float3      BoundsCenter;    // world space AABB center
     public float3      BoundsExtents;   // world space AABB half-extents
 }
@@ -80,16 +82,19 @@ public sealed unsafe class VoxelBatchRenderer : IDisposable
 
     private BatchMaterialID _opaqueMatId;
     private BatchMaterialID _waterMatId;
+    private BatchMaterialID _customMatId;
     private bool            _hasOpaqueMat;
     private bool            _hasWaterMat;
+    private bool            _hasCustomMat;
 
     // CPU-side mirror of GPU transforms + culling metadata
     private NativeArray<BrgPackedMatrix>   _cpuO2W;
     private NativeArray<BrgPackedMatrix>   _cpuW2O;
     private NativeArray<BrgSubchunkRecord> _records;
 
-    private readonly Stack<int> _freeSlots = new(1024);
-    private readonly Mesh[]     _slotMeshes = new Mesh[MAX_INSTANCES];
+    private readonly Stack<int> _freeSlots        = new(1024);
+    private readonly Mesh[]     _slotMeshes       = new Mesh[MAX_INSTANCES];
+    private readonly Mesh[]     _slotCustomMeshes = new Mesh[MAX_INSTANCES];
 
     private int  _nextSlot;
     private int  _highWaterMark;
@@ -112,7 +117,7 @@ public sealed unsafe class VoxelBatchRenderer : IDisposable
 
     public NativeArray<BrgSubchunkRecord> Records => _records;
 
-    public VoxelBatchRenderer(Material opaqueMat, Material waterMat, int chunkLayer)
+    public VoxelBatchRenderer(Material opaqueMat, Material waterMat, int chunkLayer, Material customMat = null)
     {
         _chunkLayer = chunkLayer;
 
@@ -151,15 +156,16 @@ public sealed unsafe class VoxelBatchRenderer : IDisposable
         _batchID = _brg.AddBatch(metadata, _instanceBuffer.bufferHandle);
         metadata.Dispose();
 
-        SetMaterials(opaqueMat, waterMat);
+        SetMaterials(opaqueMat, waterMat, customMat);
     }
 
-    public void SetMaterials(Material opaqueMat, Material waterMat)
+    public void SetMaterials(Material opaqueMat, Material waterMat, Material customMat = null)
     {
         if (_disposed) return;
 
         if (_hasOpaqueMat) { _brg.UnregisterMaterial(_opaqueMatId); _hasOpaqueMat = false; }
         if (_hasWaterMat)  { _brg.UnregisterMaterial(_waterMatId);  _hasWaterMat  = false; }
+        if (_hasCustomMat) { _brg.UnregisterMaterial(_customMatId); _hasCustomMat = false; }
 
         if (opaqueMat != null)
         {
@@ -171,15 +177,23 @@ public sealed unsafe class VoxelBatchRenderer : IDisposable
             _waterMatId  = _brg.RegisterMaterial(waterMat);
             _hasWaterMat = true;
         }
+        if (customMat != null)
+        {
+            _customMatId  = _brg.RegisterMaterial(customMat);
+            _hasCustomMat = true;
+        }
     }
 
-    /// <summary>Allocates a BRG slot, registers the mesh, and writes transform + world bounds.</summary>
+    /// <summary>Allocates a BRG slot, registers the mesh (and optional custom micro-voxel mesh), and writes transform + world bounds.</summary>
     public int RegisterSubchunk(
         Mesh mesh, float3 worldOrigin, float3 lodScale,
         in Bounds localBounds, byte lodLevel,
-        bool hasSolid, bool hasWater, bool castShadows)
+        bool hasSolid, bool hasWater, bool castShadows,
+        Mesh customMesh = null, bool hasCustom = false)
     {
-        if (_disposed || mesh == null) return -1;
+        bool regMain   = mesh != null && (hasSolid || hasWater);
+        bool regCustom = hasCustom && customMesh != null;
+        if (_disposed || (!regMain && !regCustom)) return -1;
 
         int slot;
         if (_freeSlots.Count > 0)
@@ -197,8 +211,10 @@ public sealed unsafe class VoxelBatchRenderer : IDisposable
             if (slot + 1 > _highWaterMark) _highWaterMark = slot + 1;
         }
 
-        BatchMeshID meshId = _brg.RegisterMesh(mesh);
-        _slotMeshes[slot]  = mesh;
+        BatchMeshID meshId       = regMain ? _brg.RegisterMesh(mesh) : default;
+        BatchMeshID customMeshId = regCustom ? _brg.RegisterMesh(customMesh) : default;
+        _slotMeshes[slot]        = regMain ? mesh : null;
+        _slotCustomMeshes[slot]  = regCustom ? customMesh : null;
 
         _cpuO2W[slot] = BrgPackedMatrix.FromScaleTranslation(lodScale, worldOrigin);
         _cpuW2O[slot] = BrgPackedMatrix.InverseFromScaleTranslation(lodScale, worldOrigin);
@@ -211,11 +227,13 @@ public sealed unsafe class VoxelBatchRenderer : IDisposable
         {
             Active        = 1,
             LodLevel      = lodLevel,
-            HasSolid      = hasSolid ? (byte)1 : (byte)0,
-            HasWater      = hasWater ? (byte)1 : (byte)0,
+            HasSolid      = regMain && hasSolid ? (byte)1 : (byte)0,
+            HasWater      = regMain && hasWater ? (byte)1 : (byte)0,
+            HasCustom     = regCustom ? (byte)1 : (byte)0,
             CastShadows   = castShadows ? (byte)1 : (byte)0,
-            CaveVisible   = 1, // default visible until cave culler updates
+            CaveVisible   = 1,
             MeshID        = meshId,
+            CustomMeshID  = customMeshId,
             BoundsCenter  = center,
             BoundsExtents = extents
         };
@@ -227,32 +245,48 @@ public sealed unsafe class VoxelBatchRenderer : IDisposable
     /// <summary>Updates an existing slot's mesh/bounds after a block edit rebuild without reallocating slot index.</summary>
     public void UpdateSubchunk(
         int slot, Mesh newMesh, float3 worldOrigin, float3 lodScale,
-        in Bounds localBounds, bool hasSolid, bool hasWater, bool castShadows)
+        in Bounds localBounds, bool hasSolid, bool hasWater, bool castShadows,
+        Mesh newCustomMesh = null, bool hasCustom = false)
     {
         if (_disposed || (uint)slot >= (uint)_highWaterMark) return;
 
         BrgSubchunkRecord rec = _records[slot];
         if (rec.Active == 0) return;
 
-        if (_slotMeshes[slot] != newMesh)
+        bool regMain   = newMesh != null && (hasSolid || hasWater);
+        bool regCustom = hasCustom && newCustomMesh != null;
+
+        if (_slotMeshes[slot] != null)
         {
             _brg.UnregisterMesh(rec.MeshID);
+            _slotMeshes[slot] = null;
+            rec.MeshID = default;
+        }
+        if (regMain)
+        {
             rec.MeshID = _brg.RegisterMesh(newMesh);
             _slotMeshes[slot] = newMesh;
         }
-        else
+
+        if (_slotCustomMeshes[slot] != null)
         {
-            // Re-register so Unity refreshes mesh vertex/index buffer handles after MeshDataArray upload
-            _brg.UnregisterMesh(rec.MeshID);
-            rec.MeshID = _brg.RegisterMesh(newMesh);
+            _brg.UnregisterMesh(rec.CustomMeshID);
+            _slotCustomMeshes[slot] = null;
+            rec.CustomMeshID = default;
+        }
+        if (regCustom)
+        {
+            rec.CustomMeshID = _brg.RegisterMesh(newCustomMesh);
+            _slotCustomMeshes[slot] = newCustomMesh;
         }
 
         _cpuO2W[slot] = BrgPackedMatrix.FromScaleTranslation(lodScale, worldOrigin);
         _cpuW2O[slot] = BrgPackedMatrix.InverseFromScaleTranslation(lodScale, worldOrigin);
         MarkTransformDirty(slot);
 
-        rec.HasSolid      = hasSolid ? (byte)1 : (byte)0;
-        rec.HasWater      = hasWater ? (byte)1 : (byte)0;
+        rec.HasSolid      = regMain && hasSolid ? (byte)1 : (byte)0;
+        rec.HasWater      = regMain && hasWater ? (byte)1 : (byte)0;
+        rec.HasCustom     = regCustom ? (byte)1 : (byte)0;
         rec.CastShadows   = castShadows ? (byte)1 : (byte)0;
         rec.BoundsCenter  = worldOrigin + (float3)localBounds.center * lodScale;
         rec.BoundsExtents = (float3)localBounds.extents * lodScale;
@@ -277,8 +311,16 @@ public sealed unsafe class VoxelBatchRenderer : IDisposable
         BrgSubchunkRecord rec = _records[slot];
         if (rec.Active == 0) return;
 
-        _brg.UnregisterMesh(rec.MeshID);
-        _slotMeshes[slot] = null;
+        if (_slotMeshes[slot] != null)
+        {
+            _brg.UnregisterMesh(rec.MeshID);
+            _slotMeshes[slot] = null;
+        }
+        if (_slotCustomMeshes[slot] != null)
+        {
+            _brg.UnregisterMesh(rec.CustomMeshID);
+            _slotCustomMeshes[slot] = null;
+        }
         rec.Active = 0;
         _records[slot] = rec;
 
@@ -312,9 +354,11 @@ public sealed unsafe class VoxelBatchRenderer : IDisposable
         {
             if (_records[i].Active != 0)
             {
-                _brg.UnregisterMesh(_records[i].MeshID);
-                _records[i] = default;
-                _slotMeshes[i] = null;
+                if (_slotMeshes[i] != null)       _brg.UnregisterMesh(_records[i].MeshID);
+                if (_slotCustomMeshes[i] != null) _brg.UnregisterMesh(_records[i].CustomMeshID);
+                _records[i]          = default;
+                _slotMeshes[i]       = null;
+                _slotCustomMeshes[i] = null;
             }
         }
 
@@ -335,6 +379,7 @@ public sealed unsafe class VoxelBatchRenderer : IDisposable
 
         if (_hasOpaqueMat) { _brg.UnregisterMaterial(_opaqueMatId); _hasOpaqueMat = false; }
         if (_hasWaterMat)  { _brg.UnregisterMaterial(_waterMatId);  _hasWaterMat  = false; }
+        if (_hasCustomMat) { _brg.UnregisterMaterial(_customMatId); _hasCustomMat = false; }
 
         _brg.RemoveBatch(_batchID);
         _brg.Dispose();
@@ -379,7 +424,9 @@ public sealed unsafe class VoxelBatchRenderer : IDisposable
             BatchID        = _batchID,
             OpaqueMatId    = _opaqueMatId,
             WaterMatId     = _hasWaterMat ? _waterMatId : _opaqueMatId,
+            CustomMatId    = _hasCustomMat ? _customMatId : _opaqueMatId,
             HasWaterMat    = _hasWaterMat,
+            HasCustomMat   = _hasCustomMat,
             IsShadowPass   = isShadowPass,
             UseCaveCulling = _useCaveCulling && isCameraPass,
             ChunkLayer     = _chunkLayer,
@@ -401,7 +448,9 @@ public sealed unsafe class VoxelBatchRenderer : IDisposable
         public BatchID         BatchID;
         public BatchMaterialID OpaqueMatId;
         public BatchMaterialID WaterMatId;
+        public BatchMaterialID CustomMatId;
         public bool            HasWaterMat;
+        public bool            HasCustomMat;
         public bool            IsShadowPass;
         public bool            UseCaveCulling;
         public int             ChunkLayer;
@@ -416,9 +465,11 @@ public sealed unsafe class VoxelBatchRenderer : IDisposable
             int planeCount = CullingPlanes.Length;
             int splitCount = CullingSplits.Length;
 
-            // Temporary lists of visible (slotIndex, splitMask) for opaque & water
+            // Temporary lists of visible (slotIndex, splitMask) for opaque, custom micro-voxel & water
             var opaqueSlots = new NativeList<int>(math.min(count, 2048), Allocator.Temp);
             var opaqueMasks = new NativeList<ushort>(math.min(count, 2048), Allocator.Temp);
+            var customSlots = new NativeList<int>(math.min(count, 256), Allocator.Temp);
+            var customMasks = new NativeList<ushort>(math.min(count, 256), Allocator.Temp);
             var waterSlots  = new NativeList<int>(IsShadowPass ? 1 : math.min(count, 512), Allocator.Temp);
 
             for (int i = 0; i < count; i++)
@@ -428,7 +479,7 @@ public sealed unsafe class VoxelBatchRenderer : IDisposable
 
                 if (IsShadowPass)
                 {
-                    if (rec.CastShadows == 0 || rec.HasSolid == 0) continue;
+                    if (rec.CastShadows == 0 || (rec.HasSolid == 0 && rec.HasCustom == 0)) continue;
                 }
                 else
                 {
@@ -461,6 +512,12 @@ public sealed unsafe class VoxelBatchRenderer : IDisposable
                     opaqueMasks.Add(splitMask);
                 }
 
+                if (HasCustomMat && rec.HasCustom != 0)
+                {
+                    customSlots.Add(i);
+                    customMasks.Add(splitMask);
+                }
+
                 if (!IsShadowPass && HasWaterMat && rec.HasWater != 0)
                 {
                     waterSlots.Add(i);
@@ -468,8 +525,9 @@ public sealed unsafe class VoxelBatchRenderer : IDisposable
             }
 
             int opaqueCount = opaqueSlots.Length;
+            int customCount = customSlots.Length;
             int waterCount  = waterSlots.Length;
-            int totalCmds   = opaqueCount + waterCount;
+            int totalCmds   = opaqueCount + customCount + waterCount;
 
             BatchCullingOutputDrawCommands* outCmds = (BatchCullingOutputDrawCommands*)DrawCommands.GetUnsafePtr();
             if (totalCmds == 0)
@@ -478,7 +536,7 @@ public sealed unsafe class VoxelBatchRenderer : IDisposable
                 return;
             }
 
-            int rangeCount = (opaqueCount > 0 ? 1 : 0) + (waterCount > 0 ? 1 : 0);
+            int rangeCount = (opaqueCount > 0 ? 1 : 0) + (customCount > 0 ? 1 : 0) + (waterCount > 0 ? 1 : 0);
 
             BatchDrawCommand* cmds = (BatchDrawCommand*)UnsafeUtility.Malloc(
                 totalCmds * sizeof(BatchDrawCommand), UnsafeUtility.AlignOf<BatchDrawCommand>(), Allocator.TempJob);
@@ -517,6 +575,46 @@ public sealed unsafe class VoxelBatchRenderer : IDisposable
                     drawCommandsType  = BatchDrawCommandType.Direct,
                     drawCommandsBegin = (uint)begin,
                     drawCommandsCount = (uint)opaqueCount,
+                    filterSettings    = new BatchFilterSettings
+                    {
+                        renderingLayerMask = 1u,
+                        layer              = (byte)ChunkLayer,
+                        motionMode         = MotionVectorGenerationMode.ForceNoMotion,
+                        shadowCastingMode  = IsShadowPass ? ShadowCastingMode.On : ShadowCastingMode.Off,
+                        receiveShadows     = true,
+                        staticShadowCaster = false,
+                        allDepthSorted     = false
+                    }
+                };
+            }
+
+            if (customCount > 0)
+            {
+                int begin = cmdCursor;
+                for (int i = 0; i < customCount; i++)
+                {
+                    int slot = customSlots[i];
+                    visInstances[cmdCursor] = slot;
+                    cmds[cmdCursor] = new BatchDrawCommand
+                    {
+                        visibleOffset       = (uint)cmdCursor,
+                        visibleCount        = 1u,
+                        batchID             = BatchID,
+                        materialID          = CustomMatId,
+                        meshID              = Records[slot].CustomMeshID,
+                        submeshIndex        = 0,
+                        splitVisibilityMask = customMasks[i],
+                        flags               = BatchDrawCommandFlags.None,
+                        sortingPosition     = 0
+                    };
+                    cmdCursor++;
+                }
+
+                ranges[rangeCursor++] = new BatchDrawRange
+                {
+                    drawCommandsType  = BatchDrawCommandType.Direct,
+                    drawCommandsBegin = (uint)begin,
+                    drawCommandsCount = (uint)customCount,
                     filterSettings    = new BatchFilterSettings
                     {
                         renderingLayerMask = 1u,

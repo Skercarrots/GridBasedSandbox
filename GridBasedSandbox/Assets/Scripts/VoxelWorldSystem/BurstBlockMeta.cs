@@ -16,6 +16,7 @@ public struct BurstBlockMeta
     public const byte FLAG_SOLID       = 1 << 1;
     public const byte FLAG_TRANSPARENT = 1 << 2;
     public const byte FLAG_EMISSIVE    = 1 << 3;
+    public const byte FLAG_CUSTOM_MESH = 1 << 4;
 
     public byte    Flags;
     public byte    LightEmission;
@@ -28,13 +29,33 @@ public struct BurstBlockMeta
     public byte    TileBack;
     public byte    TileLeft;
     public byte    TileRight;
-    public byte    _pad;
+    /// <summary>6-bit mask of 100% solid outer faces (+Y,-Y,+Z,-Z,-X,+X). Repurposes previous _pad byte (0 struct size growth).</summary>
+    public byte    FaceOcclusionMask;
     public Color32 VertexColor;
 
     public bool Exists        { [MethodImpl(MethodImplOptions.AggressiveInlining)] get => (Flags & FLAG_EXISTS) != 0; }
     public bool IsSolid       { [MethodImpl(MethodImplOptions.AggressiveInlining)] get => (Flags & FLAG_SOLID) != 0; }
     public bool IsTransparent { [MethodImpl(MethodImplOptions.AggressiveInlining)] get => (Flags & FLAG_TRANSPARENT) != 0; }
     public bool IsEmissive    { [MethodImpl(MethodImplOptions.AggressiveInlining)] get => (Flags & FLAG_EMISSIVE) != 0; }
+    public bool IsCustomMesh  { [MethodImpl(MethodImplOptions.AggressiveInlining)] get => (Flags & FLAG_CUSTOM_MESH) != 0; }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static byte RotateOcclusionMaskY(byte mask, byte rotY)
+    {
+        int r = rotY & 3;
+        if (r == 0 || mask == 0 || mask == 0x3F) return mask;
+
+        byte outMask = (byte)(mask & 0x03);
+        int b2 = (mask >> 2) & 1; // +Z
+        int b3 = (mask >> 3) & 1; // -Z
+        int b4 = (mask >> 4) & 1; // -X
+        int b5 = (mask >> 5) & 1; // +X
+
+        if (r == 1)      outMask |= (byte)((b2 << 5) | (b5 << 3) | (b3 << 4) | (b4 << 2));
+        else if (r == 2) outMask |= (byte)((b2 << 3) | (b3 << 2) | (b4 << 5) | (b5 << 4));
+        else             outMask |= (byte)((b2 << 4) | (b4 << 3) | (b3 << 5) | (b5 << 2));
+        return outMask;
+    }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public byte GetTileSlice(int face)
@@ -66,21 +87,23 @@ public struct BurstBlockMeta
             if (m.IsSolid)       flags |= FLAG_SOLID;
             if (m.IsTransparent) flags |= FLAG_TRANSPARENT;
             if (m.IsEmissive)    flags |= FLAG_EMISSIVE;
+            if (m.IsCustomMesh)  flags |= FLAG_CUSTOM_MESH;
 
             table[i] = new BurstBlockMeta
             {
-                Flags         = flags,
-                LightEmission = m.LightEmission,
-                LightR        = m.LightR,
-                LightG        = m.LightG,
-                LightB        = m.LightB,
-                TileTop       = ToSlice(m.GetTileForFace(0, atlasSize), atlasSize),
-                TileBottom    = ToSlice(m.GetTileForFace(1, atlasSize), atlasSize),
-                TileFront     = ToSlice(m.GetTileForFace(2, atlasSize), atlasSize),
-                TileBack      = ToSlice(m.GetTileForFace(3, atlasSize), atlasSize),
-                TileLeft      = ToSlice(m.GetTileForFace(4, atlasSize), atlasSize),
-                TileRight     = ToSlice(m.GetTileForFace(5, atlasSize), atlasSize),
-                VertexColor   = (Color32)m.VertexColor
+                Flags             = flags,
+                LightEmission     = m.LightEmission,
+                LightR            = m.LightR,
+                LightG            = m.LightG,
+                LightB            = m.LightB,
+                TileTop           = ToSlice(m.GetTileForFace(0, atlasSize), atlasSize),
+                TileBottom        = ToSlice(m.GetTileForFace(1, atlasSize), atlasSize),
+                TileFront         = ToSlice(m.GetTileForFace(2, atlasSize), atlasSize),
+                TileBack          = ToSlice(m.GetTileForFace(3, atlasSize), atlasSize),
+                TileLeft          = ToSlice(m.GetTileForFace(4, atlasSize), atlasSize),
+                TileRight         = ToSlice(m.GetTileForFace(5, atlasSize), atlasSize),
+                FaceOcclusionMask = m.FaceOcclusionMask,
+                VertexColor       = (Color32)m.VertexColor
             };
         }
 

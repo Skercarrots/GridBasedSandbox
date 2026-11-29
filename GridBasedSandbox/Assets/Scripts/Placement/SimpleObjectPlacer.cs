@@ -75,7 +75,7 @@ public class SimpleObjectPlacer : MonoBehaviour
         );
 
         GameObject newObj = Instantiate(selectedItem.itemPrefab, placementPos, Quaternion.identity);
-        PlacedItem newObjItem = newObj.AddComponent<PlacedItem>();
+        PlacedItem newObjItem = newObj.GetComponent<PlacedItem>() ?? newObj.AddComponent<PlacedItem>();
         newObjItem.SetItemData(selectedItem);
         SetLayerRecursively(newObj, _placedLayerIndex);
 

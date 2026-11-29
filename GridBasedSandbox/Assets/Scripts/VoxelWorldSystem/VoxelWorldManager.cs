@@ -1088,9 +1088,21 @@ public class VoxelWorldManager : MonoBehaviour, IChunkNeighbourSampler
     public bool IsSolidBlock(int wx, int wy, int wz)
         => settings.blockRegistry.IsSolid(GetBlockAt(wx, wy, wz));
 
+    /// <summary>Refreshes baked BurstBlockMeta and custom micro-voxel templates at runtime (e.g., after live editor re-export).</summary>
+    public void RefreshCustomBlockCache()
+    {
+        if (settings != null && settings.blockRegistry != null)
+            settings.blockRegistry.Initialize();
+        if (UseBrgPipeline)
+            _subchunkEngine.RefreshBlockRegistryMetadata();
+    }
+
     // ── Public Block Editing API (16× Faster Single-Subchunk Remesh in BRG!) ─
 
     public bool TrySetBlock(int wx, int wy, int wz, byte id)
+        => TrySetBlock(wx, wy, wz, id, 0);
+
+    public bool TrySetBlock(int wx, int wy, int wz, byte id, byte rotationY)
     {
         Vector2Int coord = BlockToChunkCoord(wx, wz);
         if (!IsColumnActive(coord)) return false;
@@ -1101,7 +1113,7 @@ public class VoxelWorldManager : MonoBehaviour, IChunkNeighbourSampler
         int lz = wz - data.WorldOriginZ;
         if (!data.IsInBounds(lx, ly, lz)) return false;
 
-        data.SetBlock(lx, ly, lz, id);
+        data.SetBlock(lx, ly, lz, id, rotationY);
         _modifiedChunks.Add(coord);
 
         int wMax = settings.chunkWidth - 1;

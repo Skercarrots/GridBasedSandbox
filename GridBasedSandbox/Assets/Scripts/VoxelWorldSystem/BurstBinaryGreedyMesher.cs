@@ -38,6 +38,7 @@ public struct SubchunkMeshSummary
     public ushort VisibilityMask15;
     public byte   HasAnyGeometry;
     public byte   IsFullyOpaque;
+    public byte   HasCustomBlocks;
 }
 
 [BurstCompile(CompileSynchronously = true, FloatMode = FloatMode.Fast, FloatPrecision = FloatPrecision.Standard)]
@@ -47,12 +48,14 @@ public unsafe struct BurstBinaryGreedyMeshJob : IJob
     public const int PADDED = 18; // [0..17], interior is [1..16]
 
     // Inputs
-    [ReadOnly] public NativeArray<byte>           PaddedBlocks; // 18*18*18, layout (x*18 + z)*18 + y
-    [ReadOnly] public NativeArray<BurstBlockMeta> BlockMeta;    // 256 entries
-    [ReadOnly] public NativeArray<byte>           PaddedLightR; // 0 length when !HasBlockLight, else 18*18*18
+    [ReadOnly] public NativeArray<byte>           PaddedBlocks;    // 18*18*18, layout (x*18 + z)*18 + y
+    [ReadOnly] public NativeArray<byte>           PaddedRotations; // 0 length when !HasRotations, else 18*18*18 (0..3 Y-rot)
+    [ReadOnly] public NativeArray<BurstBlockMeta> BlockMeta;       // 256 entries
+    [ReadOnly] public NativeArray<byte>           PaddedLightR;    // 0 length when !HasBlockLight, else 18*18*18
     [ReadOnly] public NativeArray<byte>           PaddedLightG;
     [ReadOnly] public NativeArray<byte>           PaddedLightB;
 
+    public bool  HasRotations;
     public bool  HasBlockLight;
     public bool  BuildCollider;
     public bool  DebugOresOnly;
@@ -97,8 +100,9 @@ public unsafe struct BurstBinaryGreedyMeshJob : IJob
         uint* maskX = stackalloc uint[PADDED * PADDED]; // indexed [y * 18 + z], bit x
         uint* maskZ = stackalloc uint[PADDED * PADDED]; // indexed [x * 18 + y], bit z
 
-        // Also track water occupancy for fast skipping when a subchunk has no water
+        // Also track water & custom micro-voxel occupancy for fast zero-overhead skipping
         bool hasAnyWater = false;
+        bool hasCustomBlocks = false;
         int interiorOpaqueCount = 0;
 
         for (int i = 0; i < PADDED * PADDED; i++)
@@ -126,6 +130,17 @@ public unsafe struct BurstBinaryGreedyMeshJob : IJob
                     if (!meta.Exists) continue;
 
                     bool visibleInDebug = !DebugOresOnly || IsDebugOre(id);
+                    if (meta.IsCustomMesh)
+                    {
+                        if (visibleInDebug && xzIn && y >= 1 && y <= SIZE)
+                        {
+                            hasCustomBlocks = true;
+                            if (meta.FaceOcclusionMask == 0x3F)
+                                interiorOpaqueCount++;
+                        }
+                        continue;
+                    }
+
                     if (meta.IsSolid && visibleInDebug)
                     {
                         colBitsY |= (1u << y);
@@ -182,7 +197,8 @@ public unsafe struct BurstBinaryGreedyMeshJob : IJob
             ColIndexCount    = BuildCollider ? OutColIndices.Length : 0,
             VisibilityMask15 = visMask,
             HasAnyGeometry   = hasGeo ? (byte)1 : (byte)0,
-            IsFullyOpaque    = interiorOpaqueCount == 4096 ? (byte)1 : (byte)0
+            IsFullyOpaque    = interiorOpaqueCount == 4096 ? (byte)1 : (byte)0,
+            HasCustomBlocks  = hasCustomBlocks ? (byte)1 : (byte)0
         };
     }
 
@@ -235,10 +251,10 @@ public unsafe struct BurstBinaryGreedyMeshJob : IJob
                     if (DebugOresOnly && !IsDebugOre(id)) continue;
 
                     BurstBlockMeta meta = BlockMeta[id];
-                    if (!meta.Exists) continue;
+                    if (!meta.Exists || meta.IsCustomMesh) continue;
 
                     byte nb = SamplePadded(px, py + dy, pz);
-                    if (IsOpaqueVisible(nb)) continue;
+                    if (NeighborOccludesFace(nb, px, py + dy, pz, face)) continue;
 
                     bool isWater = meta.IsTransparent;
                     if (isWater && nb == id) continue;
@@ -309,10 +325,10 @@ public unsafe struct BurstBinaryGreedyMeshJob : IJob
                     if (DebugOresOnly && !IsDebugOre(id)) continue;
 
                     BurstBlockMeta meta = BlockMeta[id];
-                    if (!meta.Exists) continue;
+                    if (!meta.Exists || meta.IsCustomMesh) continue;
 
                     byte nb = SamplePadded(px, py, pz + dz);
-                    if (IsOpaqueVisible(nb)) continue;
+                    if (NeighborOccludesFace(nb, px, py, pz + dz, face)) continue;
 
                     bool isWater = meta.IsTransparent;
                     if (isWater && nb == id) continue;
@@ -383,10 +399,10 @@ public unsafe struct BurstBinaryGreedyMeshJob : IJob
                     if (DebugOresOnly && !IsDebugOre(id)) continue;
 
                     BurstBlockMeta meta = BlockMeta[id];
-                    if (!meta.Exists) continue;
+                    if (!meta.Exists || meta.IsCustomMesh) continue;
 
                     byte nb = SamplePadded(px + dx, py, pz);
-                    if (IsOpaqueVisible(nb)) continue;
+                    if (NeighborOccludesFace(nb, px + dx, py, pz, face)) continue;
 
                     bool isWater = meta.IsTransparent;
                     if (isWater && nb == id) continue;
@@ -934,12 +950,33 @@ public unsafe struct BurstBinaryGreedyMeshJob : IJob
         => PaddedBlocks[(px * PADDED + pz) * PADDED + py];
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private byte SamplePaddedRot(int px, int py, int pz)
+        => PaddedRotations[(px * PADDED + pz) * PADDED + py];
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private bool IsOpaqueBlock(byte id)
-        => id != 0 && BlockMeta[id].IsSolid;
+        => id != 0 && BlockMeta[id].IsSolid && !BlockMeta[id].IsTransparent && BlockMeta[id].FaceOcclusionMask == 0x3F;
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private bool IsOpaqueVisible(byte id)
-        => id != 0 && BlockMeta[id].IsSolid && (!DebugOresOnly || IsDebugOre(id));
+        => id != 0 && BlockMeta[id].IsSolid && !BlockMeta[id].IsTransparent && BlockMeta[id].FaceOcclusionMask == 0x3F
+        && (!DebugOresOnly || IsDebugOre(id));
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private bool NeighborOccludesFace(byte nbId, int nx, int ny, int nz, int myFace)
+    {
+        if (nbId == 0) return false;
+        BurstBlockMeta nbMeta = BlockMeta[nbId];
+        if (!nbMeta.Exists || !nbMeta.IsSolid || nbMeta.IsTransparent) return false;
+        if (DebugOresOnly && !IsDebugOre(nbId)) return false;
+        if (!nbMeta.IsCustomMesh) return true;
+
+        byte mask = nbMeta.FaceOcclusionMask;
+        if (mask == 0) return false;
+        if (HasRotations && mask != 0x3F)
+            mask = BurstBlockMeta.RotateOcclusionMaskY(mask, SamplePaddedRot(nx, ny, nz));
+        return (mask & (1 << (myFace ^ 1))) != 0;
+    }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private bool IsDebugOre(byte id)

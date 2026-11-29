@@ -52,6 +52,43 @@ public readonly struct ChunkNeighborhood3x3
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public byte SampleRotation(int lx, int ly, int lz, int w, int h)
+    {
+        if ((uint)ly >= (uint)h) return 0;
+
+        if ((uint)lx < (uint)w && (uint)lz < (uint)w)
+            return C.GetBlockRotation(lx, ly, lz);
+
+        int ox = 0;
+        if (lx < 0) { ox = -1; lx += w; }
+        else if (lx >= w) { ox = 1; lx -= w; }
+
+        int oz = 0;
+        if (lz < 0) { oz = -1; lz += w; }
+        else if (lz >= w) { oz = 1; lz -= w; }
+
+        if ((uint)lx >= (uint)w || (uint)lz >= (uint)w)
+            return 0;
+
+        VoxelChunkData target = GetNeighbor(ox, oz);
+        return target != null ? target.GetBlockRotation(lx, ly, lz) : (byte)0;
+    }
+
+    public bool AnyHasBlockRotations()
+    {
+        if (C != null && C.HasBlockRotations) return true;
+        if (N != null && N.HasBlockRotations) return true;
+        if (S != null && S.HasBlockRotations) return true;
+        if (E != null && E.HasBlockRotations) return true;
+        if (W != null && W.HasBlockRotations) return true;
+        if (NE != null && NE.HasBlockRotations) return true;
+        if (NW != null && NW.HasBlockRotations) return true;
+        if (SE != null && SE.HasBlockRotations) return true;
+        if (SW != null && SW.HasBlockRotations) return true;
+        return false;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private VoxelChunkData GetNeighbor(int ox, int oz)
     {
         if (oz < 0)
@@ -314,8 +351,9 @@ public static class VoxelMeshBuilder
         MeshBuilderBuffers       buffers)
     {
         VoxelBlockRegistry registry  = settings.blockRegistry;
-        bool[]             solidTbl  = registry.SolidTable;
+        bool[]             solidTbl  = registry.FullOpaqueCubeTable;
         BlockRenderMeta[]  metaTbl   = registry.FastMetaTable;
+        MicroVoxelWorldBlockCache customCache = registry.CustomBlockCache;
         float              tileSize  = settings.TileUVSize;
         int                atlasSize = settings.atlasSize > 1 ? settings.atlasSize : 1;
         float              waterH    = settings.waterHeight;
@@ -388,6 +426,86 @@ public static class VoxelMeshBuilder
                         ref readonly BlockRenderMeta meta = ref metaTbl[id];
                         if (!meta.Exists) continue;
 
+                        if (meta.IsCustomMesh)
+                        {
+                            MicroVoxelBlockTemplate tpl = customCache?.GetTemplate(id);
+                            if (tpl != null)
+                            {
+                                byte rotY = tpl.Supports4WayRotation ? chunk.GetBlockRotation(lx, ly, lz) : (byte)0;
+                                byte nbMask = 0;
+                                for (int f = 0; f < 6; f++)
+                                {
+                                    Vector3Int d = FaceNormals[f];
+                                    byte nbId = useNeighbors
+                                        ? neighbors.Sample(lx + d.x, ly + d.y, lz + d.z, w, h)
+                                        : SampleLegacy(chunk, legacySampler, lx + d.x, ly + d.y, lz + d.z, settings);
+                                    if (nbId != 0 && metaTbl[nbId].Exists && metaTbl[nbId].IsSolid && !metaTbl[nbId].IsTransparent)
+                                    {
+                                        byte nOcc = metaTbl[nbId].FaceOcclusionMask;
+                                        if (metaTbl[nbId].IsCustomMesh && nOcc != 0 && nOcc != 0x3F && useNeighbors)
+                                            nOcc = MicroVoxelWorldBlockCache.RotateOcclusionMaskY(nOcc, neighbors.SampleRotation(lx + d.x, ly + d.y, lz + d.z, w, h));
+                                        if ((nOcc & (1 << (f ^ 1))) != 0)
+                                            nbMask |= (byte)(1 << f);
+                                    }
+                                }
+
+                                float lr = 0f, lg = 0f, lb = 0f;
+                                if (hasBlockLight && !tpl.IsEmissive)
+                                {
+                                    int lIdx = ((lx + lightPad) * lightVolZ + (lz + lightPad)) * h + ly;
+                                    if ((uint)lIdx < (uint)lightR.Length)
+                                    {
+                                        lr = lightR[lIdx] * (1f / 15f);
+                                        lg = lightG[lIdx] * (1f / 15f);
+                                        lb = lightB[lIdx] * (1f / 15f);
+                                    }
+                                }
+
+                                // Stamp custom micro-voxel mesh into legacy chunk using placeholder white atlas tile UV
+                                var origin = new Vector3(lx, ly, lz);
+                                int vStart = vertices.Count;
+                                int maxTile = atlasSize > 1 ? atlasSize - 1 : 0;
+                                Vector2 whiteUV = new Vector2((maxTile + 0.5f) * tileSize, 1f - (maxTile + 0.5f) * tileSize);
+                                MicroVoxelCompiledMeshData vd = tpl.VisualData;
+                                for (int q = 0; q < vd.QuadCount; q++)
+                                {
+                                    byte of = vd.QuadOuterFace[q];
+                                    if (of < 6 && (nbMask & (1 << MicroVoxelWorldBlockCache.RotateFaceDirY(of, rotY))) != 0)
+                                        continue;
+                                    int srcV = q * 4;
+                                    int dstV = vertices.Count;
+                                    for (int c = 0; c < 4; c++)
+                                    {
+                                        vertices.Add(MicroVoxelWorldBlockCache.RotateBlockLocalPosY(vd.Positions[srcV + c], rotY) + origin);
+                                        normals.Add(MicroVoxelWorldBlockCache.RotateNormalY(vd.Normals[srcV + c], rotY));
+                                        colors.Add((Color)vd.Colors[srcV + c]);
+                                        uvs.Add(whiteUV);
+                                        lightUVs.Add(tpl.IsEmissive
+                                            ? new Vector4(1f, 1f, 1f, 2f)
+                                            : new Vector4(lr, lg, lb, vd.LightUVs[srcV + c].w));
+                                    }
+                                    int srcIdx = q * 6;
+                                    for (int k = 0; k < 6; k++)
+                                        solidTriangles.Add(dstV + (vd.Indices[srcIdx + k] - srcV));
+                                }
+
+                                if (vertices.Count > vStart)
+                                {
+                                    if (lx < minX) minX = lx; if (ly < minY) minY = ly; if (lz < minZ) minZ = lz;
+                                    if (lx + 1 > maxX) maxX = lx + 1; if (ly + 1 > maxY) maxY = ly + 1; if (lz + 1 > maxZ) maxZ = lz + 1;
+                                }
+
+                                if (buildCollider && tpl.ColliderBoxes != null)
+                                {
+                                    var rotatedBoxes = new List<Bounds>(tpl.ColliderBoxes.Count);
+                                    for (int bi = 0; bi < tpl.ColliderBoxes.Count; bi++)
+                                        rotatedBoxes.Add(MicroVoxelWorldBlockCache.RotateBlockBoundsY(tpl.ColliderBoxes[bi], rotY));
+                                    MicroVoxelColliderGenerator.AppendBoxTriangles(rotatedBoxes, origin, colVertices, colTriangles);
+                                }
+                            }
+                            continue;
+                        }
+
                         bool isWater    = meta.IsTransparent;
                         bool isEmissive = meta.IsEmissive;
                         bool isSolidBlk = meta.IsSolid;
@@ -414,8 +532,18 @@ public static class VoxelMeshBuilder
                                 ? neighbors.Sample(nx, ny, nz, w, h)
                                 : SampleLegacy(chunk, legacySampler, nx, ny, nz, settings);
 
-                            // Solid opaque neighbour culls the face
+                            // Solid opaque neighbour (or custom block with matching full outer face) culls the face
                             if (solidTbl[neighbourId]) continue;
+                            if (neighbourId != 0 && metaTbl[neighbourId].IsCustomMesh)
+                            {
+                                byte nOcc = metaTbl[neighbourId].FaceOcclusionMask;
+                                if (nOcc != 0)
+                                {
+                                    if (nOcc != 0x3F && useNeighbors)
+                                        nOcc = MicroVoxelWorldBlockCache.RotateOcclusionMaskY(nOcc, neighbors.SampleRotation(nx, ny, nz, w, h));
+                                    if ((nOcc & (1 << (face ^ 1))) != 0) continue;
+                                }
+                            }
 
                             // Transparent / fluid block culls faces against identical fluid
                             if (isWater && neighbourId == id) continue;

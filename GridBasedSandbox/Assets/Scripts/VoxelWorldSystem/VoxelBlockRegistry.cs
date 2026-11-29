@@ -15,6 +15,9 @@ public readonly struct BlockRenderMeta
     public readonly bool       IsSolid;
     public readonly bool       IsTransparent;
     public readonly bool       IsEmissive;
+    public readonly bool       IsCustomMesh;
+    public readonly byte       FaceOcclusionMask;
+    public readonly bool       IsFullOpaqueCube;
     public readonly byte       LightEmission;
     public readonly byte       LightR;
     public readonly byte       LightG;
@@ -31,11 +34,14 @@ public readonly struct BlockRenderMeta
 
     public BlockRenderMeta(VoxelBlockType def)
     {
-        Exists        = true;
-        IsSolid       = def.isSolid;
-        IsTransparent = def.isTransparent;
-        IsEmissive    = def.isEmissive;
-        LightEmission = def.lightEmission;
+        Exists            = true;
+        IsSolid           = def.isSolid;
+        IsTransparent     = def.isTransparent;
+        IsEmissive        = def.isEmissive;
+        IsCustomMesh      = def.IsCustomMesh;
+        FaceOcclusionMask = def.ResolvedFaceOcclusionMask;
+        IsFullOpaqueCube  = def.isSolid && !def.isTransparent && !def.IsCustomMesh;
+        LightEmission     = def.lightEmission;
         LightR        = (byte)Mathf.Clamp(Mathf.RoundToInt(def.lightEmission * def.lightColor.r), 0, 15);
         LightG        = (byte)Mathf.Clamp(Mathf.RoundToInt(def.lightEmission * def.lightColor.g), 0, 15);
         LightB        = (byte)Mathf.Clamp(Mathf.RoundToInt(def.lightEmission * def.lightColor.b), 0, 15);
@@ -96,12 +102,17 @@ public class VoxelBlockRegistry : ScriptableObject
     // zero dictionary hashing, safe for concurrent reads on worker threads.
     private VoxelBlockType[]  _blocksById;
     private bool[]            _isSolid;
+    private bool[]            _isFullOpaqueCube;
     private byte[]            _lightEmission;
     private BlockRenderMeta[] _fastMeta;
+    private MicroVoxelWorldBlockCache _customBlockCache;
     private int               _count;
 
     /// <summary>True if at least one registered block emits light (lightEmission > 0).</summary>
     public bool HasEmissiveBlocks { get; private set; }
+
+    /// <summary>True if at least one registered block uses a custom MicroVoxelModelAsset.</summary>
+    public bool HasCustomMeshBlocks { get; private set; }
 
     // ── Singleton-style accessor (runtime only) ───────────────────────────────
     private static VoxelBlockRegistry _instance;
@@ -112,12 +123,14 @@ public class VoxelBlockRegistry : ScriptableObject
     {
         _instance = this;
 
-        var blocksById    = new VoxelBlockType[256];
-        var isSolid       = new bool[256];
-        var lightEmission = new byte[256];
-        var fastMeta      = new BlockRenderMeta[256];
-        int count         = 0;
-        bool hasEmissive  = false;
+        var blocksById       = new VoxelBlockType[256];
+        var isSolid          = new bool[256];
+        var isFullOpaqueCube = new bool[256];
+        var lightEmission    = new byte[256];
+        var fastMeta         = new BlockRenderMeta[256];
+        int count            = 0;
+        bool hasEmissive     = false;
+        bool hasCustom       = false;
 
         for (int i = 0; i < blocks.Count; i++)
         {
@@ -131,26 +144,41 @@ public class VoxelBlockRegistry : ScriptableObject
                 continue;
             }
 
-            blocksById[id]    = block;
-            isSolid[id]       = id != 0 && block.isSolid;
-            lightEmission[id] = block.lightEmission;
-            fastMeta[id]      = new BlockRenderMeta(block);
+            blocksById[id]       = block;
+            isSolid[id]          = id != 0 && block.isSolid;
+            isFullOpaqueCube[id] = id != 0 && block.isSolid && !block.isTransparent && !block.IsCustomMesh;
+            lightEmission[id]    = block.lightEmission;
+            fastMeta[id]         = new BlockRenderMeta(block);
             count++;
 
-            if (block.lightEmission > 0)
-                hasEmissive = true;
+            if (block.lightEmission > 0) hasEmissive = true;
+            if (block.IsCustomMesh)      hasCustom   = true;
         }
 
         if (blocksById[0] == null)
             Debug.LogError("[VoxelBlockRegistry] No Air block (id 0) found! Add a VoxelBlockType with blockId = 0.");
 
         // Publish built tables atomically so background threads always see consistent arrays.
-        _isSolid          = isSolid;
-        _lightEmission    = lightEmission;
-        _fastMeta         = fastMeta;
-        _count            = count;
-        HasEmissiveBlocks = hasEmissive;
-        _blocksById       = blocksById;
+        _isSolid            = isSolid;
+        _isFullOpaqueCube   = isFullOpaqueCube;
+        _lightEmission      = lightEmission;
+        _fastMeta           = fastMeta;
+        _count              = count;
+        HasEmissiveBlocks   = hasEmissive;
+        HasCustomMeshBlocks = hasCustom;
+        _blocksById         = blocksById;
+        _customBlockCache   = hasCustom ? new MicroVoxelWorldBlockCache(this) : null;
+    }
+
+    /// <summary>Pre-compiled templates for custom micro-voxel blocks (null when none are registered).</summary>
+    public MicroVoxelWorldBlockCache CustomBlockCache
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        get
+        {
+            if (_blocksById == null) Initialize();
+            return _customBlockCache;
+        }
     }
 
     // ── Fast table accessors (hot path: meshing & lighting) ───────────────────
@@ -162,6 +190,17 @@ public class VoxelBlockRegistry : ScriptableObject
         {
             if (_isSolid == null) Initialize();
             return _isSolid;
+        }
+    }
+
+    /// <summary>True only for full 1×1×1 opaque cubes (false for air, water, and custom micro-voxel blocks).</summary>
+    public bool[] FullOpaqueCubeTable
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        get
+        {
+            if (_isFullOpaqueCube == null) Initialize();
+            return _isFullOpaqueCube;
         }
     }
 

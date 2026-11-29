@@ -57,14 +57,26 @@ public class VoxelBlockPlacer : MonoBehaviour
     /// Refuses to place if a live entity (robot, decorative object) already
     /// occupies that cell — see GridSystem cross-occupancy note above.
     /// </summary>
+    private const float MicroHitEpsilon = 0.005f;
+
     public void PlaceBlock(byte blockId = 0)
     {
         if (!IsActive || worldManager == null) return;
 
         if (!TryGetTerrainHit(out Vector3 point, out Vector3 normal)) return;
 
-        Vector3 placePoint = point + normal * WorldRaycaster.HitBias;
-        Vector3Int blockPos = WorldPointToBlockCoord(placePoint);
+        // Exact hit-cell identification using a 5mm epsilon (handles thin micro-voxel slabs/anvils cleanly)
+        Vector3Int hitBlockPos = WorldPointToBlockCoord(point - normal * MicroHitEpsilon);
+        Vector3Int blockPos    = WorldPointToBlockCoord(point + normal * WorldRaycaster.HitBias);
+
+        // Inset-face guard: hitting an interior face of a partial micro-voxel block (e.g., top of a bottom
+        // slab at y=0.5) leaves point + normal * HitBias inside hitBlockPos. Step to the adjacent cell instead!
+        if (blockPos == hitBlockPos)
+            blockPos = hitBlockPos + DominantCardinalNormal(normal);
+
+        // Avoid overwriting an existing solid block on edge grazing
+        if (worldManager.IsSolidBlock(blockPos.x, blockPos.y, blockPos.z))
+            return;
 
         // ── CHANGED: cross-occupancy guard ────────────────────────────────────
         // Block coords and GridSystem cell coords are the same integer space
@@ -77,7 +89,8 @@ public class VoxelBlockPlacer : MonoBehaviour
         }
 
         byte id = blockId > 0 ? blockId : defaultBlockId;
-        worldManager.TrySetBlock(blockPos.x, blockPos.y, blockPos.z, id);
+        byte rotY = ResolvePlacementRotationY(id);
+        worldManager.TrySetBlock(blockPos.x, blockPos.y, blockPos.z, id, rotY);
     }
 
     /// <summary>Removes (sets to Air) the block that was directly hit.</summary>
@@ -87,23 +100,30 @@ public class VoxelBlockPlacer : MonoBehaviour
 
         if (!TryGetTerrainHit(out Vector3 point, out Vector3 normal)) return;
 
-        Vector3 removePoint = point - normal * WorldRaycaster.HitBias;
-        Vector3Int blockPos = WorldPointToBlockCoord(removePoint);
-
-        // ── Unbreakable guard (single enforcement choke point) ────────────────
-        // Any code path that removes blocks — player, robot.mine_*, etc. — must
-        // go through here or call IsBlockBreakable() first.
+        // Probe 5mm into the hit surface first so thin micro-voxel rims never overshoot into neighboring cells
+        Vector3Int blockPos = WorldPointToBlockCoord(point - normal * MicroHitEpsilon);
         byte existingId = worldManager.GetBlockAt(blockPos.x, blockPos.y, blockPos.z);
+
         if (existingId == 0)
         {
-            // Secondary sample slightly deeper into the block in case of edge grazing
-            Vector3 deeperPoint = point - normal * (WorldRaycaster.HitBias * 1.5f);
-            Vector3Int deeperPos = WorldPointToBlockCoord(deeperPoint);
-            byte deeperId = worldManager.GetBlockAt(deeperPos.x, deeperPos.y, deeperPos.z);
-            if (deeperId != 0)
+            Vector3 removePoint = point - normal * WorldRaycaster.HitBias;
+            Vector3Int fallbackPos = WorldPointToBlockCoord(removePoint);
+            byte fallbackId = worldManager.GetBlockAt(fallbackPos.x, fallbackPos.y, fallbackPos.z);
+            if (fallbackId != 0)
             {
-                blockPos = deeperPos;
-                existingId = deeperId;
+                blockPos = fallbackPos;
+                existingId = fallbackId;
+            }
+            else
+            {
+                Vector3 deeperPoint = point - normal * (WorldRaycaster.HitBias * 1.5f);
+                Vector3Int deeperPos = WorldPointToBlockCoord(deeperPoint);
+                byte deeperId = worldManager.GetBlockAt(deeperPos.x, deeperPos.y, deeperPos.z);
+                if (deeperId != 0)
+                {
+                    blockPos = deeperPos;
+                    existingId = deeperId;
+                }
             }
         }
 
@@ -117,7 +137,38 @@ public class VoxelBlockPlacer : MonoBehaviour
 
         if (!IsBlockBreakable(registry, existingId, activeDimension)) return;
 
-        worldManager.TrySetBlock(blockPos.x, blockPos.y, blockPos.z, 0);
+        worldManager.TrySetBlock(blockPos.x, blockPos.y, blockPos.z, 0, 0);
+    }
+
+    private byte ResolvePlacementRotationY(byte blockId)
+    {
+        VoxelWorldSettings activeSettings = (worldManager != null && worldManager.Settings != null)
+            ? worldManager.Settings
+            : settings;
+        VoxelBlockRegistry registry = activeSettings != null ? activeSettings.blockRegistry : null;
+        if (registry == null) return 0;
+
+        VoxelBlockType def = registry.GetBlock(blockId);
+        if (def == null || !def.IsCustomMesh || !def.supports4WayRotation) return 0;
+
+        var raycaster = WorldRaycaster.Instance;
+        if (raycaster == null) return 0;
+
+        Vector3 lookDir = raycaster.LastRay.direction;
+        if (lookDir.sqrMagnitude < 1e-5f && raycaster.PlayerCamera != null)
+            lookDir = raycaster.PlayerCamera.transform.forward;
+
+        return MicroVoxelWorldBlockCache.ForwardToCardinalRotY(lookDir);
+    }
+
+    private static Vector3Int DominantCardinalNormal(Vector3 n)
+    {
+        float ax = Mathf.Abs(n.x);
+        float ay = Mathf.Abs(n.y);
+        float az = Mathf.Abs(n.z);
+        if (ay >= ax && ay >= az) return n.y >= 0f ? Vector3Int.up : Vector3Int.down;
+        if (ax >= az)             return n.x >= 0f ? Vector3Int.right : Vector3Int.left;
+        return n.z >= 0f ? Vector3Int.forward : new Vector3Int(0, 0, -1);
     }
 
     // ── Public helpers ────────────────────────────────────────────────────────

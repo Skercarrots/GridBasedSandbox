@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Runtime.CompilerServices;
 using UnityEngine;
 
@@ -35,6 +36,11 @@ public class VoxelChunkData
     // Uniform-section shortcut: 255 = mixed, 0 = all Air, 1..254 = single uniform block ID
     private readonly byte[] _sectionUniformBlock;
 
+    // Sparse per-block 4-way Y-rotation table (0..3 -> 0°/90°/180°/270°).
+    // Remains null (zero bytes allocated) for chunks containing only standard unrotated terrain!
+    private readonly object _rotLock = new();
+    private Dictionary<int, byte> _blockRotations;
+
     // Incremented on block edits so async mesh jobs can detect stale snapshots.
     private volatile int _version;
 
@@ -52,6 +58,28 @@ public class VoxelChunkData
 
     /// <summary>Direct access to flat Y-contiguous storage: index = (lx * Width + lz) * Height + ly.</summary>
     public byte[] RawBlocks => _blocks;
+
+    /// <summary>True if at least one block in this chunk has a non-zero 4-way Y-rotation (1..3).</summary>
+    public bool HasBlockRotations
+    {
+        get
+        {
+            if (_blockRotations == null) return false;
+            lock (_rotLock) return _blockRotations.Count > 0;
+        }
+    }
+
+    /// <summary>Returns the 4-way Y-rotation (0..3) of the block at local (lx, ly, lz), or 0 if unrotated.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public byte GetBlockRotation(int lx, int ly, int lz)
+    {
+        if (_blockRotations == null) return 0;
+        if ((uint)lx >= (uint)Width || (uint)ly >= (uint)Height || (uint)lz >= (uint)Width)
+            return 0;
+        int idx = (lx * Width + lz) * Height + ly;
+        lock (_rotLock)
+            return _blockRotations.TryGetValue(idx, out byte r) ? r : (byte)0;
+    }
 
     // ── Constructor ───────────────────────────────────────────────────────────
     public VoxelChunkData(Vector2Int coord, int width, int height)
@@ -85,18 +113,38 @@ public class VoxelChunkData
         return _blocks[(lx * Width + lz) * Height + ly];
     }
 
-    /// <summary>Sets the block id at local (lx, ly, lz) and marks the chunk dirty.</summary>
+    /// <summary>Sets the block id at local (lx, ly, lz) (unrotated) and marks the chunk dirty.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public void SetBlock(int lx, int ly, int lz, byte id)
+        => SetBlock(lx, ly, lz, id, 0);
+
+    /// <summary>Sets the block id and optional 4-way Y-rotation (0..3) at local (lx, ly, lz) and marks the chunk dirty.</summary>
+    public void SetBlock(int lx, int ly, int lz, byte id, byte rotationY)
     {
         if ((uint)lx >= (uint)Width || (uint)ly >= (uint)Height || (uint)lz >= (uint)Width)
             return;
 
         int idx = (lx * Width + lz) * Height + ly;
         byte prev = _blocks[idx];
-        if (prev == id) return;
+        byte normRot = id == 0 ? (byte)0 : (byte)(rotationY & 3);
+        byte prevRot = GetBlockRotation(lx, ly, lz);
+
+        if (prev == id && prevRot == normRot) return;
 
         _blocks[idx] = id;
+        if (normRot != 0)
+        {
+            lock (_rotLock)
+            {
+                _blockRotations ??= new Dictionary<int, byte>(8);
+                _blockRotations[idx] = normRot;
+            }
+        }
+        else if (_blockRotations != null)
+        {
+            lock (_rotLock) _blockRotations.Remove(idx);
+        }
+
         IsDirty = true;
         _version++;
 
@@ -144,6 +192,10 @@ public class VoxelChunkData
     public void Fill(byte id)
     {
         Array.Fill(_blocks, id);
+        if (_blockRotations != null)
+        {
+            lock (_rotLock) _blockRotations.Clear();
+        }
         bool nonAir = id != 0;
         byte uniform = id == 255 ? (byte)255 : id;
         for (int s = 0; s < _sectionHasBlocks.Length; s++)
@@ -220,6 +272,10 @@ public class VoxelChunkData
     public void CopyFromNative(Unity.Collections.NativeArray<byte> srcBlocks, int count)
     {
         Unity.Collections.NativeArray<byte>.Copy(srcBlocks, 0, _blocks, 0, count);
+        if (_blockRotations != null)
+        {
+            lock (_rotLock) _blockRotations.Clear();
+        }
         RecomputeSectionOccupancy();
         DirtySectionMask = uint.MaxValue;
         _emissiveState = -1;

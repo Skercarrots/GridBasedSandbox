@@ -72,11 +72,13 @@ public sealed class VoxelSubchunkEngine : IDisposable
     {
         public SubchunkKey Key;
         public Mesh        RenderMesh;
+        public Mesh        CustomRenderMesh;
         public int         BrgSlot = -1;
         public ushort      VisMask15 = 0x7FFF;
         public int         Version;
         public bool        HasSolid;
         public bool        HasWater;
+        public bool        HasCustom;
         public Bounds      LocalBounds;
 
         // Physics Bubble collider (null when outside bubble or no solid)
@@ -104,8 +106,11 @@ public sealed class VoxelSubchunkEngine : IDisposable
         public int                           Version;
         public bool                          BuildCollider;
         public bool                          HighPriority;
+        public bool                          HasRotations;
+        public bool                          HasBlockLight;
         public JobHandle                     Handle;
         public NativeArray<byte>             PaddedBlocks;
+        public NativeArray<byte>             PaddedRotations;
         public NativeArray<byte>             PaddedLightR;
         public NativeArray<byte>             PaddedLightG;
         public NativeArray<byte>             PaddedLightB;
@@ -116,10 +121,15 @@ public sealed class VoxelSubchunkEngine : IDisposable
         public NativeList<int>               OutColIndices;
         public NativeReference<SubchunkMeshSummary> OutSummary;
 
+        // Secondary custom micro-voxel staged results (populated on main thread only when HasCustomBlocks != 0)
+        public bool                          BuiltCustomMesh;
+        public Bounds                        CustomLocalBounds;
+
         public SubchunkJobSlot()
         {
             int padVol = 18 * 18 * 18;
             PaddedBlocks    = new NativeArray<byte>(padVol, Allocator.Persistent);
+            PaddedRotations = new NativeArray<byte>(padVol, Allocator.Persistent);
             PaddedLightR    = new NativeArray<byte>(padVol, Allocator.Persistent);
             PaddedLightG    = new NativeArray<byte>(padVol, Allocator.Persistent);
             PaddedLightB    = new NativeArray<byte>(padVol, Allocator.Persistent);
@@ -135,6 +145,7 @@ public sealed class VoxelSubchunkEngine : IDisposable
         {
             if (InUse) { Handle.Complete(); InUse = false; }
             if (PaddedBlocks.IsCreated)    PaddedBlocks.Dispose();
+            if (PaddedRotations.IsCreated) PaddedRotations.Dispose();
             if (PaddedLightR.IsCreated)    PaddedLightR.Dispose();
             if (PaddedLightG.IsCreated)    PaddedLightG.Dispose();
             if (PaddedLightB.IsCreated)    PaddedLightB.Dispose();
@@ -233,6 +244,7 @@ public sealed class VoxelSubchunkEngine : IDisposable
 
     private Material            _packedOpaqueMat;
     private Material            _packedWaterMat;
+    private Material            _customMicroVoxelMat;
     private NativeArray<BurstBlockMeta> _burstBlockMeta;
     private NativeArray<byte>   _emptyLightBuf;
 
@@ -258,8 +270,17 @@ public sealed class VoxelSubchunkEngine : IDisposable
     private readonly List<LiveSubchunk> _bakingColliders = new(64);
 
     // Object pools
-    private readonly Stack<Mesh>       _meshPool     = new(512);
-    private readonly Stack<GameObject> _colliderPool = new(64);
+    private readonly Stack<Mesh>       _meshPool       = new(512);
+    private readonly Stack<Mesh>       _customMeshPool = new(64);
+    private readonly Stack<GameObject> _colliderPool   = new(64);
+
+    // Reusable main-thread scratch buffers for secondary custom micro-voxel subchunk meshes
+    private readonly List<Vector3> _customVerts    = new(1024);
+    private readonly List<Vector3> _customNormals  = new(1024);
+    private readonly List<Color32> _customColors   = new(1024);
+    private readonly List<Vector2> _customUVs      = new(1024);
+    private readonly List<Vector4> _customLightUVs = new(1024);
+    private readonly List<int>     _customIndices  = new(1536);
 
     // Reusable light BFS scratch for Backrooms / emissive sections
     private byte[] _bfsSolid, _bfsR, _bfsG, _bfsB;
@@ -322,15 +343,25 @@ public sealed class VoxelSubchunkEngine : IDisposable
         RebuildPackedMaterials(settings);
 
         if (_brg == null)
-            _brg = new VoxelBatchRenderer(_packedOpaqueMat, _packedWaterMat, _chunkLayer);
+            _brg = new VoxelBatchRenderer(_packedOpaqueMat, _packedWaterMat, _chunkLayer, _customMicroVoxelMat);
         else
-            _brg.SetMaterials(_packedOpaqueMat, _packedWaterMat);
+            _brg.SetMaterials(_packedOpaqueMat, _packedWaterMat, _customMicroVoxelMat);
+    }
+
+    /// <summary>Re-bakes BurstBlockMeta and custom micro-voxel templates after an in-editor live re-export.</summary>
+    public void RefreshBlockRegistryMetadata()
+    {
+        if (_settings == null || _settings.blockRegistry == null) return;
+        _settings.blockRegistry.Initialize();
+        if (_burstBlockMeta.IsCreated) _burstBlockMeta.Dispose();
+        _burstBlockMeta = BurstBlockMeta.BakeFromRegistry(_settings.blockRegistry, _settings.atlasSize, Allocator.Persistent);
     }
 
     private void RebuildPackedMaterials(VoxelWorldSettings settings)
     {
-        if (_packedOpaqueMat != null) { UnityEngine.Object.Destroy(_packedOpaqueMat); _packedOpaqueMat = null; }
-        if (_packedWaterMat  != null) { UnityEngine.Object.Destroy(_packedWaterMat);  _packedWaterMat  = null; }
+        if (_packedOpaqueMat     != null) { UnityEngine.Object.Destroy(_packedOpaqueMat);     _packedOpaqueMat     = null; }
+        if (_packedWaterMat      != null) { UnityEngine.Object.Destroy(_packedWaterMat);      _packedWaterMat      = null; }
+        if (_customMicroVoxelMat != null) { UnityEngine.Object.Destroy(_customMicroVoxelMat); _customMicroVoxelMat = null; }
         if (settings == null) return;
 
         Texture srcAtlas = null;
@@ -380,6 +411,20 @@ public sealed class VoxelSubchunkEngine : IDisposable
             if (tileArray != null) _packedWaterMat.SetTexture("_TileArray", tileArray);
             _packedWaterMat.SetColor("_BaseColor", waterTint);
         }
+
+        Shader microShader = settings.microVoxelShader != null
+            ? settings.microVoxelShader
+            : Shader.Find("Universal Render Pipeline/Voxel/MicroVoxel");
+        if (microShader != null)
+        {
+            _customMicroVoxelMat = new Material(microShader)
+            {
+                name             = "VoxelMicroVoxel_Runtime",
+                enableInstancing = true
+            };
+            if (_customMicroVoxelMat.HasProperty("_BaseColor"))          _customMicroVoxelMat.SetColor("_BaseColor", Color.white);
+            if (_customMicroVoxelMat.HasProperty("_IgnoreVoxelGlobals")) _customMicroVoxelMat.SetFloat("_IgnoreVoxelGlobals", 0f);
+        }
     }
 
     public void UpdateFocus(Vector2Int centerChunk, int lod0Radius, int sectionCount, int minWorldY)
@@ -410,7 +455,7 @@ public sealed class VoxelSubchunkEngine : IDisposable
     {
         if (data == null || _settings == null || !_burstBlockMeta.IsCreated) return;
 
-        bool[] solidTbl = _settings.blockRegistry.SolidTable;
+        bool[] fullOpaqueTbl = _settings.blockRegistry.FullOpaqueCubeTable;
         int secCount = data.SectionCount;
 
         cache.TryGetValue(new Vector2Int(coord.x - 1, coord.y), out var nW);
@@ -429,15 +474,14 @@ public sealed class VoxelSubchunkEngine : IDisposable
                 continue;
             }
 
-            // Fast buried-solid skip: if section AND all 6 neighbors are uniform solid opaque,
-            // it has zero exposed faces and acts as a 100% opaque cave blocker (VisMask = 0)!
-            if (data.IsSectionUniformSolid(sy, solidTbl) &&
-                (sy == 0 || data.IsSectionUniformSolid(sy - 1, solidTbl)) &&
-                (sy + 1 < secCount && data.IsSectionUniformSolid(sy + 1, solidTbl)) &&
-                (nW != null && nW.IsSectionUniformSolid(sy, solidTbl)) &&
-                (nE != null && nE.IsSectionUniformSolid(sy, solidTbl)) &&
-                (nS != null && nS.IsSectionUniformSolid(sy, solidTbl)) &&
-                (nN != null && nN.IsSectionUniformSolid(sy, solidTbl)))
+            // Fast buried-solid skip: only for uniform FULL 1×1×1 opaque cubes (never skips custom micro-voxel blocks!)
+            if (data.IsSectionUniformSolid(sy, fullOpaqueTbl) &&
+                (sy == 0 || data.IsSectionUniformSolid(sy - 1, fullOpaqueTbl)) &&
+                (sy + 1 < secCount && data.IsSectionUniformSolid(sy + 1, fullOpaqueTbl)) &&
+                (nW != null && nW.IsSectionUniformSolid(sy, fullOpaqueTbl)) &&
+                (nE != null && nE.IsSectionUniformSolid(sy, fullOpaqueTbl)) &&
+                (nS != null && nS.IsSectionUniformSolid(sy, fullOpaqueTbl)) &&
+                (nN != null && nN.IsSectionUniformSolid(sy, fullOpaqueTbl)))
             {
                 RemoveSingleSubchunk(key, 0);
                 continue;
@@ -530,7 +574,7 @@ public sealed class VoxelSubchunkEngine : IDisposable
             for (int i = 0; i < list.Count; i++)
             {
                 LiveSubchunk sub = list[i];
-                if (!sub.HasSolid) continue;
+                if (!sub.HasSolid && !sub.HasCustom) continue;
                 if (sub.IsBaking) FinalizeSubchunkCollider(sub, forceComplete: true);
                 if (!sub.HasActiveCollider) return false;
             }
@@ -562,7 +606,7 @@ public sealed class VoxelSubchunkEngine : IDisposable
                 continue;
             }
 
-            if (!sub.HasSolid || sub.HasActiveCollider || sub.IsBaking) continue;
+            if ((!sub.HasSolid && !sub.HasCustom) || sub.HasActiveCollider || sub.IsBaking) continue;
 
             if (sub.ColliderMesh != null && sub.ColliderMesh.vertexCount > 0)
             {
@@ -698,6 +742,11 @@ public sealed class VoxelSubchunkEngine : IDisposable
             var nb = new ChunkNeighborhood3x3(nw, n, ne, w, center, e, sw, s, se);
             FillPaddedSubchunkBlocks(center, in nb, sy, slot.PaddedBlocks);
 
+            // O(1) rotation gate: zero overhead when no blocks in the 3×3 neighborhood are rotated
+            bool hasRot = nb.AnyHasBlockRotations();
+            if (hasRot)
+                FillPaddedSubchunkRotations(center, in nb, sy, slot.PaddedRotations);
+
             // O(1) emissive gate: Overworld ALWAYS returns false here!
             bool hasLight = false;
             if (registry != null && registry.HasEmissiveBlocks)
@@ -716,14 +765,19 @@ public sealed class VoxelSubchunkEngine : IDisposable
             slot.Version       = center.Version;
             slot.BuildCollider = wantCol;
             slot.HighPriority  = req.HighPriority;
+            slot.HasRotations  = hasRot;
+            slot.HasBlockLight = hasLight;
+            slot.BuiltCustomMesh = false;
 
             var job = new BurstBinaryGreedyMeshJob
             {
                 PaddedBlocks    = slot.PaddedBlocks,
+                PaddedRotations = hasRot ? slot.PaddedRotations : _emptyLightBuf,
                 BlockMeta       = _burstBlockMeta,
                 PaddedLightR    = hasLight ? slot.PaddedLightR : _emptyLightBuf,
                 PaddedLightG    = hasLight ? slot.PaddedLightG : _emptyLightBuf,
                 PaddedLightB    = hasLight ? slot.PaddedLightB : _emptyLightBuf,
+                HasRotations    = hasRot,
                 HasBlockLight   = hasLight,
                 BuildCollider   = wantCol,
                 DebugOresOnly   = debugOres,
@@ -764,6 +818,48 @@ public sealed class VoxelSubchunkEngine : IDisposable
 
         if (_finishedSubSlots.Count == 0) return;
 
+        // 0. For any subchunk containing custom micro-voxel blocks (HasCustomBlocks != 0),
+        //    stamp its secondary custom mesh + append its greedy collider box triangles into
+        //    slot.OutColVertices/Indices BEFORE counting batch MeshDataArray uploads!
+        MicroVoxelWorldBlockCache customCache = _settings?.blockRegistry?.CustomBlockCache;
+        for (int i = 0; i < _finishedSubSlots.Count; i++)
+        {
+            SubchunkJobSlot slot = _finishedSubSlots[i];
+            SubchunkMeshSummary sum = slot.OutSummary.Value;
+            slot.BuiltCustomMesh = false;
+
+            if (sum.HasCustomBlocks == 0 || customCache == null || !customCache.HasAnyCustomBlocks)
+                continue;
+
+            var colCoord = new Vector2Int(slot.Key.CX, slot.Key.CZ);
+            if (!cache.TryGetValue(colCoord, out VoxelChunkData cur) || cur == null || cur.Version != slot.Version)
+                continue;
+
+            bool wantCol = slot.BuildCollider && isInPhysicsBubble(colCoord);
+            customCache.BuildSubchunkCustomGeometry(
+                slot.PaddedBlocks,
+                slot.PaddedRotations,
+                slot.HasRotations,
+                _burstBlockMeta,
+                slot.HasBlockLight,
+                slot.PaddedLightR,
+                slot.PaddedLightG,
+                slot.PaddedLightB,
+                wantCol,
+                _customVerts, _customNormals, _customColors, _customUVs, _customLightUVs, _customIndices,
+                slot.OutColVertices, slot.OutColIndices,
+                out Bounds customBounds);
+
+            if (_customIndices.Count > 0)
+            {
+                LiveSubchunk sub = GetOrCreateLiveSubchunk(slot.Key);
+                if (sub.CustomRenderMesh == null) sub.CustomRenderMesh = RentCustomMesh();
+                ApplyCustomMeshData(sub.CustomRenderMesh, _customVerts, _customNormals, _customColors, _customUVs, _customLightUVs, _customIndices, customBounds);
+                slot.BuiltCustomMesh   = true;
+                slot.CustomLocalBounds = customBounds;
+            }
+        }
+
         // First count how many finished slots actually produce visual + collider meshes so we
         // can batch them into ONE single Mesh.AllocateWritableMeshData() call!
         int visualCount = 0;
@@ -773,7 +869,7 @@ public sealed class VoxelSubchunkEngine : IDisposable
             SubchunkJobSlot slot = _finishedSubSlots[i];
             SubchunkMeshSummary sum = slot.OutSummary.Value;
             if (sum.HasAnyGeometry != 0) visualCount++;
-            if (slot.BuildCollider && sum.ColIndexCount > 0) colCount++;
+            if (slot.BuildCollider && slot.OutColIndices.Length > 0) colCount++;
         }
 
         int totalMeshes = visualCount + colCount;
@@ -799,7 +895,7 @@ public sealed class VoxelSubchunkEngine : IDisposable
                     continue;
                 }
 
-                if (sum.HasAnyGeometry == 0)
+                if (sum.HasAnyGeometry == 0 && !slot.BuiltCustomMesh)
                 {
                     RemoveSingleSubchunk(slot.Key, sum.VisibilityMask15);
                     continue;
@@ -810,21 +906,43 @@ public sealed class VoxelSubchunkEngine : IDisposable
                 sub.VisMask15 = sum.VisibilityMask15;
                 sub.HasSolid  = sum.SolidIndexCount > 0;
                 sub.HasWater  = sum.WaterIndexCount > 0;
+                sub.HasCustom = slot.BuiltCustomMesh;
 
-                Vector3 bMin = sum.BoundsMin;
-                Vector3 bMax = sum.BoundsMax;
-                sub.LocalBounds = new Bounds((bMin + bMax) * 0.5f, bMax - bMin);
+                if (!slot.BuiltCustomMesh && sub.CustomRenderMesh != null)
+                {
+                    ReturnCustomMesh(sub.CustomRenderMesh);
+                    sub.CustomRenderMesh = null;
+                }
 
-                if (sub.RenderMesh == null) sub.RenderMesh = RentMesh();
-                VoxelMeshDataUploader.PopulatePackedMeshData(
-                    meshDataArray[mdCursor++],
-                    slot.OutVertices.AsArray(),
-                    slot.OutSolidIndices.AsArray(),
-                    slot.OutWaterIndices.AsArray(),
-                    in sub.LocalBounds);
-                _batchUploadMeshes.Add(sub.RenderMesh);
+                if (sum.HasAnyGeometry != 0)
+                {
+                    Vector3 bMin = sum.BoundsMin;
+                    Vector3 bMax = sum.BoundsMax;
+                    sub.LocalBounds = new Bounds((bMin + bMax) * 0.5f, bMax - bMin);
+                    if (slot.BuiltCustomMesh)
+                        sub.LocalBounds.Encapsulate(slot.CustomLocalBounds);
 
-                if (slot.BuildCollider && sum.ColIndexCount > 0 && isInPhysicsBubble(colCoord))
+                    if (sub.RenderMesh == null) sub.RenderMesh = RentMesh();
+                    VoxelMeshDataUploader.PopulatePackedMeshData(
+                        meshDataArray[mdCursor++],
+                        slot.OutVertices.AsArray(),
+                        slot.OutSolidIndices.AsArray(),
+                        slot.OutWaterIndices.AsArray(),
+                        in sub.LocalBounds);
+                    _batchUploadMeshes.Add(sub.RenderMesh);
+                }
+                else
+                {
+                    // Custom-only subchunk (e.g., floating anvil/slab in an empty sky subchunk)
+                    sub.LocalBounds = slot.CustomLocalBounds;
+                    if (sub.RenderMesh != null)
+                    {
+                        ReturnMesh(sub.RenderMesh);
+                        sub.RenderMesh = null;
+                    }
+                }
+
+                if (slot.BuildCollider && slot.OutColIndices.Length > 0 && isInPhysicsBubble(colCoord))
                 {
                     // Must complete any previous bake before overwriting ColliderMesh!
                     if (sub.IsBaking)
@@ -877,11 +995,13 @@ public sealed class VoxelSubchunkEngine : IDisposable
         for (int i = 0; i < _finishedSubSlots.Count; i++)
         {
             SubchunkJobSlot slot = _finishedSubSlots[i];
-            if (!_liveSubchunks.TryGetValue(slot.Key, out LiveSubchunk sub) || sub.RenderMesh == null)
+            if (!_liveSubchunks.TryGetValue(slot.Key, out LiveSubchunk sub))
+                continue;
+            if (sub.RenderMesh == null && !sub.HasCustom)
                 continue;
             if (sub.Version != slot.Version) continue;
 
-            sub.RenderMesh.bounds = sub.LocalBounds;
+            if (sub.RenderMesh != null) sub.RenderMesh.bounds = sub.LocalBounds;
             var colCoord = new Vector2Int(slot.Key.CX, slot.Key.CZ);
             float3 worldOrigin = new float3(slot.Key.CX * SUBCHUNK_SIZE, minY + slot.Key.SY * SUBCHUNK_SIZE, slot.Key.CZ * SUBCHUNK_SIZE);
             bool castShadows = isInShadowRange(colCoord);
@@ -890,13 +1010,15 @@ public sealed class VoxelSubchunkEngine : IDisposable
             {
                 sub.BrgSlot = _brg.RegisterSubchunk(
                     sub.RenderMesh, worldOrigin, new float3(1f, 1f, 1f), in sub.LocalBounds,
-                    lodLevel: 0, sub.HasSolid, sub.HasWater, castShadows);
+                    lodLevel: 0, sub.HasSolid, sub.HasWater, castShadows,
+                    sub.CustomRenderMesh, sub.HasCustom);
             }
             else
             {
                 _brg.UpdateSubchunk(
                     sub.BrgSlot, sub.RenderMesh, worldOrigin, new float3(1f, 1f, 1f), in sub.LocalBounds,
-                    sub.HasSolid, sub.HasWater, castShadows);
+                    sub.HasSolid, sub.HasWater, castShadows,
+                    sub.CustomRenderMesh, sub.HasCustom);
             }
 
             _visGraph.SetCell(slot.Key.CX, slot.Key.SY, slot.Key.CZ, sub.VisMask15, sub.BrgSlot);
@@ -1111,10 +1233,12 @@ public sealed class VoxelSubchunkEngine : IDisposable
         var meshJob = new BurstBinaryGreedyMeshJob
         {
             PaddedBlocks    = slot.PaddedSlice,
+            PaddedRotations = _emptyLightBuf,
             BlockMeta       = _burstBlockMeta,
             PaddedLightR    = _emptyLightBuf,
             PaddedLightG    = _emptyLightBuf,
             PaddedLightB    = _emptyLightBuf,
+            HasRotations    = false,
             HasBlockLight   = false,
             BuildCollider   = false,
             DebugOresOnly   = debugOres,
@@ -1303,6 +1427,30 @@ public sealed class VoxelSubchunkEngine : IDisposable
         }
     }
 
+    private static unsafe void FillPaddedSubchunkRotations(
+        VoxelChunkData center, in ChunkNeighborhood3x3 nb, int sectionY, NativeArray<byte> paddedRotOut)
+    {
+        int w  = center.Width;
+        int h  = center.Height;
+        int y0 = sectionY * SUBCHUNK_SIZE;
+        byte* dst = (byte*)Unity.Collections.LowLevel.Unsafe.NativeArrayUnsafeUtility.GetUnsafePtr(paddedRotOut);
+
+        for (int px = 0; px < 18; px++)
+        {
+            int lx = px - 1;
+            for (int pz = 0; pz < 18; pz++)
+            {
+                int lz = pz - 1;
+                int dstCol = (px * 18 + pz) * 18;
+                for (int py = 0; py < 18; py++)
+                {
+                    int ly = y0 + py - 1;
+                    dst[dstCol + py] = nb.SampleRotation(lx, ly, lz, w, h);
+                }
+            }
+        }
+    }
+
     private unsafe bool ComputeSubchunkBlockLight(
         VoxelChunkData center, in ChunkNeighborhood3x3 nb, int sectionY,
         VoxelBlockRegistry registry,
@@ -1352,7 +1500,7 @@ public sealed class VoxelSubchunkEngine : IDisposable
                     if (!m.Exists) continue;
 
                     int idx = colBase + ly;
-                    if (m.IsSolid) _bfsSolid[idx] = 1;
+                    if (m.IsFullOpaqueCube) _bfsSolid[idx] = 1;
                     if (m.LightEmission > 0 && (m.LightR | m.LightG | m.LightB) != 0)
                     {
                         _bfsR[idx] = m.LightR;
@@ -1571,6 +1719,12 @@ public sealed class VoxelSubchunkEngine : IDisposable
             ReturnMesh(sub.RenderMesh);
             sub.RenderMesh = null;
         }
+        if (sub.CustomRenderMesh != null)
+        {
+            ReturnCustomMesh(sub.CustomRenderMesh);
+            sub.CustomRenderMesh = null;
+        }
+        sub.HasCustom = false;
     }
 
     private void UnloadLodColumn(LodCellKey key)
@@ -1619,6 +1773,43 @@ public sealed class VoxelSubchunkEngine : IDisposable
             _meshPool.Push(m);
         else
             UnityEngine.Object.Destroy(m);
+    }
+
+    private Mesh RentCustomMesh()
+    {
+        if (_customMeshPool.Count > 0)
+            return _customMeshPool.Pop();
+
+        var m = new Mesh { name = "SubchunkMicroVoxelMesh" };
+        m.MarkDynamic();
+        return m;
+    }
+
+    private void ReturnCustomMesh(Mesh m)
+    {
+        if (m == null) return;
+        m.Clear();
+        if (_customMeshPool.Count < 256)
+            _customMeshPool.Push(m);
+        else
+            UnityEngine.Object.Destroy(m);
+    }
+
+    private static void ApplyCustomMeshData(
+        Mesh mesh,
+        List<Vector3> verts, List<Vector3> normals, List<Color32> colors,
+        List<Vector2> uvs, List<Vector4> lightUVs, List<int> indices,
+        Bounds bounds)
+    {
+        mesh.Clear();
+        mesh.indexFormat = verts.Count > 65000 ? IndexFormat.UInt32 : IndexFormat.UInt16;
+        mesh.SetVertices(verts);
+        mesh.SetNormals(normals);
+        mesh.SetColors(colors);
+        mesh.SetUVs(0, uvs);
+        mesh.SetUVs(1, lightUVs);
+        mesh.SetTriangles(indices, 0, calculateBounds: false);
+        mesh.bounds = bounds;
     }
 
     private void BuildDebugOreMask(out ulong mask0, out ulong mask1)
@@ -1723,14 +1914,20 @@ public sealed class VoxelSubchunkEngine : IDisposable
             Mesh m = _meshPool.Pop();
             if (m != null) UnityEngine.Object.Destroy(m);
         }
+        while (_customMeshPool.Count > 0)
+        {
+            Mesh m = _customMeshPool.Pop();
+            if (m != null) UnityEngine.Object.Destroy(m);
+        }
         while (_colliderPool.Count > 0)
         {
             GameObject go = _colliderPool.Pop();
             if (go != null) UnityEngine.Object.Destroy(go);
         }
 
-        if (_packedOpaqueMat != null) UnityEngine.Object.Destroy(_packedOpaqueMat);
-        if (_packedWaterMat  != null) UnityEngine.Object.Destroy(_packedWaterMat);
+        if (_packedOpaqueMat     != null) UnityEngine.Object.Destroy(_packedOpaqueMat);
+        if (_packedWaterMat      != null) UnityEngine.Object.Destroy(_packedWaterMat);
+        if (_customMicroVoxelMat != null) UnityEngine.Object.Destroy(_customMicroVoxelMat);
         if (_burstBlockMeta.IsCreated) _burstBlockMeta.Dispose();
         if (_emptyLightBuf.IsCreated)  _emptyLightBuf.Dispose();
 

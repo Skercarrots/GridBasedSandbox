@@ -89,6 +89,9 @@ public class VoxelWorldSettings : ScriptableObject
     [Tooltip("Optional explicit reference to VoxelWaterPacked.shader so standalone builds always include it.")]
     public Shader packedWaterShader;
 
+    [Tooltip("Optional explicit reference to VoxelMicroVoxel.shader so standalone builds always include custom micro-voxel block rendering.")]
+    public Shader microVoxelShader;
+
     // ── Generation ─────────────────────────────────────────────────────────────
     [Header("Generation")]
     [Tooltip("Master seed. 0 = random at runtime.")]

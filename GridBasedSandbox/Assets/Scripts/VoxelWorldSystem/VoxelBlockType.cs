@@ -35,6 +35,25 @@ public class VoxelBlockType : ScriptableObject
     [Tooltip("If true, this block cannot be broken by the player or robots (e.g. Bedrock).")]
     public bool isUnbreakable = false;
 
+    // ── Custom Micro-Voxel Block ──────────────────────────────────────────────
+    [Header("Custom Micro-Voxel Mesh (Optional)")]
+    [Tooltip("When assigned, this block renders using the sculpted MicroVoxelModelAsset instead of a full 1×1×1 cube.")]
+    public MicroVoxelModelAsset microVoxelModel;
+
+    [Tooltip("Allows 4-way cardinal Y-rotation (0°/90°/180°/270°) on placement via VoxelBlockPlacer.")]
+    public bool supports4WayRotation = true;
+
+    [Tooltip("6-bit mask of outer faces (+Y,-Y,+Z,-Z,-X,+X) that are 100% solid and can cull neighboring cube faces. Auto-computed on export.")]
+    public byte faceOcclusionMask = 0x3F;
+
+    /// <summary>True if this block renders via the custom micro-voxel subchunk pipeline.</summary>
+    public bool IsCustomMesh => microVoxelModel != null;
+
+    /// <summary>Resolved 6-bit outer-face occlusion mask (0x3F for standard solid cubes, auto-baked mask for custom models, 0 for air/transparent).</summary>
+    public byte ResolvedFaceOcclusionMask => IsCustomMesh
+        ? faceOcclusionMask
+        : ((isSolid && !isTransparent) ? (byte)0x3F : (byte)0);
+
     // ── Lighting ──────────────────────────────────────────────────────────────
     [Header("Lighting")]
     [Tooltip("If true, this block renders self-lit (emissive) regardless of surrounding shadows.")]
