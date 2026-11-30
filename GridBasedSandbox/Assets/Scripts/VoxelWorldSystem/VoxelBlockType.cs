@@ -13,6 +13,16 @@ using UnityEngine;
 //  • blockId == 0 is ALWAYS Air (no geometry emitted).
 // ─────────────────────────────────────────────────────────────────────────────
 
+public enum RobotPassabilityMode
+{
+    /// <summary>Full cubes & tall micro-voxels block robots; flat low floor clutter (e.g. floor papers) is passable walk-over.</summary>
+    Auto = 0,
+    /// <summary>Always blocks robot movement regardless of micro-voxel height.</summary>
+    AlwaysSolid = 1,
+    /// <summary>Always treated as walk-over floor clutter (passable horizontally, not load-bearing floor).</summary>
+    PassableClutter = 2
+}
+
 [CreateAssetMenu(fileName = "BlockType_New", menuName = "VoxelWorld/Block Type")]
 public class VoxelBlockType : ScriptableObject
 {
@@ -37,6 +47,9 @@ public class VoxelBlockType : ScriptableObject
 
     [Tooltip("If true, this block cannot be broken by the player or robots (e.g. Bedrock).")]
     public bool isUnbreakable = false;
+
+    [Tooltip("Controls whether programmable robots treat this block as an obstacle or walk-over floor clutter.")]
+    public RobotPassabilityMode robotPassability = RobotPassabilityMode.Auto;
 
     // ── Custom Micro-Voxel Block ──────────────────────────────────────────────
     [Header("Custom Micro-Voxel Mesh (Optional)")]

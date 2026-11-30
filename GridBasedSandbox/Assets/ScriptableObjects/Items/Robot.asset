@@ -14,7 +14,7 @@ MonoBehaviour:
   m_EditorClassIdentifier: Assembly-CSharp::ItemData
   id: robot_basic
   itemName: Robot
-  icon: {fileID: 21300000, guid: 751aa1b6637101946b2fdbb7aa27d6ad, type: 3}
+  icon: {fileID: 21300000, guid: 9f608054b7935444184086b9e87f360f, type: 3}
   maxStackAmount: 1
   itemPrefab: {fileID: 9178133373544056975, guid: d10124840175e914eab19c65d32c3b0a, type: 3}
   isPlaceable: 1

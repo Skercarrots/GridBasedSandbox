@@ -1,17 +1,7 @@
 // RobotController.cs
-// Handles Unity-side robot movement by delegating to two reusable, modular
-// pieces instead of owning movement logic itself:
-//   • VoxelGridMotor  — physics-based translation/rotation, exactly 1 voxel
-//                        or 90° per command, speed-configurable.
-//   • VoxelBodySensor — "is there a block ahead/above/below/left/right?"
-// Implements IScriptableDevice so ScriptRunner can use it automatically.
-// The GameObject name is used as the device name — make it unique in the scene.
-//
-// Any future device that walks the voxel grid (a delivery cart, a
-// maintenance drone, whatever comes next) can reuse the same two components
-// instead of reimplementing this — RobotController itself is now just the
-// "robot-flavoured" glue: which direction is forward/back, and what
-// IScriptableDevice reports.
+// Handles Unity-side robot movement by delegating to VoxelGridMotor & VoxelBodySensor.
+// Tracks GridSystem cell occupancy as the robot moves across cells, unregisters cleanly
+// on Disable/Destroy, and records structured failure reasons for debugging overlays.
 
 using UnityEngine;
 
@@ -24,7 +14,7 @@ public class RobotController : MonoBehaviour, IScriptableDevice
     public string DeviceName   => gameObject.name; // e.g. "Robot_A"
     public string DeviceType   => "robot";
     public string VariableName => "robot";         // player writes: robot.move(1)
-    public bool   IsAnimating  => Motor.IsBusy;
+    public bool   IsAnimating  => Motor != null && Motor.IsBusy;
 
     public BaseDeviceAPI CreateAPI(ScriptRunner runner)
         => new RobotAPI(this, runner);
@@ -33,76 +23,224 @@ public class RobotController : MonoBehaviour, IScriptableDevice
 
     public VoxelGridMotor  Motor  { get; private set; }
     public VoxelBodySensor Sensor { get; private set; }
+    public ScriptRunner    Runner { get; private set; }
+
+    public Vector3Int                    CurrentGridCell    => Sensor != null ? Sensor.OccupiedBlock() : Vector3Int.FloorToInt(transform.position);
+    public Vector3Int                    FacingDirection    => Sensor != null ? Sensor.FacingDirection() : Vector3Int.forward;
+    public VoxelGridMotor.StepDiagnostic LastDiagnostic     => Motor != null ? Motor.LastDiagnostic : default;
+    public string                        LastFailureReason  => Motor != null ? Motor.LastFailureReason : string.Empty;
+
+    private GridSystem  _gridSystem;
+    private Vector3Int? _occupiedGridCell;
+    private bool        _initialized;
 
     private void Awake()
     {
-        Motor  = GetComponent<VoxelGridMotor>();
-        Sensor = GetComponent<VoxelBodySensor>();
+        EnsureInitialized();
     }
 
-    // ── Lifecycle ──────────────────────────────────────────────────────────
+    public void EnsureInitialized()
+    {
+        if (_initialized && Motor != null && Sensor != null) return;
+        _initialized = true;
 
-    private void OnEnable()  => DeviceRegistry.Register(this);
-    private void OnDisable() => DeviceRegistry.Unregister(DeviceName);
+        Motor  = GetComponent<VoxelGridMotor>();
+        Sensor = GetComponent<VoxelBodySensor>();
+        Runner = GetComponent<ScriptRunner>();
+        Motor?.EnsureInitialized();
+
+        if (Motor != null)
+        {
+            Motor.OnGridCellChanged -= HandleMotorGridCellChanged;
+            Motor.OnGridCellChanged += HandleMotorGridCellChanged;
+        }
+    }
+
+    // ── Lifecycle & Grid Occupancy Sync ────────────────────────────────────
+
+    private void OnEnable()
+    {
+        EnsureInitialized();
+        DeviceRegistry.Register(this);
+
+        if (Motor != null)
+        {
+            Motor.OnGridCellChanged -= HandleMotorGridCellChanged;
+            Motor.OnGridCellChanged += HandleMotorGridCellChanged;
+        }
+    }
+
+    private void OnDisable()
+    {
+        if (Motor != null)
+            Motor.OnGridCellChanged -= HandleMotorGridCellChanged;
+
+        ReleaseGridOccupancy();
+        DeviceRegistry.Unregister(this);
+    }
+
+    private void OnDestroy()
+    {
+        ReleaseGridOccupancy();
+        DeviceRegistry.Unregister(this);
+    }
+
+    /// <summary>Binds this robot to a <see cref="GridSystem"/> cell so occupancy moves with the robot and releases on destroy.</summary>
+    public void BindGridOccupancy(GridSystem grid, Vector3Int cell)
+    {
+        if (_gridSystem != null && _occupiedGridCell.HasValue && (_gridSystem != grid || _occupiedGridCell.Value != cell))
+        {
+            _gridSystem.ReleaseCellWithoutDestroy(_occupiedGridCell.Value, gameObject);
+        }
+
+        _gridSystem = grid;
+        _occupiedGridCell = cell;
+
+        if (_gridSystem != null)
+            _gridSystem.PlaceObjectInCell(cell, gameObject);
+    }
+
+    public void ReleaseGridOccupancy()
+    {
+        if (_gridSystem != null && _occupiedGridCell.HasValue)
+        {
+            _gridSystem.ReleaseCellWithoutDestroy(_occupiedGridCell.Value, gameObject);
+        }
+        else if (_gridSystem != null)
+        {
+            _gridSystem.UnregisterObject(gameObject);
+        }
+
+        _occupiedGridCell = null;
+    }
+
+    private void HandleMotorGridCellChanged(Vector3Int fromCell, Vector3Int toCell)
+    {
+        if (_gridSystem == null)
+        {
+            var placed = GetComponent<PlacedItem>();
+            if (placed != null && placed.BoundGridSystem != null)
+            {
+                _gridSystem = placed.BoundGridSystem;
+                _occupiedGridCell = placed.RegisteredGridCell;
+            }
+        }
+
+        if (_gridSystem == null) return;
+
+        Vector3Int prev = _occupiedGridCell ?? fromCell;
+        _gridSystem.MoveObjectCell(prev, toCell, gameObject);
+        _occupiedGridCell = toCell;
+
+        var placedItem = GetComponent<PlacedItem>();
+        if (placedItem != null)
+            placedItem.UpdateTrackedGridCell(_gridSystem, toCell);
+    }
 
     // ── Actions (called by RobotAPI via ScriptRunner.EnqueueAndWait) ───────
-    // Each returns whether the step was actually taken — false means blocked
-    // (a solid voxel was in the way, the robot is airborne, or the motor is
-    // already mid-move). RobotAPI uses this to stop a multi-step move() early
-    // instead of grinding against a wall or walking off a ledge.
 
     public bool MoveForward()
     {
-        // FIX 3 — guard against initiating a step while the robot is airborne (unless in PreserveAirMomentum cannonball mode).
-        // Without this check, a script that runs immediately after the robot is
-        // placed (before physics settles it onto the ground) or right after it
-        // walks off a ledge could start a horizontal step mid-fall. The robot
-        // would land offset from the grid and every subsequent sensor read would
-        // be misaligned — the same class of bug as grid drift, but caused by
-        // the physics state rather than floating-point accumulation.
-        if (!Motor.IsGrounded && !Motor.PreserveAirMomentum) return false;
+        EnsureInitialized();
 
-        if (Sensor.IsBlockedAhead()) return false;
+        if (Motor.IsBusy)
+            return false;
+
+        if (!Motor.IsGrounded && !Motor.PreserveAirMomentum)
+        {
+            Motor.RecordExternalFailure("NotGrounded", Sensor.ProbeBelow());
+            return false;
+        }
+
+        var ahead = Sensor.ProbeAhead();
+        if (ahead.IsBlocked)
+        {
+            string reason = ahead.IsUnloadedChunk ? "UnloadedChunk" : "BlockedByVoxel(Ahead)";
+            Motor.RecordExternalFailure(reason, ahead);
+            return false;
+        }
+
         return Motor.StepInDirection(transform.forward);
     }
 
     public bool MoveBack()
     {
-        // FIX 3 — same grounded guard as MoveForward().
-        if (!Motor.IsGrounded && !Motor.PreserveAirMomentum) return false;
+        EnsureInitialized();
 
-        if (Sensor.IsBlockedBehind()) return false;
+        if (Motor.IsBusy)
+            return false;
+
+        if (!Motor.IsGrounded && !Motor.PreserveAirMomentum)
+        {
+            Motor.RecordExternalFailure("NotGrounded", Sensor.ProbeBelow());
+            return false;
+        }
+
+        var behind = Sensor.ProbeBehind();
+        if (behind.IsBlocked)
+        {
+            string reason = behind.IsUnloadedChunk ? "UnloadedChunk" : "BlockedByVoxel(Behind)";
+            Motor.RecordExternalFailure(reason, behind);
+            return false;
+        }
+
         return Motor.StepInDirection(-transform.forward);
     }
 
-    public bool TurnLeft()  => Motor.TurnBy(-90f);
-    public bool TurnRight() => Motor.TurnBy(90f);
+    public bool TurnLeft()
+    {
+        EnsureInitialized();
+        return Motor.TurnBy(-90f);
+    }
+
+    public bool TurnRight()
+    {
+        EnsureInitialized();
+        return Motor.TurnBy(90f);
+    }
 
     // ── Jump actions ────────────────────────────────────────────────────────
-    // Each checks the relevant clearance conditions before delegating to the
-    // motor. If any condition fails, the method returns false and does nothing
-    // — the robot is never forced into a jump it can't complete.
 
     /// <summary>Vertical jump in place. Requires: grounded + full apex headroom clear.</summary>
     public bool Jump()
     {
-        // Must be standing on solid ground — no double-jumps.
-        if (!Motor.IsGrounded) return false;
-        // Must have headroom above to launch — checks Y+1 and Y+2 (apex reaches 2.20)
-        // to prevent bashing into ceilings.
-        if (!Sensor.CanJump()) return false;
+        EnsureInitialized();
+
+        if (Motor.IsBusy) return false;
+
+        if (!Motor.IsGrounded)
+        {
+            Motor.RecordExternalFailure("NotGrounded", Sensor.ProbeBelow());
+            return false;
+        }
+
+        if (!Sensor.CanJump(out var blocker, out string reason))
+        {
+            Motor.RecordExternalFailure(reason, blocker);
+            return false;
+        }
 
         return Motor.Jump();
     }
 
-    /// <summary>Jump forward onto a 1-block-higher surface. Requires: grounded +
-    /// headroom + landing cell clear + headroom above landing clear.</summary>
+    /// <summary>Jump forward onto a 1-block-higher surface.</summary>
     public bool JumpForward()
     {
-        if (!Motor.IsGrounded) return false;
-        // CanJumpAhead checks: headroom above robot, landing cell ahead+up,
-        // and headroom above landing (3 cells total — see VoxelBodySensor).
-        if (!Sensor.CanJumpAhead()) return false;
+        EnsureInitialized();
+
+        if (Motor.IsBusy) return false;
+
+        if (!Motor.IsGrounded)
+        {
+            Motor.RecordExternalFailure("NotGrounded", Sensor.ProbeBelow());
+            return false;
+        }
+
+        if (!Sensor.CanJumpAhead(out var blocker, out string reason))
+        {
+            Motor.RecordExternalFailure(reason, blocker);
+            return false;
+        }
 
         return Motor.JumpInDirection(transform.forward);
     }
@@ -110,9 +248,21 @@ public class RobotController : MonoBehaviour, IScriptableDevice
     /// <summary>Jump backward onto a 1-block-higher surface behind the robot.</summary>
     public bool JumpBack()
     {
-        if (!Motor.IsGrounded) return false;
-        // CanJumpBehind: same 3-cell check as CanJumpAhead but reversed.
-        if (!Sensor.CanJumpBehind()) return false;
+        EnsureInitialized();
+
+        if (Motor.IsBusy) return false;
+
+        if (!Motor.IsGrounded)
+        {
+            Motor.RecordExternalFailure("NotGrounded", Sensor.ProbeBelow());
+            return false;
+        }
+
+        if (!Sensor.CanJumpBehind(out var blocker, out string reason))
+        {
+            Motor.RecordExternalFailure(reason, blocker);
+            return false;
+        }
 
         return Motor.JumpInDirection(-transform.forward);
     }

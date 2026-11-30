@@ -1,47 +1,101 @@
 using UnityEngine;
 using IronPython.Hosting;
-using Microsoft.Scripting.Hosting; // ← add this for ExceptionOperations
-using System.Collections;
+using Microsoft.Scripting.Hosting;
+using System;
 using System.Collections.Concurrent;
+using System.Collections.Generic;
 using System.Threading;
+using Stopwatch = System.Diagnostics.Stopwatch;
 
 public class ScriptRunner : MonoBehaviour
 {
+    public enum ScriptStatus
+    {
+        Idle      = 0,
+        Running   = 1,
+        Completed = 2,
+        Stopped   = 3,
+        Error     = 4,
+        TimedOut  = 5
+    }
+
+    public readonly struct LogEntry
+    {
+        public readonly string  Message;
+        public readonly LogType Type;
+        public LogEntry(string message, LogType type) { Message = message; Type = type; }
+    }
+
     [Header("Device")]
     [Tooltip("Drag any GameObject that has an IScriptableDevice component here.")]
     [SerializeField] private MonoBehaviour device;
 
     [Header("Security")]
-    [Tooltip("Seconds before a running script is force-stopped. Set to 0 (or negative) for NO timeout — " +
-             "use that on ScriptRunners driving autonomous/pathfinding devices that are meant to loop " +
-             "forever, and keep a real value on the interactive IDE's runner as a safety net. " +
-             "Can also be changed at runtime with SetTimeout().")]
+    [Tooltip("Seconds before a running script is force-stopped. Set to 0 (or negative) for NO timeout.")]
     [SerializeField] private float scriptTimeout = 10f;
 
     public void SetTimeout(float seconds) => scriptTimeout = seconds;
+    public float ScriptTimeout => scriptTimeout;
 
     [Header("Debug")]
-    [SerializeField] private bool verbose = true; // toggle in Inspector
+    [SerializeField] private bool verbose = true;
 
-    public static event System.Action<ScriptRunner, string, LogType> OnAnyPythonOutput;
-    public event System.Action<string, LogType> OnOutput;
+    public bool Verbose { get => verbose; set => verbose = value; }
 
-    private readonly ConcurrentQueue<(string message, LogType type)> _outputQueue = new();
-    private ConcurrentQueue<System.Action> _actionQueue = new();
-    private ManualResetEventSlim _stepDone = new(false);
-    private Thread _pythonThread;
-    private float  _scriptStartTime;
-    private bool   _scriptRunning;
+    public static event Action<ScriptRunner, string, LogType> OnAnyPythonOutput;
+    public event Action<string, LogType> OnOutput;
 
-    public bool IsScriptRunning => _scriptRunning;
-    public float ElapsedScriptTime => _scriptRunning ? Time.time - _scriptStartTime : 0f;
-    public string ActiveDeviceName => (device is IScriptableDevice sd) ? sd.DeviceName : (device != null ? device.gameObject.name : "None");
-    public string ActiveDeviceVarName => (device is IScriptableDevice sd) ? sd.VariableName : "device";
+    // Live registry of runners so Editor Play-Mode exit cleanly halts all background threads.
+    private static readonly List<ScriptRunner> ActiveRunners = new();
+
+    private readonly ConcurrentQueue<LogEntry> _outputQueue = new();
+    private readonly ConcurrentQueue<Action>   _actionQueue = new();
+    private readonly List<LogEntry>            _recentOutput = new(32);
+    private const int MaxRecentOutput = 48;
+
+    private readonly ManualResetEventSlim _stepDone = new(false);
+    private CancellationTokenSource       _cts;
+    private Thread                        _pythonThread;
+    private IScriptableDevice             _waitingForDevice;
+    private Exception                     _lastActionException;
+
+    private volatile bool         _scriptRunning;
+    private volatile bool         _cancelRequested;
+    private volatile ScriptStatus _status = ScriptStatus.Idle;
+    private volatile int          _totalActionsExecuted;
+    private Stopwatch             _runStopwatch;
+    private string                _lastError = string.Empty;
+    private string                _currentSourceCode = string.Empty;
+
+    public bool                     IsScriptRunning      => _scriptRunning;
+    public bool                     IsThreadAlive        => _pythonThread != null && _pythonThread.IsAlive;
+    public ScriptStatus             Status               => _status;
+    public float                    ElapsedScriptTime    => (_scriptRunning && _runStopwatch != null) ? (float)_runStopwatch.Elapsed.TotalSeconds : 0f;
+    public string                   ActiveDeviceName     => (device is IScriptableDevice sd) ? sd.DeviceName : (device != null ? device.gameObject.name : "None");
+    public string                   ActiveDeviceVarName  => (device is IScriptableDevice sd) ? sd.VariableName : "device";
+    public MonoBehaviour            DeviceComponent      => device;
+    public string                   LastError            => _lastError;
+    public string                   CurrentSourceCode    => _currentSourceCode;
+    public int                      TotalActionsExecuted => _totalActionsExecuted;
+    public IReadOnlyList<LogEntry>  RecentOutput         => _recentOutput;
+
+    public void SetDevice(MonoBehaviour dev) => device = dev;
 
     private const string SANDBOX_SETUP = @"
 import sys
 import math
 import random
+
+def _agy_install_trace(_chk, _settrace):
+    def _t(frame, event, arg):
+        _chk()
+        return _t
+    try:
+        _settrace(_t)
+    except Exception:
+        pass
+
+_agy_install_trace(_agy_check_cancel, sys.settrace)
 
 _allowed = {'math': math, 'random': random}
 
@@ -59,22 +113,95 @@ del _builtins.compile
 
 sys.modules['clr'] = None
 
-del sys, _builtins, _allowed
+del sys, _builtins, _allowed, _agy_install_trace, _agy_check_cancel
 ";
+
+#if UNITY_EDITOR
+    [UnityEditor.InitializeOnLoadMethod]
+    private static void RegisterPlayModeExitCleanup()
+    {
+        UnityEditor.EditorApplication.playModeStateChanged -= OnPlayModeStateChanged;
+        UnityEditor.EditorApplication.playModeStateChanged += OnPlayModeStateChanged;
+    }
+
+    private static void OnPlayModeStateChanged(UnityEditor.PlayModeStateChange state)
+    {
+        if (state == UnityEditor.PlayModeStateChange.ExitingPlayMode ||
+            state == UnityEditor.PlayModeStateChange.EnteredEditMode)
+        {
+            StopAllActiveRunners();
+        }
+    }
+#endif
+
+    public static void StopAllActiveRunners()
+    {
+        for (int i = ActiveRunners.Count - 1; i >= 0; i--)
+        {
+            var r = ActiveRunners[i];
+            if (r != null) r.StopScript();
+        }
+    }
+
+    private void OnEnable()
+    {
+        if (!ActiveRunners.Contains(this))
+            ActiveRunners.Add(this);
+    }
+
+    private void OnDisable()
+    {
+        StopScript();
+        ActiveRunners.Remove(this);
+    }
+
+    private void OnDestroy()
+    {
+        StopScript();
+        ActiveRunners.Remove(this);
+        _stepDone.Dispose();
+        _cts?.Dispose();
+        _cts = null;
+    }
+
+    private void OnApplicationQuit()
+    {
+        StopScript();
+    }
+
+    public void ClearRecentOutput() => _recentOutput.Clear();
 
     public void RunScript(string code)
     {
         StopScript();
-        _scriptStartTime = Time.time;
-        _scriptRunning   = true;
 
-        // Capture API on main thread — Unity API calls not allowed in thread
-        string varName    = null;
+        if (!ActiveRunners.Contains(this))
+            ActiveRunners.Add(this);
+
+        _cts?.Dispose();
+        _cts = new CancellationTokenSource();
+        CancellationToken ct = _cts.Token;
+
+        _cancelRequested      = false;
+        _scriptRunning        = true;
+        _status               = ScriptStatus.Running;
+        _lastError            = string.Empty;
+        _currentSourceCode    = code ?? string.Empty;
+        _totalActionsExecuted = 0;
+        _waitingForDevice     = null;
+        _lastActionException  = null;
+        _runStopwatch         = Stopwatch.StartNew();
+
+        // Capture API & paths on main thread — Unity API calls are forbidden on background threads
+        string libPath = System.IO.Path.Combine(Application.streamingAssetsPath, "IronPython/Lib");
+        string varName = null;
         BaseDeviceAPI api = null;
+
         if (device is IScriptableDevice sd)
         {
             varName = sd.VariableName;
             api     = sd.CreateAPI(this);
+            api?.BindCancellation(ct);
 
             if (verbose)
                 Debug.Log($"[ScriptRunner] Starting script on device '{sd.DeviceName}' (var: {varName})");
@@ -84,31 +211,42 @@ del sys, _builtins, _allowed
             Debug.LogWarning("[ScriptRunner] No IScriptableDevice assigned — no device API will be injected.");
         }
 
+        Action cancelCheck = () =>
+        {
+            if (_cancelRequested || ct.IsCancellationRequested)
+                throw new OperationCanceledException(ct);
+        };
+
+        string scriptCopy = _currentSourceCode;
+
         _pythonThread = new Thread(() =>
         {
             ScriptEngine engine = null;
             try
             {
-                engine = Python.CreateEngine();
+                var options = new Dictionary<string, object>
+                {
+                    ["Frames"]  = true,
+                    ["Tracing"] = true
+                };
+                engine = Python.CreateEngine(options);
                 var scope = engine.CreateScope();
 
                 var outputStream = new OutputCaptureStream(
                     text =>
                     {
-                        Debug.Log($"[Python] {text}");
-                        _outputQueue.Enqueue((text, LogType.Log));
+                        if (verbose) Debug.Log($"[Python] {text}");
+                        _outputQueue.Enqueue(new LogEntry(text, LogType.Log));
                     });
                 var errorStream = new OutputCaptureStream(
                     text =>
                     {
                         Debug.LogError($"[Python Error] {text}");
-                        _outputQueue.Enqueue((text, LogType.Error));
+                        _outputQueue.Enqueue(new LogEntry(text, LogType.Error));
                     });
                 engine.Runtime.IO.SetOutput(outputStream, System.Text.Encoding.UTF8);
                 engine.Runtime.IO.SetErrorOutput(errorStream, System.Text.Encoding.UTF8);
 
-                var libPath = System.IO.Path.Combine(
-                    Application.streamingAssetsPath, "IronPython/Lib");
                 if (System.IO.Directory.Exists(libPath))
                 {
                     engine.SetSearchPaths(new[] { libPath });
@@ -125,115 +263,240 @@ del sys, _builtins, _allowed
                     if (verbose) Debug.Log($"[ScriptRunner] Injected '{varName}' = {api.GetType().Name} (name={api.name})");
                 }
 
+                scope.SetVariable("_agy_check_cancel", cancelCheck);
+
                 engine.Execute(Dedent(SANDBOX_SETUP), scope);
 
                 if (verbose) Debug.Log("[ScriptRunner] Sandbox applied — executing player code...");
-                _outputQueue.Enqueue(("[IDE] Sandbox ready — executing...", LogType.Log));
+                _outputQueue.Enqueue(new LogEntry("[IDE] Sandbox ready — executing...", LogType.Log));
 
-                engine.Execute(Dedent(code), scope);
+                engine.Execute(Dedent(scriptCopy), scope);
 
-                if (verbose) Debug.Log("[ScriptRunner] Script finished successfully.");
-                _outputQueue.Enqueue(("[IDE] Script completed successfully.", LogType.Log));
-            }
-            catch (ThreadAbortException) 
-            {
-                if (verbose) Debug.Log("[ScriptRunner] Script stopped by user.");
-                _outputQueue.Enqueue(("[IDE] Script stopped by user.", LogType.Warning));
-            }
-            catch (System.Exception e)
-            {
-                string errText;
-                if (engine != null)
+                if (!_cancelRequested)
                 {
-                    try
-                    {
-                        var ops = engine.GetService<ExceptionOperations>();
-                        errText = ops.FormatException(e);
-                    }
-                    catch
-                    {
-                        errText = $"{e.Message}\n{e.StackTrace}";
-                    }
+                    _status = ScriptStatus.Completed;
+                    if (verbose) Debug.Log("[ScriptRunner] Script finished successfully.");
+                    _outputQueue.Enqueue(new LogEntry("[IDE] Script completed successfully.", LogType.Log));
+                }
+            }
+            catch (OperationCanceledException)
+            {
+                if (_status != ScriptStatus.TimedOut)
+                    _status = ScriptStatus.Stopped;
+                if (verbose) Debug.Log("[ScriptRunner] Script stopped cleanly.");
+                _outputQueue.Enqueue(new LogEntry("[IDE] Script stopped by user.", LogType.Warning));
+            }
+            catch (ThreadAbortException)
+            {
+                if (_status != ScriptStatus.TimedOut)
+                    _status = ScriptStatus.Stopped;
+                if (verbose) Debug.Log("[ScriptRunner] Script stopped by thread abort.");
+                _outputQueue.Enqueue(new LogEntry("[IDE] Script stopped by user.", LogType.Warning));
+            }
+            catch (Exception e)
+            {
+                // Unwrap cancellation exceptions wrapped by IronPython dynamic dispatch
+                if (_cancelRequested || e is OperationCanceledException || e.InnerException is OperationCanceledException)
+                {
+                    if (_status != ScriptStatus.TimedOut)
+                        _status = ScriptStatus.Stopped;
+                    _outputQueue.Enqueue(new LogEntry("[IDE] Script stopped by user.", LogType.Warning));
                 }
                 else
                 {
-                    errText = e.Message;
-                }
+                    string errText;
+                    if (engine != null)
+                    {
+                        try
+                        {
+                            var ops = engine.GetService<ExceptionOperations>();
+                            errText = ops.FormatException(e);
+                        }
+                        catch
+                        {
+                            errText = $"{e.Message}\n{e.StackTrace}";
+                        }
+                    }
+                    else
+                    {
+                        errText = e.Message;
+                    }
 
-                Debug.LogError($"[Python Error]\n{errText}");
-                _outputQueue.Enqueue((errText, LogType.Error));
+                    _lastError = errText;
+                    _status    = ScriptStatus.Error;
+                    Debug.LogError($"[Python Error]\n{errText}");
+                    _outputQueue.Enqueue(new LogEntry(errText, LogType.Error));
+                }
             }
             finally
             {
                 _scriptRunning = false;
+                _runStopwatch?.Stop();
             }
         });
 
+        _pythonThread.Name = $"PyBridge_{ActiveDeviceName}";
         _pythonThread.IsBackground = true;
         _pythonThread.Start();
     }
 
     public void StopScript()
     {
-        if (_scriptRunning)
+        StopScriptInternal(timedOut: false);
+    }
+
+    private void StopScriptInternal(bool timedOut)
+    {
+        bool wasActive = _scriptRunning || (_pythonThread != null && _pythonThread.IsAlive);
+
+        _cancelRequested  = true;
+        _waitingForDevice = null;
+
+        while (_actionQueue.TryDequeue(out _)) { }
+
+        try { _cts?.Cancel(); } catch { }
+
+        if (wasActive)
         {
-            _pythonThread?.Abort();
-            _actionQueue.Clear();
+            _status = timedOut ? ScriptStatus.TimedOut : ScriptStatus.Stopped;
+
+            if (_pythonThread != null && _pythonThread.IsAlive)
+            {
+                if (!_pythonThread.Join(350))
+                {
+                    try { _pythonThread.Abort(); } catch { }
+                    _pythonThread.Join(200);
+                }
+            }
+
+            if (device is RobotController rc && rc != null && rc.Motor != null && rc.Motor.IsBusy)
+            {
+                rc.Motor.CancelMotion(snapToCurrentCell: true);
+            }
+
             _scriptRunning = false;
-            _outputQueue.Enqueue(("[IDE] Script stopped.", LogType.Warning));
+            _runStopwatch?.Stop();
+            _outputQueue.Enqueue(new LogEntry(
+                timedOut ? $"[IDE] Timed out after {scriptTimeout}s — stopped." : "[IDE] Script stopped.",
+                LogType.Warning));
+        }
+        else
+        {
+            _scriptRunning = false;
         }
     }
 
     private void Update()
     {
-        // Drain Python log output to main thread events
+        TickMainThread(Time.deltaTime);
+    }
+
+    /// <summary>
+    /// Zero-GC main-thread pump for Python output draining, timeout enforcement, and
+    /// synchronized device action dispatch. Called automatically by Update() in Play Mode,
+    /// and directly pumpable in headless Edit-Mode verification suites.
+    /// </summary>
+    public void TickMainThread(float dt)
+    {
+        // Drain Python log output to main-thread events + ring buffer
         while (_outputQueue.TryDequeue(out var log))
         {
-            OnOutput?.Invoke(log.message, log.type);
-            OnAnyPythonOutput?.Invoke(this, log.message, log.type);
+            if (_recentOutput.Count >= MaxRecentOutput)
+                _recentOutput.RemoveAt(0);
+            _recentOutput.Add(log);
+
+            OnOutput?.Invoke(log.Message, log.Type);
+            OnAnyPythonOutput?.Invoke(this, log.Message, log.Type);
         }
 
-        if (_scriptRunning && scriptTimeout > 0f && Time.time - _scriptStartTime > scriptTimeout)
+        if (_scriptRunning && scriptTimeout > 0f && _runStopwatch != null &&
+            _runStopwatch.Elapsed.TotalSeconds > scriptTimeout)
         {
             Debug.LogWarning($"[ScriptRunner] Script timed out after {scriptTimeout}s — stopped.");
-            _outputQueue.Enqueue(($"[IDE] Timed out after {scriptTimeout}s — stopped.", LogType.Warning));
-            StopScript();
+            StopScriptInternal(timedOut: true);
+            return;
         }
 
+        // Check in-progress animated step completion
+        if (_waitingForDevice != null)
+        {
+            bool stillAlive = !(_waitingForDevice is UnityEngine.Object uo) || uo != null;
+            if (!stillAlive || !_waitingForDevice.IsAnimating)
+            {
+                _waitingForDevice = null;
+                _stepDone.Set();
+            }
+            return;
+        }
+
+        // Dispatch next queued main-thread action
         if (_actionQueue.TryDequeue(out var action))
-            StartCoroutine(ExecuteStep(action));
+        {
+            _lastActionException = null;
+            try
+            {
+                action.Invoke();
+                _totalActionsExecuted++;
+            }
+            catch (Exception ex)
+            {
+                _lastActionException = ex;
+                _waitingForDevice = null;
+                _stepDone.Set();
+                return;
+            }
+
+            if (device is IScriptableDevice sd && sd.IsAnimating)
+            {
+                _waitingForDevice = sd;
+            }
+            else
+            {
+                _stepDone.Set();
+            }
+        }
     }
 
-    public void EnqueueAndWait(System.Action action)
+    public void EnqueueAndWait(Action action)
     {
+        var ct = _cts != null ? _cts.Token : CancellationToken.None;
+        ct.ThrowIfCancellationRequested();
+
         _stepDone.Reset();
         _actionQueue.Enqueue(action);
-        _stepDone.Wait();
+        _stepDone.Wait(ct);
+
+        if (_lastActionException != null)
+        {
+            var ex = _lastActionException;
+            _lastActionException = null;
+            throw ex;
+        }
     }
 
-    // Same as above, but for device actions that need to report a result back
-    // to the Python thread — e.g. RobotAPI.move() needs to know whether a step
-    // actually happened (false = blocked) so it can stop early instead of
-    // silently walking into a wall for N iterations.
-    public T EnqueueAndWait<T>(System.Func<T> action)
+    public T EnqueueAndWait<T>(Func<T> action)
     {
+        var ct = _cts != null ? _cts.Token : CancellationToken.None;
+        ct.ThrowIfCancellationRequested();
+
         T result = default;
         _stepDone.Reset();
         _actionQueue.Enqueue(() => { result = action(); });
-        _stepDone.Wait();
-        return result;
-    }
+        _stepDone.Wait(ct);
 
-    private IEnumerator ExecuteStep(System.Action action)
-    {
-        action.Invoke();
-        if (device is IScriptableDevice sd)
-            yield return new WaitUntil(() => !sd.IsAnimating);
-        _stepDone.Set();
+        if (_lastActionException != null)
+        {
+            var ex = _lastActionException;
+            _lastActionException = null;
+            throw ex;
+        }
+
+        return result;
     }
 
     private static string Dedent(string code)
     {
+        if (string.IsNullOrEmpty(code)) return string.Empty;
         var lines = code.Split('\n');
         int minIndent = int.MaxValue;
         foreach (var line in lines)
@@ -253,14 +516,14 @@ del sys, _builtins, _allowed
 
     private class OutputCaptureStream : System.IO.Stream
     {
-        private readonly System.Action<string> _onWrite;
-        public OutputCaptureStream(System.Action<string> onWrite) => _onWrite = onWrite;
+        private readonly Action<string> _onWrite;
+        public OutputCaptureStream(Action<string> onWrite) => _onWrite = onWrite;
 
         public override void Write(byte[] buffer, int offset, int count)
         {
             string text = System.Text.Encoding.UTF8
                 .GetString(buffer, offset, count)
-                .TrimEnd('\n', '\r'); // trim trailing newline only
+                .TrimEnd('\n', '\r');
             if (!string.IsNullOrEmpty(text)) _onWrite?.Invoke(text);
         }
 

@@ -41,6 +41,9 @@ public class SimpleObjectPlacer : MonoBehaviour
             return null;
         }
 
+        if (placedItem.RegisteredGridCell.HasValue)
+            return placedItem.RegisteredGridCell.Value;
+
         return gridSystem.WorldToGridPosition(placedItem.transform.position);
     }
 
@@ -80,6 +83,10 @@ public class SimpleObjectPlacer : MonoBehaviour
         SetLayerRecursively(newObj, _placedLayerIndex);
 
         gridSystem.PlaceObjectInCell(gridIndex, newObj);
+
+        var robotCtrl = newObj.GetComponentInChildren<RobotController>();
+        if (robotCtrl != null)
+            robotCtrl.BindGridOccupancy(gridSystem, gridIndex);
     }
 
     /// <summary>

@@ -89,6 +89,7 @@ public class VoxelWorldManager : MonoBehaviour, IChunkNeighbourSampler
     private bool       _isBootstrapMode      = false;
     private float      _nextDynamicBubbleCheckTime;
     private float      _nextFocusSyncTime;
+    private readonly Dictionary<int, Vector2Int> _lastMotorChunkCoords = new(16);
 
     // Seeds & init guard
     private int  _seed;
@@ -144,6 +145,7 @@ public class VoxelWorldManager : MonoBehaviour, IChunkNeighbourSampler
 
     private void OnDestroy()
     {
+        if (Instance == this) Instance = null;
         _entitySpawner.ClearAll(gridSystem, clearSuppressions: true);
         _scheduler?.CancelAndClear();
         _meshScheduler?.CancelAndClear();
@@ -306,11 +308,37 @@ public class VoxelWorldManager : MonoBehaviour, IChunkNeighbourSampler
             FinalizeCompletedColliderBakesLegacy();
         }
 
-        if (playerTransform != null && VoxelGridMotor.ActiveMotors.Count > 0 && Time.unscaledTime >= _nextDynamicBubbleCheckTime)
+        if (VoxelGridMotor.ActiveMotors.Count > 0)
         {
-            _nextDynamicBubbleCheckTime = Time.unscaledTime + 0.25f;
-            RefreshPhysicsAndShadowBubbles();
+            bool anyMotorCrossedChunk = CheckAnyMotorChunkChanged();
+            if (anyMotorCrossedChunk || Time.unscaledTime >= _nextDynamicBubbleCheckTime)
+            {
+                _nextDynamicBubbleCheckTime = Time.unscaledTime + 0.25f;
+                RefreshPhysicsAndShadowBubbles(immediateForMotors: anyMotorCrossedChunk);
+            }
         }
+    }
+
+    private bool CheckAnyMotorChunkChanged()
+    {
+        if (settings == null) return false;
+        bool changed = false;
+        var motors = VoxelGridMotor.ActiveMotors;
+        for (int i = 0; i < motors.Count; i++)
+        {
+            VoxelGridMotor motor = motors[i];
+            if (motor == null) continue;
+            int id = motor.GetInstanceID();
+            Vector2Int cur = WorldToChunkCoord(motor.transform.position);
+            if (!_lastMotorChunkCoords.TryGetValue(id, out Vector2Int prev) || prev != cur)
+            {
+                _lastMotorChunkCoords[id] = cur;
+                changed = true;
+            }
+        }
+        if (_lastMotorChunkCoords.Count > motors.Count + 16)
+            _lastMotorChunkCoords.Clear();
+        return changed;
     }
 
     public void ForceRefreshStreaming()
@@ -947,10 +975,14 @@ public class VoxelWorldManager : MonoBehaviour, IChunkNeighbourSampler
         return Mathf.CeilToInt(shadowDist / chunkW) + 1;
     }
 
-    private bool IsInPhysicsBubble(Vector2Int coord)
+    public bool IsInPhysicsBubble(int wx, int wz)
+        => settings != null && IsInPhysicsBubble(BlockToChunkCoord(wx, wz));
+
+    public bool IsInPhysicsBubble(Vector2Int coord)
     {
         int physR = GetPhysicsRadius();
-        if (Mathf.Abs(coord.x - _currentFocusCoord.x) <= physR &&
+        if (playerTransform != null &&
+            Mathf.Abs(coord.x - _currentFocusCoord.x) <= physR &&
             Mathf.Abs(coord.y - _currentFocusCoord.y) <= physR)
             return true;
 
@@ -964,6 +996,88 @@ public class VoxelWorldManager : MonoBehaviour, IChunkNeighbourSampler
                 return true;
         }
 
+        // During bootstrap or headless worlds with no player transform, honor _currentFocusCoord bubble
+        if (playerTransform == null &&
+            Mathf.Abs(coord.x - _currentFocusCoord.x) <= physR &&
+            Mathf.Abs(coord.y - _currentFocusCoord.y) <= physR)
+            return true;
+
+        return false;
+    }
+
+    /// <summary>Returns true if the chunk containing world block (wx, wz) has generated data in cache.</summary>
+    public bool IsChunkLoaded(int wx, int wz)
+    {
+        if (settings == null) return false;
+        return _chunkDataCache.ContainsKey(BlockToChunkCoord(wx, wz));
+    }
+
+    /// <summary>
+    /// Returns true if the chunk at (wx, wy, wz) has generated data AND its PhysX collider is baked and active
+    /// (or has no solid geometry in that subchunk).
+    /// </summary>
+    public bool IsChunkPhysicsReady(int wx, int wy, int wz)
+    {
+        if (settings == null) return false;
+        Vector2Int coord = BlockToChunkCoord(wx, wz);
+        if (!_chunkDataCache.ContainsKey(coord)) return false;
+
+        if (_testBypassColliderCheck)
+            return _activeColliderChunks.Contains(coord);
+
+        if (UseBrgPipeline)
+        {
+            if (!_activeBrgColumns.Contains(coord)) return false;
+            return _subchunkEngine.IsSubchunkColliderReady(coord, wy, forceFinalize: false);
+        }
+
+        if (_activeChunks.TryGetValue(coord, out VoxelChunk chunk))
+        {
+            if (!chunk.HasAppliedMesh || chunk.IsMeshDirty) return false;
+            return !chunk.HasSolidGeometry || chunk.HasActiveCollider;
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// Ensures the chunk (and 3x3 robot physics bubble around (wx, wz)) has colliders enabled and
+    /// immediately finalizes any in-flight PhysX collider bake at (wx, wy, wz) so robots crossing
+    /// chunk borders never stall or drop through unbaked seams.
+    /// </summary>
+    public bool EnsurePhysicsReadyAt(int wx, int wy, int wz)
+    {
+        if (settings == null) return false;
+        Vector2Int coord = BlockToChunkCoord(wx, wz);
+        if (!_chunkDataCache.ContainsKey(coord)) return false;
+
+        if (_testBypassColliderCheck)
+        {
+            if (!_activeColliderChunks.Contains(coord) && _onTestEnsureCollider != null)
+            {
+                _onTestEnsureCollider(coord);
+                _activeColliderChunks.Add(coord);
+            }
+            return _activeColliderChunks.Contains(coord);
+        }
+
+        if (!_activeColliderChunks.Contains(coord))
+            EnableCollidersAround(coord, 1, forceImmediate: true);
+
+        if (UseBrgPipeline)
+        {
+            if (!_activeBrgColumns.Contains(coord)) return false;
+            _subchunkEngine.ForceFinalizeColumnColliders(coord);
+            return _subchunkEngine.IsSubchunkColliderReady(coord, wy, forceFinalize: true);
+        }
+
+        if (_activeChunks.TryGetValue(coord, out VoxelChunk chunk))
+        {
+            if (chunk.IsColliderBaking)
+                chunk.TryFinalizeColliderBake(forceComplete: true);
+            return chunk.HasAppliedMesh && !chunk.IsMeshDirty && (!chunk.HasSolidGeometry || chunk.HasActiveCollider);
+        }
+
         return false;
     }
 
@@ -975,7 +1089,7 @@ public class VoxelWorldManager : MonoBehaviour, IChunkNeighbourSampler
         return (dx * dx + dz * dz) <= sr * sr;
     }
 
-    private void RefreshPhysicsAndShadowBubbles()
+    private void RefreshPhysicsAndShadowBubbles(bool immediateForMotors = false)
     {
         // 1. Disable colliders leaving Physics Bubble
         _scratchToRemove.Clear();
@@ -995,12 +1109,12 @@ public class VoxelWorldManager : MonoBehaviour, IChunkNeighbourSampler
             _activeColliderChunks.Remove(_scratchToRemove[i]);
 
         // 2. Enable colliders entering Player & Robot Physics Bubbles
-        EnableCollidersAround(_currentFocusCoord, GetPhysicsRadius());
+        EnableCollidersAround(_currentFocusCoord, GetPhysicsRadius(), forceImmediate: false);
         var motors = VoxelGridMotor.ActiveMotors;
         for (int i = 0; i < motors.Count; i++)
         {
             VoxelGridMotor motor = motors[i];
-            if (motor != null) EnableCollidersAround(WorldToChunkCoord(motor.transform.position), 1);
+            if (motor != null) EnableCollidersAround(WorldToChunkCoord(motor.transform.position), 1, forceImmediate: immediateForMotors);
         }
 
         // 3. Disable shadows leaving ShadowDistance
@@ -1046,8 +1160,9 @@ public class VoxelWorldManager : MonoBehaviour, IChunkNeighbourSampler
         }
     }
 
-    private void EnableCollidersAround(Vector2Int center, int radius)
+    private void EnableCollidersAround(Vector2Int center, int radius, bool forceImmediate = false)
     {
+        bool immediate = forceImmediate || _isBootstrapMode;
         for (int dx = -radius; dx <= radius; dx++)
         for (int dz = -radius; dz <= radius; dz++)
         {
@@ -1057,7 +1172,7 @@ public class VoxelWorldManager : MonoBehaviour, IChunkNeighbourSampler
             if (UseBrgPipeline)
             {
                 if (!_activeBrgColumns.Contains(coord)) continue;
-                _subchunkEngine.UpdateColumnCollision(coord, true, immediate: _isBootstrapMode);
+                _subchunkEngine.UpdateColumnCollision(coord, true, immediate: immediate);
                 _activeColliderChunks.Add(coord);
             }
             else
@@ -1065,7 +1180,7 @@ public class VoxelWorldManager : MonoBehaviour, IChunkNeighbourSampler
                 if (!_activeChunks.TryGetValue(coord, out VoxelChunk chunk) || !chunk.HasAppliedMesh)
                     continue;
 
-                bool needsRebuild = chunk.UpdateCollisionState(true, immediateCollider: _isBootstrapMode);
+                bool needsRebuild = chunk.UpdateCollisionState(true, immediateCollider: immediate);
                 if (needsRebuild)
                     DispatchMeshBuildLegacy(coord, chunk, buildCollider: true, highPriority: true);
                 else if (chunk.IsColliderBaking && !_bakingChunks.Contains(chunk))
@@ -1659,6 +1774,57 @@ public class VoxelWorldManager : MonoBehaviour, IChunkNeighbourSampler
         GameObject go = Instantiate(chunkPrefab, transform);
         return go.GetComponent<VoxelChunk>();
     }
+
+    // ── Headless / Verification Harness Helpers ───────────────────────────────
+    private bool _testBypassColliderCheck;
+    private System.Action<Vector2Int> _onTestEnsureCollider;
+
+    /// <summary>
+    /// Lightweight deterministic initialization for Edit-Mode / headless verification suites.
+    /// Avoids spawning background worker threads or GPU BRG buffers while exposing the exact
+    /// same GetBlockAt / IsSolidBlock / IsChunkLoaded / IsInPhysicsBubble / EnsurePhysicsReadyAt APIs.
+    /// </summary>
+    public void InitializeHeadlessTestHarness(
+        VoxelWorldSettings testSettings,
+        WorldGenerator testGenerator = null,
+        int testSeed = 12345,
+        System.Action<Vector2Int> onEnsureCollider = null)
+    {
+        Instance = this;
+        settings = testSettings;
+        worldGenerator = testGenerator;
+        _seed = testSeed;
+        _masterSeed = testSeed;
+        _initialized = true;
+        _testBypassColliderCheck = true;
+        _onTestEnsureCollider = onEnsureCollider;
+
+        _chunkDataCache.Clear();
+        _activeColliderChunks.Clear();
+        _modifiedChunks.Clear();
+
+        if (settings != null && settings.blockRegistry != null)
+            settings.blockRegistry.Initialize();
+        if (worldGenerator != null)
+            worldGenerator.Prepare();
+    }
+
+    public void InjectTestChunk(VoxelChunkData data, bool colliderReady = true)
+    {
+        if (data == null) return;
+        _chunkDataCache[data.ChunkCoord] = data;
+        if (colliderReady) _activeColliderChunks.Add(data.ChunkCoord);
+        else _activeColliderChunks.Remove(data.ChunkCoord);
+    }
+
+    public void SetTestChunkColliderReady(Vector2Int coord, bool ready)
+    {
+        if (ready) _activeColliderChunks.Add(coord);
+        else _activeColliderChunks.Remove(coord);
+    }
+
+    public bool TryGetCachedChunk(Vector2Int coord, out VoxelChunkData data)
+        => _chunkDataCache.TryGetValue(coord, out data);
 
     // ── Validation ────────────────────────────────────────────────────────────
 

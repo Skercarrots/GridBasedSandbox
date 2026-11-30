@@ -1039,6 +1039,7 @@ public static class UIPrefabBuilder
         var viewDistRow = SpawnRow(rowPrefab, panel.transform, "ViewDistRow");
         var blockBreakRow = SpawnRow(rowPrefab, panel.transform, "BlockBreakingRow");
         var debugOresRow = SpawnRow(rowPrefab, panel.transform, "DebugOresRow");
+        var robotDebugRow = SpawnRow(rowPrefab, panel.transform, "RobotDebugRow");
         var rebuildRow = SpawnRow(rowPrefab, panel.transform, "RebuildChunksRow");
 
         CreateSectionHeader(panel.transform, theme, "ATMOSPHERE");
@@ -1048,11 +1049,12 @@ public static class UIPrefabBuilder
         var fogRow = SpawnRow(rowPrefab, panel.transform, "FogDistRow");
         var resetAtmosRow = SpawnRow(rowPrefab, panel.transform, "ResetAtmosRow");
 
-        // Slightly more compact row height (33px) on World panel so all 9 rows + headers fit comfortably without scrolling
-        float compactH = 33f;
+        // Slightly more compact row height (30px) on World panel so all 10 rows + headers fit comfortably without scrolling
+        float compactH = 30f;
         SetRowHeight(viewDistRow, compactH);
         SetRowHeight(blockBreakRow, compactH);
         SetRowHeight(debugOresRow, compactH);
+        SetRowHeight(robotDebugRow, compactH);
         SetRowHeight(rebuildRow, compactH);
         SetRowHeight(tempRow, compactH);
         SetRowHeight(lightRow, compactH);
@@ -1065,6 +1067,7 @@ public static class UIPrefabBuilder
         so.FindProperty("viewDistRow").objectReferenceValue = viewDistRow;
         so.FindProperty("blockBreakingRow").objectReferenceValue = blockBreakRow;
         so.FindProperty("debugOresRow").objectReferenceValue = debugOresRow;
+        so.FindProperty("robotDebugRow").objectReferenceValue = robotDebugRow;
         so.FindProperty("rebuildChunksRow").objectReferenceValue = rebuildRow;
         so.FindProperty("colorTempRow").objectReferenceValue = tempRow;
         so.FindProperty("lightIntensityRow").objectReferenceValue = lightRow;

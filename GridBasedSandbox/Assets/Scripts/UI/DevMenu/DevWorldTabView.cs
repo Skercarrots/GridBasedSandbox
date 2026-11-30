@@ -15,6 +15,7 @@ public class DevWorldTabView : MonoBehaviour
     [SerializeField] private UIRowWidget viewDistRow;
     [SerializeField] private UIRowWidget blockBreakingRow;
     [SerializeField] private UIRowWidget debugOresRow;
+    [SerializeField] private UIRowWidget robotDebugRow;
     [SerializeField] private UIRowWidget rebuildChunksRow;
 
     [Header("Atmosphere Rows")]
@@ -36,6 +37,18 @@ public class DevWorldTabView : MonoBehaviour
         viewDistRow?.ConfigureChoice("View Distance", AdjustViewDistance, () => AdjustViewDistance(+1));
         blockBreakingRow?.ConfigureToggle("Block Breaking", ToggleDimensionBlockBreaking);
         debugOresRow?.ConfigureToggle("Debug Ores", ToggleDebugOres);
+
+        // Runtime-safe dynamic row clone if existing UI_DevMenu prefab predates robotDebugRow
+        if (robotDebugRow == null && debugOresRow != null)
+        {
+            robotDebugRow = Instantiate(debugOresRow, debugOresRow.transform.parent);
+            robotDebugRow.name = "RobotDebugOverlayRow";
+            robotDebugRow.transform.SetSiblingIndex(debugOresRow.transform.GetSiblingIndex() + 1);
+            var rt = robotDebugRow.GetComponent<RectTransform>();
+            if (rt != null) rt.sizeDelta = new Vector2(rt.sizeDelta.x, 30f);
+        }
+        robotDebugRow?.ConfigureToggle("Robot Gizmos", ToggleRobotDebugOverlay);
+
         rebuildChunksRow?.ConfigureAction("Rebuild Chunks", null, RebuildActiveChunks);
 
         colorTempRow?.ConfigureChoice("Color Temp", dir => AdjustEnvironmentTemperature(dir * 0.15f), () => AdjustEnvironmentTemperature(0.15f));
@@ -48,6 +61,7 @@ public class DevWorldTabView : MonoBehaviour
         _focusGroup.AddItem(viewDistRow != null ? viewDistRow.Focusable : null);
         _focusGroup.AddItem(blockBreakingRow != null ? blockBreakingRow.Focusable : null);
         _focusGroup.AddItem(debugOresRow != null ? debugOresRow.Focusable : null);
+        _focusGroup.AddItem(robotDebugRow != null ? robotDebugRow.Focusable : null);
         _focusGroup.AddItem(rebuildChunksRow != null ? rebuildChunksRow.Focusable : null);
         _focusGroup.AddItem(colorTempRow != null ? colorTempRow.Focusable : null);
         _focusGroup.AddItem(lightIntensityRow != null ? lightIntensityRow.Focusable : null);
@@ -104,8 +118,22 @@ public class DevWorldTabView : MonoBehaviour
             debugOresRow.SetToggleVisual(ores, "On", "Off");
         }
 
+        if (robotDebugRow != null)
+        {
+            robotDebugRow.SetToggleVisual(RobotDebugOverlay.GlobalOverlayEnabled, "On", "Off");
+        }
+
         RefreshBlockBreakingRow();
         RefreshAtmosphereRows();
+    }
+
+    public void ToggleRobotDebugOverlay()
+    {
+        RobotDebugOverlay.ToggleGlobalOverlay();
+        RefreshStats();
+        _statusReporter?.Invoke(RobotDebugOverlay.GlobalOverlayEnabled
+            ? "Robot Debug Gizmos: On"
+            : "Robot Debug Gizmos: Off");
     }
 
     public void RebuildActiveChunks()

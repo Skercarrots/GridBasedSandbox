@@ -99,6 +99,8 @@ public class QuickMenuController : UIWindow
     private void ToggleDebugHud()
     {
         VoxelDebugHUD.Instance?.Toggle();
+        if (VoxelDebugHUD.Instance != null)
+            RobotDebugOverlay.SetGlobalOverlayEnabled(VoxelDebugHUD.Instance.IsOpen);
         RefreshOverlayToggles();
     }
 }

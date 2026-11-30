@@ -1,0 +1,229 @@
+{
+  "schemaVersion": 1,
+  "assetName": "Robot_A",
+  "displayName": "Robot_A Rover",
+  "resolution": 16,
+  "gridSize": [1, 1, 1],
+  "outputMode": "MultiPartEntity",
+  "textureMode": "BakedPointTexture",
+  "enableMicroAO": true,
+  "overwritePolicy": "ifUnmodified",
+  "notes": "Chunky boxy industrial tank-track exploration rover (1x1x1 cell, grounded at y=0, facing +Z) with 4 articulated parts: chassis, track_left, track_right, and binocular sensor head.",
+  "entity": {
+    "attachScriptableRig": false,
+    "deviceType": "robot",
+    "variableName": "robot",
+    "devMenu": {
+      "register": false,
+      "category": "Entities",
+      "defaultAmount": 1
+    }
+  },
+  "palette": {
+    "armor_yellow": "#D99B26",
+    "armor_ochre":  "#B87B1B",
+    "armor_hi":     "#EBB646",
+    "armor_rust":   "#874D19",
+    "steel_mid":    "#4E5661",
+    "steel_dark":   "#2D323A",
+    "steel_light":  "#7E8794",
+    "tread_rubber": "#1E2126",
+    "tread_rib":    "#353B45",
+    "battery_dark": "#262B33",
+    "hazard_black": "#17191D",
+    "led_cyan":     { "color": "#3CEAFF", "emissive": true },
+    "led_amber":    { "color": "#FFB024", "emissive": true },
+    "led_green":    { "color": "#3EE86C", "emissive": true }
+  },
+  "parts": [
+    {
+      "name": "chassis",
+      "pivot": [8, 0, 8],
+      "ops": [
+        { "op": "box", "min": [4, 2, 3], "max": [11, 3, 12], "color": "steel_dark" },
+        { "op": "box", "min": [4, 2, 13], "max": [11, 2, 13], "color": "steel_mid" },
+        { "op": "box", "min": [4, 2, 2], "max": [11, 2, 2], "color": "steel_mid" },
+
+        { "op": "box", "min": [4, 4, 3], "max": [11, 8, 12], "color": "armor_yellow" },
+        { "op": "box", "min": [4, 3, 13], "max": [11, 7, 13], "color": "armor_yellow" },
+        { "op": "box", "min": [4, 3, 2], "max": [11, 7, 2], "color": "battery_dark" },
+
+        { "op": "dither", "min": [4, 4, 3], "max": [11, 8, 13], "target": "armor_yellow", "alt": "armor_ochre", "chance": 0.16, "seed": 401 },
+        { "op": "dither", "min": [4, 4, 3], "max": [11, 5, 13], "target": "armor_ochre", "alt": "armor_rust", "chance": 0.25, "seed": 402 },
+
+        { "op": "carveBox", "min": [4, 8, 3], "max": [4, 8, 3] },
+        { "op": "carveBox", "min": [11, 8, 3], "max": [11, 8, 3] },
+        { "op": "carveBox", "min": [4, 8, 12], "max": [4, 8, 12] },
+        { "op": "carveBox", "min": [11, 8, 12], "max": [11, 8, 12] },
+
+        { "op": "box", "min": [5, 9, 4], "max": [10, 9, 11], "color": "armor_ochre" },
+        { "op": "paintFace", "min": [5, 9, 10], "max": [10, 9, 11], "face": "+Y", "color": "armor_hi" },
+        { "op": "box", "min": [6, 9, 6], "max": [9, 9, 9], "color": "steel_dark" },
+        { "op": "paintFace", "min": [6, 9, 6], "max": [9, 9, 9], "face": "+Y", "color": "steel_mid" },
+        { "op": "carveBox", "min": [7, 9, 7], "max": [8, 9, 8] },
+
+        { "op": "carveBox", "min": [5, 4, 13], "max": [10, 6, 13] },
+        { "op": "paintFace", "min": [5, 4, 12], "max": [10, 6, 12], "face": "+Z", "color": "hazard_black" },
+        { "op": "paintFace", "min": [5, 5, 12], "max": [10, 5, 12], "face": "+Z", "color": "steel_dark" },
+        { "op": "paintFace", "min": [6, 4, 12], "max": [6, 6, 12], "face": "+Z", "color": "steel_mid" },
+        { "op": "paintFace", "min": [9, 4, 12], "max": [9, 6, 12], "face": "+Z", "color": "steel_mid" },
+
+        { "op": "paintFace", "min": [5, 7, 13], "max": [10, 7, 13], "face": "+Z", "color": "steel_dark" },
+        { "op": "paintFace", "min": [5, 7, 13], "max": [5, 7, 13], "face": "+Z", "color": "led_green" },
+        { "op": "paintFace", "min": [7, 7, 13], "max": [8, 7, 13], "face": "+Z", "color": "led_cyan" },
+        { "op": "paintFace", "min": [10, 7, 13], "max": [10, 7, 13], "face": "+Z", "color": "led_amber" },
+
+        { "op": "paintFace", "min": [4, 3, 13], "max": [4, 3, 13], "face": "+Z", "color": "led_amber" },
+        { "op": "paintFace", "min": [11, 3, 13], "max": [11, 3, 13], "face": "+Z", "color": "led_amber" },
+        { "op": "paintFace", "min": [5, 3, 13], "max": [10, 3, 13], "face": "+Z", "color": "steel_dark" },
+
+        { "op": "paintFace", "min": [4, 6, 5], "max": [4, 6, 10], "face": "-X", "color": "hazard_black" },
+        { "op": "paintFace", "min": [4, 7, 5], "max": [4, 7, 10], "face": "-X", "color": "steel_dark" },
+        { "op": "paintFace", "min": [4, 8, 4], "max": [4, 8, 11], "face": "-X", "color": "armor_hi" },
+        { "op": "paintFace", "min": [11, 6, 5], "max": [11, 6, 10], "face": "+X", "color": "hazard_black" },
+        { "op": "paintFace", "min": [11, 7, 5], "max": [11, 7, 10], "face": "+X", "color": "steel_dark" },
+        { "op": "paintFace", "min": [11, 8, 4], "max": [11, 8, 11], "face": "+X", "color": "armor_hi" },
+
+        { "op": "paintFace", "min": [4, 3, 2], "max": [4, 7, 2], "face": "-Z", "color": "steel_mid" },
+        { "op": "paintFace", "min": [11, 3, 2], "max": [11, 7, 2], "face": "-Z", "color": "steel_mid" },
+        { "op": "paintFace", "min": [5, 4, 2], "max": [10, 4, 2], "face": "-Z", "color": "hazard_black" },
+        { "op": "paintFace", "min": [5, 5, 2], "max": [10, 5, 2], "face": "-Z", "color": "steel_dark" },
+        { "op": "paintFace", "min": [5, 6, 2], "max": [10, 6, 2], "face": "-Z", "color": "hazard_black" },
+        { "op": "paintFace", "min": [6, 7, 2], "max": [8, 7, 2], "face": "-Z", "color": "led_amber" },
+        { "op": "paintFace", "min": [9, 7, 2], "max": [9, 7, 2], "face": "-Z", "color": "led_green" }
+      ]
+    },
+    {
+      "name": "track_left",
+      "parent": "chassis",
+      "pivot": [2.5, 3, 8],
+      "ops": [
+        { "op": "box", "min": [1, 0, 2], "max": [3, 5, 13], "color": "tread_rubber" },
+        { "op": "box", "min": [1, 1, 1], "max": [3, 4, 14], "color": "tread_rubber" },
+
+        {
+          "op": "repeat",
+          "count": 6,
+          "stride": [0, 0, 2],
+          "ops": [
+            { "op": "box", "min": [1, 0, 3], "max": [3, 0, 3], "color": "tread_rib" },
+            { "op": "box", "min": [1, 5, 2], "max": [3, 5, 2], "color": "tread_rib" }
+          ]
+        },
+        { "op": "box", "min": [1, 1, 14], "max": [3, 1, 14], "color": "tread_rib" },
+        { "op": "box", "min": [1, 3, 14], "max": [3, 3, 14], "color": "tread_rib" },
+        { "op": "box", "min": [1, 2, 1], "max": [3, 2, 1], "color": "tread_rib" },
+        { "op": "box", "min": [1, 4, 1], "max": [3, 4, 1], "color": "tread_rib" },
+
+        { "op": "box", "min": [2, 1, 2], "max": [3, 4, 13], "color": "steel_dark" },
+        { "op": "carveBox", "min": [1, 1, 2], "max": [1, 4, 13] },
+
+        { "op": "box", "min": [1, 2, 2], "max": [1, 3, 4], "color": "steel_mid" },
+        { "op": "box", "min": [1, 1, 3], "max": [1, 4, 3], "color": "steel_mid" },
+        { "op": "box", "min": [1, 2, 3], "max": [1, 3, 3], "color": "steel_light" },
+
+        { "op": "box", "min": [1, 2, 11], "max": [1, 3, 13], "color": "steel_mid" },
+        { "op": "box", "min": [1, 1, 12], "max": [1, 4, 12], "color": "steel_mid" },
+        { "op": "box", "min": [1, 2, 12], "max": [1, 3, 12], "color": "armor_yellow" },
+
+        { "op": "box", "min": [1, 1, 5], "max": [1, 2, 6], "color": "steel_mid" },
+        { "op": "paintFace", "min": [1, 1, 5], "max": [1, 1, 5], "face": "-X", "color": "steel_light" },
+        { "op": "box", "min": [1, 1, 9], "max": [1, 2, 10], "color": "steel_mid" },
+        { "op": "paintFace", "min": [1, 1, 10], "max": [1, 1, 10], "face": "-X", "color": "steel_light" },
+
+        { "op": "box", "min": [1, 2, 7], "max": [1, 3, 8], "color": "steel_dark" },
+        { "op": "box", "min": [1, 4, 7], "max": [1, 4, 8], "color": "steel_mid" }
+      ]
+    },
+    {
+      "name": "track_right",
+      "parent": "chassis",
+      "pivot": [13.5, 3, 8],
+      "ops": [
+        { "op": "box", "min": [12, 0, 2], "max": [14, 5, 13], "color": "tread_rubber" },
+        { "op": "box", "min": [12, 1, 1], "max": [14, 4, 14], "color": "tread_rubber" },
+
+        {
+          "op": "repeat",
+          "count": 6,
+          "stride": [0, 0, 2],
+          "ops": [
+            { "op": "box", "min": [12, 0, 3], "max": [14, 0, 3], "color": "tread_rib" },
+            { "op": "box", "min": [12, 5, 2], "max": [14, 5, 2], "color": "tread_rib" }
+          ]
+        },
+        { "op": "box", "min": [12, 1, 14], "max": [14, 1, 14], "color": "tread_rib" },
+        { "op": "box", "min": [12, 3, 14], "max": [14, 3, 14], "color": "tread_rib" },
+        { "op": "box", "min": [12, 2, 1], "max": [14, 2, 1], "color": "tread_rib" },
+        { "op": "box", "min": [12, 4, 1], "max": [14, 4, 1], "color": "tread_rib" },
+
+        { "op": "box", "min": [12, 1, 2], "max": [13, 4, 13], "color": "steel_dark" },
+        { "op": "carveBox", "min": [14, 1, 2], "max": [14, 4, 13] },
+
+        { "op": "box", "min": [14, 2, 2], "max": [14, 3, 4], "color": "steel_mid" },
+        { "op": "box", "min": [14, 1, 3], "max": [14, 4, 3], "color": "steel_mid" },
+        { "op": "box", "min": [14, 2, 3], "max": [14, 3, 3], "color": "steel_light" },
+
+        { "op": "box", "min": [14, 2, 11], "max": [14, 3, 13], "color": "steel_mid" },
+        { "op": "box", "min": [14, 1, 12], "max": [14, 4, 12], "color": "steel_mid" },
+        { "op": "box", "min": [14, 2, 12], "max": [14, 3, 12], "color": "armor_yellow" },
+
+        { "op": "box", "min": [14, 1, 5], "max": [14, 2, 6], "color": "steel_mid" },
+        { "op": "paintFace", "min": [14, 1, 5], "max": [14, 1, 5], "face": "+X", "color": "steel_light" },
+        { "op": "box", "min": [14, 1, 9], "max": [14, 2, 10], "color": "steel_mid" },
+        { "op": "paintFace", "min": [14, 1, 10], "max": [14, 1, 10], "face": "+X", "color": "steel_light" },
+
+        { "op": "box", "min": [14, 2, 7], "max": [14, 3, 8], "color": "steel_dark" },
+        { "op": "box", "min": [14, 4, 7], "max": [14, 4, 8], "color": "steel_mid" }
+      ]
+    },
+    {
+      "name": "head",
+      "parent": "chassis",
+      "pivot": [8, 10, 8],
+      "ops": [
+        { "op": "box", "min": [7, 9, 7], "max": [8, 10, 8], "color": "steel_mid" },
+        { "op": "box", "min": [6, 10, 6], "max": [9, 10, 9], "color": "steel_dark" },
+
+        { "op": "box", "min": [5, 11, 5], "max": [10, 14, 10], "color": "armor_yellow" },
+        { "op": "box", "min": [6, 11, 4], "max": [9, 13, 4], "color": "steel_dark" },
+        { "op": "paintFace", "min": [7, 12, 4], "max": [8, 12, 4], "face": "-Z", "color": "hazard_black" },
+
+        { "op": "box", "min": [4, 11, 10], "max": [11, 14, 12], "color": "steel_dark" },
+        { "op": "box", "min": [4, 14, 10], "max": [11, 14, 12], "color": "armor_yellow" },
+
+        { "op": "dither", "min": [4, 11, 5], "max": [11, 14, 12], "target": "armor_yellow", "alt": "armor_ochre", "chance": 0.14, "seed": 403 },
+
+        { "op": "carveBox", "min": [7, 11, 12], "max": [8, 11, 12] },
+        { "op": "carveBox", "min": [7, 14, 12], "max": [8, 14, 12] },
+        { "op": "carveBox", "min": [4, 11, 12], "max": [4, 11, 12] },
+        { "op": "carveBox", "min": [11, 11, 12], "max": [11, 11, 12] },
+        { "op": "carveBox", "min": [4, 14, 12], "max": [4, 14, 12] },
+        { "op": "carveBox", "min": [11, 14, 12], "max": [11, 14, 12] },
+
+        { "op": "carveBox", "min": [5, 12, 12], "max": [6, 13, 12] },
+        { "op": "carveBox", "min": [9, 12, 12], "max": [10, 13, 12] },
+
+        { "op": "paintFace", "min": [5, 12, 11], "max": [6, 13, 11], "face": "+Z", "color": "hazard_black" },
+        { "op": "paintFace", "min": [5, 12, 11], "max": [6, 12, 11], "face": "+Z", "color": "led_cyan" },
+        { "op": "paintFace", "min": [6, 13, 11], "max": [6, 13, 11], "face": "+Z", "color": "led_cyan" },
+
+        { "op": "paintFace", "min": [9, 12, 11], "max": [10, 13, 11], "face": "+Z", "color": "hazard_black" },
+        { "op": "paintFace", "min": [9, 12, 11], "max": [10, 12, 11], "face": "+Z", "color": "led_cyan" },
+        { "op": "paintFace", "min": [9, 13, 11], "max": [9, 13, 11], "face": "+Z", "color": "led_cyan" },
+
+        { "op": "paintFace", "min": [7, 13, 12], "max": [8, 13, 12], "face": "+Z", "color": "steel_dark" },
+        { "op": "paintFace", "min": [7, 12, 12], "max": [8, 12, 12], "face": "+Z", "color": "steel_mid" },
+        { "op": "paintFace", "min": [8, 13, 12], "max": [8, 13, 12], "face": "+Z", "color": "led_amber" },
+
+        { "op": "box", "min": [5, 15, 6], "max": [10, 15, 10], "color": "armor_ochre" },
+        { "op": "box", "min": [6, 15, 7], "max": [9, 15, 9], "color": "steel_dark" },
+        { "op": "paintFace", "min": [7, 15, 8], "max": [8, 15, 8], "face": "+Y", "color": "steel_mid" },
+
+        { "op": "voxels", "coords": [[11, 12, 6]], "color": "steel_dark" },
+        { "op": "voxels", "coords": [[11, 13, 6], [11, 14, 6]], "color": "steel_mid" },
+        { "op": "voxels", "coords": [[11, 15, 6]], "color": "led_amber" }
+      ]
+    }
+  ]
+}

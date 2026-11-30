@@ -622,6 +622,54 @@ public sealed class VoxelSubchunkEngine : IDisposable
         return true;
     }
 
+    /// <summary>
+    /// Returns true if the subchunk covering <paramref name="worldY"/> in chunk <paramref name="coord"/>
+    /// has no solid/custom geometry OR has an active, finalized PhysX MeshCollider (forcing completion of
+    /// an in-flight bake when <paramref name="forceFinalize"/> is true).
+    /// </summary>
+    public bool IsSubchunkColliderReady(Vector2Int coord, int worldY, bool forceFinalize = false)
+    {
+        if (_settings == null) return false;
+        int ly = _settings.WorldYToLocal(worldY);
+        int sy = ly >> 4;
+        var key = new SubchunkKey(coord.x, sy, coord.y);
+
+        // If this specific subchunk is currently queued or meshing, it is not ready yet.
+        for (int i = 0; i < _subJobSlots.Length; i++)
+        {
+            if (_subJobSlots[i].InUse && _subJobSlots[i].Key.Equals(key))
+                return false;
+        }
+        if (_queuedSubKeys.Contains(key))
+            return false;
+
+        if (!_liveSubchunks.TryGetValue(key, out LiveSubchunk sub))
+            return true; // Uniform air or buried uniform solid with no exposed faces
+
+        if (!sub.HasSolid && !sub.HasCutout && !sub.HasCustom)
+            return true;
+
+        if (forceFinalize && sub.IsBaking)
+            FinalizeSubchunkCollider(sub, forceComplete: true);
+
+        return sub.HasActiveCollider;
+    }
+
+    /// <summary>Forces completion of any in-flight collider bakes for chunk column <paramref name="coord"/>.</summary>
+    public void ForceFinalizeColumnColliders(Vector2Int coord)
+    {
+        if (!_columnSubchunks.TryGetValue(coord, out var list)) return;
+        for (int i = 0; i < list.Count; i++)
+        {
+            LiveSubchunk sub = list[i];
+            if (sub.IsBaking)
+            {
+                FinalizeSubchunkCollider(sub, forceComplete: true);
+                _bakingColliders.Remove(sub);
+            }
+        }
+    }
+
     public void UpdateColumnShadowCasting(Vector2Int coord, bool castShadows)
     {
         if (!_columnSubchunks.TryGetValue(coord, out var list)) return;

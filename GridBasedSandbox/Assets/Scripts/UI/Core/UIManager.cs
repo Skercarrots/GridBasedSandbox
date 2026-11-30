@@ -87,6 +87,10 @@ public class UIManager : MonoBehaviour
             if (Input.GetKeyDown(KeyCode.F3))
             {
                 debugHud?.Toggle();
+                if (debugHud != null)
+                    RobotDebugOverlay.SetGlobalOverlayEnabled(debugHud.IsOpen);
+                else
+                    RobotDebugOverlay.ToggleGlobalOverlay();
                 quickMenu?.RefreshOverlayToggles();
             }
 

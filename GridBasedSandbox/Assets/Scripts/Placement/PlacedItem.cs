@@ -6,7 +6,31 @@ public class PlacedItem : MonoBehaviour
     public ItemData ItemData => itemData;
     public bool IsInteractable => GetComponent<IInteractable>() != null;
 
-    private DebugLabel debugLabel;
+    private DebugLabel  debugLabel;
+    private GridSystem  _boundGridSystem;
+    private Vector3Int? _registeredGridCell;
+
+    public GridSystem  BoundGridSystem    => _boundGridSystem;
+    public Vector3Int? RegisteredGridCell => _registeredGridCell;
+
+    public void UpdateTrackedGridCell(GridSystem grid, Vector3Int cell)
+    {
+        _boundGridSystem    = grid;
+        _registeredGridCell = cell;
+    }
+
+    private void OnDestroy()
+    {
+        if (_boundGridSystem != null)
+        {
+            if (_registeredGridCell.HasValue)
+                _boundGridSystem.ReleaseCellWithoutDestroy(_registeredGridCell.Value, gameObject);
+            else
+                _boundGridSystem.UnregisterObject(gameObject);
+        }
+        _boundGridSystem    = null;
+        _registeredGridCell = null;
+    }
 
     private void Awake()
     {

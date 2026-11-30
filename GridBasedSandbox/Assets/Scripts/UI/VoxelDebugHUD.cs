@@ -284,6 +284,7 @@ public class VoxelDebugHUD : UIWindow
         // ── RIGHT PANEL (Bottom-Right) ────────────────────────────────────────
         _rightSb.Clear();
         PopulateTargetedBlockInfo(_rightSb, worldManager, settings, overworldGen, seed, chunkWidth);
+        PopulateActiveRobotTelemetry(_rightSb);
 
         _rightSb.AppendLine();
         long allocatedMem = Profiler.GetTotalAllocatedMemoryLong() / (1024 * 1024);
@@ -293,6 +294,45 @@ public class VoxelDebugHUD : UIWindow
 
         if (rightText != null)
             rightText.SetText(_rightSb);
+    }
+
+    private void PopulateActiveRobotTelemetry(StringBuilder sb)
+    {
+        var motors = VoxelGridMotor.ActiveMotors;
+        if (motors.Count == 0) return;
+
+        VoxelGridMotor nearest = null;
+        float bestDistSq = float.MaxValue;
+        Vector3 refPos = _playerTransform != null ? _playerTransform.position : Vector3.zero;
+
+        for (int i = 0; i < motors.Count; i++)
+        {
+            var m = motors[i];
+            if (m == null) continue;
+            float d2 = (m.transform.position - refPos).sqrMagnitude;
+            if (d2 < bestDistSq)
+            {
+                bestDistSq = d2;
+                nearest = m;
+            }
+        }
+
+        if (nearest == null) return;
+
+        sb.AppendLine();
+        sb.Append("<color=#F3F4F6><b>ROBOT</b></color>   <color=#38BDF8>").Append(nearest.gameObject.name)
+          .Append("</color> <color=#6B7280>(").Append(motors.Count).Append(" active · Gizmos ")
+          .Append(RobotDebugOverlay.GlobalOverlayEnabled ? "On" : "Off").AppendLine(")</color>");
+
+        var sensor = nearest.GetComponent<VoxelBodySensor>();
+        Vector3Int cell = sensor != null ? sensor.OccupiedBlock() : Vector3Int.FloorToInt(nearest.transform.position);
+        sb.Append("<color=#9CA3AF>State</color>   <color=#F3F4F6>").Append(nearest.State)
+          .Append("</color> <color=#6B7280>@ (").Append(cell.x).Append(", ").Append(cell.y).Append(", ").Append(cell.z).AppendLine(")</color>");
+
+        if (nearest.LastDiagnostic.HasFailure)
+        {
+            sb.Append("<color=#9CA3AF>Fail</color>    <color=#F87171>").Append(nearest.LastDiagnostic.FormatSummary()).AppendLine("</color>");
+        }
     }
 
     private void PopulateTargetedBlockInfo(StringBuilder sb, VoxelWorldManager worldManager, VoxelWorldSettings settings, OverworldGenerator overworldGen, int seed, int chunkWidth)

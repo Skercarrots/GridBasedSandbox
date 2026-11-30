@@ -11,6 +11,10 @@ using UnityEngine;
 
 public readonly struct BlockRenderMeta
 {
+    /// <summary>Default max normalized height (in meters per 1m block) for Auto-classified walk-over floor clutter
+    /// (clears flat 1-4 micro-voxel floor papers such as SinglePaperSheet 0.031m through CrumpledPapers 0.125m).</summary>
+    public const float DefaultPassableClutterMaxHeight = 0.15f;
+
     public readonly bool       Exists;
     public readonly bool       IsSolid;
     public readonly bool       IsTransparent;
@@ -20,6 +24,10 @@ public readonly struct BlockRenderMeta
     public readonly byte       FaceOcclusionMask;
     public readonly bool       IsFullOpaqueCube;
     public readonly bool       CastsContactAO;
+    public readonly float      MicroVoxelMinY;
+    public readonly float      MicroVoxelMaxY;
+    public readonly RobotPassabilityMode PassabilityMode;
+    public readonly bool       IsPassableFloorClutter;
     public readonly byte       LightEmission;
     public readonly byte       LightR;
     public readonly byte       LightG;
@@ -44,7 +52,27 @@ public readonly struct BlockRenderMeta
         IsCustomMesh      = def.IsCustomMesh;
         FaceOcclusionMask = def.ResolvedFaceOcclusionMask;
         IsFullOpaqueCube  = def.isSolid && !def.isTransparent && !def.isCutout && !def.IsCustomMesh;
-        CastsContactAO    = def.IsCustomMesh && ComputeModelCastsContactAO(def.microVoxelModel);
+        PassabilityMode   = def.robotPassability;
+
+        if (def.IsCustomMesh)
+        {
+            ComputeModelMetrics(def.microVoxelModel, out MicroVoxelMinY, out MicroVoxelMaxY, out CastsContactAO);
+        }
+        else
+        {
+            MicroVoxelMinY = 0f;
+            MicroVoxelMaxY = def.isSolid ? 1f : 0f;
+            CastsContactAO = false;
+        }
+
+        IsPassableFloorClutter = def.blockId != 0 && def.isSolid && (
+            def.robotPassability == RobotPassabilityMode.PassableClutter ||
+            (def.robotPassability == RobotPassabilityMode.Auto &&
+             def.IsCustomMesh &&
+             MicroVoxelMinY <= 0.0625f &&
+             MicroVoxelMaxY > 0f &&
+             MicroVoxelMaxY <= DefaultPassableClutterMaxHeight));
+
         LightEmission     = def.lightEmission;
         LightR        = (byte)Mathf.Clamp(Mathf.RoundToInt(def.lightEmission * def.lightColor.r), 0, 15);
         LightG        = (byte)Mathf.Clamp(Mathf.RoundToInt(def.lightEmission * def.lightColor.g), 0, 15);
@@ -83,20 +111,27 @@ public readonly struct BlockRenderMeta
     }
 
     /// <summary>
-    /// Evaluates whether a custom micro-voxel model is a bulky floor-resting prop
-    /// (desks, cabinets, chairs, boxes, coolers, dividers, planters) that should cast
-    /// soft 1-notch contact AO onto directly touching terrain floor/wall corners.
-    /// Excludes flat floor papers, wall-mounted boards/post-its, hanging signs, and thin lamps.
+    /// Computes vertical micro-voxel bounds [minYNorm, maxYNorm] and whether the custom model
+    /// is bulky enough to cast soft 1-notch contact AO onto touching terrain corners.
+    /// Single O(res^3) pass executed once during VoxelBlockRegistry.Initialize().
     /// </summary>
-    private static bool ComputeModelCastsContactAO(MicroVoxelModelAsset model)
+    private static void ComputeModelMetrics(
+        MicroVoxelModelAsset model,
+        out float minYNorm,
+        out float maxYNorm,
+        out bool castsContactAO)
     {
-        if (model == null) return false;
+        minYNorm = 0f;
+        maxYNorm = 0f;
+        castsContactAO = false;
+
+        if (model == null) return;
         model.EnsureValid();
         int res = model.resolution;
-        if (res <= 0) return false;
+        if (res <= 0) return;
 
         byte[] grid = model.BuildCombinedGrid(visibleOnly: false, out _);
-        if (grid == null || grid.Length < res * res * res) return false;
+        if (grid == null || grid.Length < res * res * res) return;
 
         int minY = res;
         int maxY = -1;
@@ -117,9 +152,14 @@ public readonly struct BlockRenderMeta
             }
         }
 
-        if (totalSolid == 0) return false;
+        if (totalSolid == 0) return;
+
+        float invRes = 1f / res;
+        minYNorm = minY * invRes;
+        maxYNorm = (maxY + 1) * invRes;
+
         int minVolume = (res * res * res) / 14; // ~7% of 1m^3 (292 voxels at res=16)
-        return minY <= 1 && maxY >= (res >> 1) && totalSolid >= minVolume;
+        castsContactAO = minY <= 1 && maxY >= (res >> 1) && totalSolid >= minVolume;
     }
 }
 
@@ -285,6 +325,43 @@ public class VoxelBlockRegistry : ScriptableObject
         if (id == 0) return false;
         if (_isSolid == null) Initialize();
         return _isSolid[id];
+    }
+
+    /// <summary>
+    /// Returns true if <paramref name="id"/> is flat walk-over floor clutter (e.g. Backrooms loose paper sheets)
+    /// under the specified height threshold.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public bool IsPassableFloorClutter(byte id, float maxClutterHeight = BlockRenderMeta.DefaultPassableClutterMaxHeight)
+    {
+        if (id == 0) return false;
+        if (_fastMeta == null) Initialize();
+        ref readonly BlockRenderMeta m = ref _fastMeta[id];
+        if (!m.Exists || !m.IsSolid) return false;
+        if (m.PassabilityMode == RobotPassabilityMode.PassableClutter) return true;
+        if (m.PassabilityMode == RobotPassabilityMode.AlwaysSolid) return false;
+        return m.IsCustomMesh && m.MicroVoxelMinY <= 0.0625f && m.MicroVoxelMaxY > 0f && m.MicroVoxelMaxY <= maxClutterHeight;
+    }
+
+    /// <summary>Returns normalized vertical extent [0..1] of the block (1.0 for standard solid cubes, actual top height for micro-voxels).</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public float GetBlockHeightNormalized(byte id)
+    {
+        if (id == 0) return 0f;
+        if (_fastMeta == null) Initialize();
+        ref readonly BlockRenderMeta m = ref _fastMeta[id];
+        return m.Exists ? m.MicroVoxelMaxY : 0f;
+    }
+
+    /// <summary>Returns true if <paramref name="id"/> should block horizontal/vertical robot movement.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public bool IsBlockBlockingRobot(byte id, float maxClutterHeight = BlockRenderMeta.DefaultPassableClutterMaxHeight)
+    {
+        if (id == 0) return false;
+        if (_fastMeta == null) Initialize();
+        ref readonly BlockRenderMeta m = ref _fastMeta[id];
+        if (!m.Exists || !m.IsSolid) return false;
+        return !IsPassableFloorClutter(id, maxClutterHeight);
     }
 
     public int Count => _count;

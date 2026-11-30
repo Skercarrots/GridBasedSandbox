@@ -105,9 +105,47 @@ public class GridSystem : MonoBehaviour
     {
         if (gridMap.TryGetValue(gridPos, out GridCell cell))
         {
+            // Auto-prune ghost cells whose GameObject was destroyed directly via Destroy()
+            if (cell.IsOccupied && cell.OccupyingObject == null)
+            {
+                cell.ReleaseWithoutDestroy();
+                return false;
+            }
             return cell.IsOccupied;
         }
         return false;
+    }
+
+    public GameObject GetOccupyingObject(Vector3Int gridPos)
+    {
+        if (gridMap.TryGetValue(gridPos, out GridCell cell))
+        {
+            if (cell.IsOccupied && cell.OccupyingObject == null)
+            {
+                cell.ReleaseWithoutDestroy();
+                return null;
+            }
+            return cell.OccupyingObject;
+        }
+        return null;
+    }
+
+    /// <summary>Counts all currently occupied cells with living occupying GameObjects (pruning stale destroyed refs).</summary>
+    public int GetOccupiedCellCount()
+    {
+        int count = 0;
+        foreach (var kvp in gridMap)
+        {
+            var cell = kvp.Value;
+            if (cell.IsOccupied)
+            {
+                if (cell.OccupyingObject == null)
+                    cell.ReleaseWithoutDestroy();
+                else
+                    count++;
+            }
+        }
+        return count;
     }
 
     /// <summary>
@@ -119,6 +157,34 @@ public class GridSystem : MonoBehaviour
     {
         GridCell cell = GetOrCreateCell(GridToWorldPosition(gridPos));
         cell.Occupy(obj);
+
+        if (obj != null)
+        {
+            var placed = obj.GetComponent<PlacedItem>();
+            if (placed != null)
+                placed.UpdateTrackedGridCell(this, gridPos);
+        }
+    }
+
+    /// <summary>Moves an occupying object cleanly from <paramref name="fromPos"/> to <paramref name="toPos"/>.</summary>
+    public void MoveObjectCell(Vector3Int fromPos, Vector3Int toPos, GameObject obj)
+    {
+        if (fromPos == toPos) return;
+        ReleaseCellWithoutDestroy(fromPos, obj);
+        if (obj != null)
+            PlaceObjectInCell(toPos, obj);
+    }
+
+    /// <summary>Releases every cell currently occupied by <paramref name="obj"/> without destroying it.</summary>
+    public void UnregisterObject(GameObject obj)
+    {
+        if (obj == null) return;
+        foreach (var kvp in gridMap)
+        {
+            var cell = kvp.Value;
+            if (cell.IsOccupied && cell.OccupyingObject == obj)
+                cell.ReleaseWithoutDestroy();
+        }
     }
 
     /// <summary>
