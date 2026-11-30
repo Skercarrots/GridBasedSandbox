@@ -32,8 +32,8 @@ Shader "Universal Render Pipeline/Voxel/Chunk"
             #pragma vertex Vert
             #pragma fragment Frag
 
-            #pragma multi_compile _ _MAIN_LIGHT_SHADOWS _MAIN_LIGHT_SHADOWS_CASCADE
-            #pragma multi_compile _ _SHADOWS_SOFT
+            #pragma multi_compile _ _MAIN_LIGHT_SHADOWS _MAIN_LIGHT_SHADOWS_CASCADE _MAIN_LIGHT_SHADOWS_SCREEN
+            #pragma multi_compile_fragment _ _SHADOWS_SOFT _SHADOWS_SOFT_LOW _SHADOWS_SOFT_MEDIUM _SHADOWS_SOFT_HIGH
             #pragma multi_compile _ _ADDITIONAL_LIGHTS_VERTEX _ADDITIONAL_LIGHTS
             #pragma multi_compile_fragment _ _ADDITIONAL_LIGHT_SHADOWS
             #pragma multi_compile_fog
@@ -67,13 +67,54 @@ Shader "Universal Render Pipeline/Voxel/Chunk"
             float _VoxelBlockLightDim;
             float _VoxelDisableMainLight;
             float _VoxelBlockLightIntensity;
+            float _VoxelBlockLightPower;
+            float _VoxelEmissiveBoost;
             float4 _VoxelLightTint;
+            float4 _VoxelFogHorizonColor;
+            float4 _VoxelFogHeightParams;
 
             CBUFFER_START(UnityPerMaterial)
                 float4 _BaseMap_ST;
                 float4 _BaseColor;
                 float  _Cutoff;
             CBUFFER_END
+
+            half3 ShapeVoxelBlockLight(half3 rawLight)
+            {
+                half falloffPow = (_VoxelBlockLightPower <= 0.001) ? 1.0h : (half)_VoxelBlockLightPower;
+                half peak = max(rawLight.r, max(rawLight.g, rawLight.b));
+                if (peak <= 0.0001h)
+                    return half3(0.0h, 0.0h, 0.0h);
+                half curvedPeak = pow(peak, falloffPow);
+                return rawLight * (curvedPeak / peak);
+            }
+
+            half3 ApplyVoxelAtmosphericFog(half3 color, float3 positionWS, half fogFactor, half3 mainLightDir, half3 mainLightColor, half mainLightMask)
+            {
+                #if defined(FOG_LINEAR) || defined(FOG_EXP) || defined(FOG_EXP2)
+                half baseFogAmount = saturate(1.0h - (half)ComputeFogIntensity(fogFactor));
+                if (_VoxelFogHorizonColor.a <= 0.001)
+                {
+                    return lerp(color, (half3)unity_FogColor.rgb, baseFogAmount);
+                }
+
+                half heightAboveBase = max(0.0h, (half)((positionWS.y - _VoxelFogHeightParams.x) * _VoxelFogHeightParams.y));
+                half heightScale = lerp(1.0h, (half)_VoxelFogHeightParams.z, saturate(heightAboveBase));
+                half horizonSeal = smoothstep(0.76h, 0.98h, baseFogAmount);
+                half fogAmount = saturate(baseFogAmount * lerp(heightScale, 1.0h, horizonSeal));
+
+                half3 viewDirWS = (half3)normalize(positionWS - _WorldSpaceCameraPos);
+                half horizonElev = saturate(viewDirWS.y * 2.5h + 0.15h);
+                half3 skyFogCol = lerp((half3)_VoxelFogHorizonColor.rgb, (half3)unity_FogColor.rgb, saturate(horizonElev * (half)_VoxelFogHorizonColor.a));
+                half sunCos = saturate(dot(viewDirWS, mainLightDir));
+                half sunGlow = pow(sunCos, 6.0h) * (half)_VoxelFogHeightParams.w * mainLightMask;
+                skyFogCol += mainLightColor * (sunGlow * 0.28h);
+
+                return lerp(color, skyFogCol, fogAmount);
+                #else
+                return color;
+                #endif
+            }
 
             Varyings Vert(Attributes input)
             {
@@ -103,13 +144,14 @@ Shader "Universal Render Pipeline/Voxel/Chunk"
                     clip(albedo.a - (half)_Cutoff);
                 half blockLightScale = saturate(1.0h - (half)_VoxelBlockLightDim);
                 half lightIntensity = (_VoxelBlockLightIntensity <= 0.001) ? 1.0h : (half)_VoxelBlockLightIntensity;
+                half emissiveBoost = (_VoxelEmissiveBoost <= 0.001) ? 1.15h : (half)_VoxelEmissiveBoost;
                 half3 lightTint = (_VoxelLightTint.a <= 0.001) ? half3(1.0h, 1.0h, 1.0h) : (half3)_VoxelLightTint.rgb;
                 half mainLightMask = saturate(1.0h - (half)_VoxelDisableMainLight);
 
                 // Emissive self-lit block (a > 1.5, e.g. fluorescent troffers & red hazard lights)
                 if (input.lightInfo.a > 1.5h)
                 {
-                    half3 emissiveCol = albedo.rgb * lightTint * max(0.35h, 1.15h * blockLightScale);
+                    half3 emissiveCol = albedo.rgb * lightTint * max(0.35h, emissiveBoost * blockLightScale);
                     emissiveCol = MixFog(emissiveCol, input.fogFactor);
                     return half4(emissiveCol, albedo.a);
                 }
@@ -118,7 +160,7 @@ Shader "Universal Render Pipeline/Voxel/Chunk"
                 half shade = (input.lightInfo.a <= 0.001h) ? 1.0h : input.lightInfo.a;
                 half3 normalWS = normalize(input.normalWS);
 
-                #if defined(_MAIN_LIGHT_SHADOWS) || defined(_MAIN_LIGHT_SHADOWS_CASCADE)
+                #if defined(_MAIN_LIGHT_SHADOWS) || defined(_MAIN_LIGHT_SHADOWS_CASCADE) || defined(_MAIN_LIGHT_SHADOWS_SCREEN)
                 float4 shadowCoord = TransformWorldToShadowCoord(input.positionWS);
                 Light mainLight = GetMainLight(shadowCoord);
                 #else
@@ -128,7 +170,8 @@ Shader "Universal Render Pipeline/Voxel/Chunk"
                 half NdotL = saturate(dot(normalWS, mainLight.direction));
                 half3 ambient = SampleSH(normalWS) * shade;
                 half3 mainContrib = mainLight.color * (NdotL * mainLight.shadowAttenuation * shade * mainLightMask);
-                half3 blockLight = input.lightInfo.rgb * lightTint * (shade * blockLightScale * lightIntensity);
+                half3 shapedBlock = ShapeVoxelBlockLight((half3)input.lightInfo.rgb);
+                half3 blockLight = shapedBlock * lightTint * (shade * blockLightScale * lightIntensity);
 
                 half3 lighting = ambient + mainContrib + blockLight;
 
@@ -143,7 +186,7 @@ Shader "Universal Render Pipeline/Voxel/Chunk"
                 #endif
 
                 half3 finalColor = albedo.rgb * lighting;
-                finalColor = MixFog(finalColor, input.fogFactor);
+                finalColor = ApplyVoxelAtmosphericFog(finalColor, input.positionWS, (half)input.fogFactor, (half3)mainLight.direction, (half3)mainLight.color, mainLightMask);
 
                 return half4(finalColor, albedo.a);
             }
@@ -198,7 +241,8 @@ Shader "Universal Render Pipeline/Voxel/Chunk"
                 Varyings output;
                 float3 positionWS = TransformObjectToWorld(input.positionOS.xyz);
                 float3 normalWS = TransformObjectToWorldNormal(input.normalOS);
-                output.positionCS = TransformWorldToHClip(ApplyShadowBias(positionWS, normalWS, _LightDirection));
+                float4 positionCS = TransformWorldToHClip(ApplyShadowBias(positionWS, normalWS, _LightDirection));
+                output.positionCS = ApplyShadowClamping(positionCS);
                 output.uv = TRANSFORM_TEX(input.uv, _BaseMap);
                 return output;
             }

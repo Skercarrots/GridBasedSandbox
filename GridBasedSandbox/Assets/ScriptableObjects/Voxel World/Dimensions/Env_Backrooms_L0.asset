@@ -13,25 +13,40 @@ MonoBehaviour:
   m_Name: Env_Backrooms_L0
   m_EditorClassIdentifier: Assembly-CSharp::DimensionEnvironmentProfile
   enableFog: 1
-  fogColor: {r: 0.34, g: 0.31, b: 0.2, a: 1}
+  fogColor: {r: 0.18, g: 0.16, b: 0.105, a: 1}
   fogMode: 1
   fogDensity: 0.032
   linearFogStart: 8
   linearFogEnd: 56
   skyboxMaterial: {fileID: 0}
-  ambientLightColor: {r: 0.2, g: 0.18, b: 0.12, a: 1}
+  ambientLightColor: {r: 0.11, g: 0.1, b: 0.075, a: 1}
+  useTrilightAmbient: 0
+  ambientEquatorColor: {r: 0.11, g: 0.1, b: 0.075, a: 1}
+  ambientGroundColor: {r: 0.08, g: 0.07, b: 0.05, a: 1}
   enableDirectionalLight: 0
   directionalLightColor: {r: 0.9, g: 0.85, b: 0.6, a: 1}
   directionalLightIntensity: 0.02
+  overrideDirectionalLightRotation: 0
+  directionalLightEuler: {x: 36, y: -38, z: 0}
   ambientAudioClip: {fileID: 0}
   ambientAudioVolume: 0.45
   useProcedural60HzHum: 1
   enableLightFlicker: 1
   flickerIntervalRange: {x: 4, y: 15}
   flickerBrightness: 0.62
-  voxelLightIntensity: 1.2
+  voxelLightIntensity: 1.55
   colorTemperature: 0.15
   ambientMultiplier: 1
   matchCameraBackgroundToFog: 1
   autoFitFogToViewDistance: 1
   fogEndViewDistanceFraction: 0.72
+  openWorldFogStartFraction: 0.22
+  blockLightFalloffPower: 1.85
+  emissiveIntensity: 1.95
+  enableAtmosphericHeightFog: 0
+  fogHorizonColor: {r: 0.18, g: 0.16, b: 0.105, a: 1}
+  fogHorizonBlend: 0
+  fogHeightBaseY: 0
+  fogHeightFalloffRange: 135
+  fogMinHighAltitudeFactor: 1
+  fogSunScatterStrength: 0

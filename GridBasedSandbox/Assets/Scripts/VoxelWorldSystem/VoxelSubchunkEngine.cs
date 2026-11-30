@@ -302,6 +302,7 @@ public sealed class VoxelSubchunkEngine : IDisposable
 
     private Vector2Int _focusChunk;
     private int        _lod0ActiveChunks;
+    private int        _lastGlobalBoundsRadius;
     private int        _lod1ColumnCount;
     private int        _lod2ColumnCount;
     private int        _activeColliderCount;
@@ -452,6 +453,23 @@ public sealed class VoxelSubchunkEngine : IDisposable
     {
         bool centerChanged = _focusChunk != centerChunk;
         _focusChunk = centerChunk;
+
+        int boundsRadiusChunks = Mathf.Max(lod0Radius, _settings != null ? _settings.viewDistanceInChunks : lod0Radius) + 4;
+        if (centerChanged || _lod0ActiveChunks != lod0Radius || _lastGlobalBoundsRadius != boundsRadiusChunks)
+        {
+            _lastGlobalBoundsRadius = boundsRadiusChunks;
+            if (_brg != null)
+            {
+                float halfXZ = boundsRadiusChunks * SUBCHUNK_SIZE;
+                float worldH = Mathf.Max(SUBCHUNK_SIZE, sectionCount * SUBCHUNK_SIZE);
+                var boundsCenter = new Vector3(
+                    (centerChunk.x + 0.5f) * SUBCHUNK_SIZE,
+                    minWorldY + worldH * 0.5f,
+                    (centerChunk.y + 0.5f) * SUBCHUNK_SIZE);
+                var boundsSize = new Vector3(halfXZ * 2f, worldH + 48f, halfXZ * 2f);
+                _brg.UpdateGlobalBounds(new Bounds(boundsCenter, boundsSize));
+            }
+        }
 
         if (centerChanged || _lod0ActiveChunks != lod0Radius)
         {
@@ -768,15 +786,12 @@ public sealed class VoxelSubchunkEngine : IDisposable
             if (hasRot)
                 FillPaddedSubchunkRotations(center, in nb, sy, slot.PaddedRotations);
 
-            // O(1) emissive gate: Overworld ALWAYS returns false here!
+            // O(1) emissive gate (9 cached volatile int reads): skips BFS completely on unlit Overworld chunks,
+            // while allowing player-placed emissive props to cross chunk boundaries cleanly in all dimensions.
             bool hasLight = false;
-            if (registry != null && registry.HasEmissiveBlocks)
+            if (registry != null && registry.HasEmissiveBlocks && nb.AnyHasLightEmitters(registry))
             {
-                bool anyLight = center.Height > 32
-                    ? center.HasLightEmitters(registry)
-                    : nb.AnyHasLightEmitters(registry);
-                if (anyLight)
-                    hasLight = ComputeSubchunkBlockLight(center, in nb, sy, registry, slot.PaddedLightR, slot.PaddedLightG, slot.PaddedLightB);
+                hasLight = ComputeSubchunkBlockLight(center, in nb, sy, registry, slot.PaddedLightR, slot.PaddedLightG, slot.PaddedLightB);
             }
 
             bool wantCol = req.BuildCollider || isInPhysicsBubble(colCoord);
@@ -1485,10 +1500,18 @@ public sealed class VoxelSubchunkEngine : IDisposable
     {
         int w  = center.Width;
         int h  = center.Height;
-        int pad = h > 32 ? 8 : 12;
-        int vx  = w + pad * 2;
-        int vz  = w + pad * 2;
-        int total = vx * h * vz;
+        int y0 = sectionY * SUBCHUNK_SIZE;
+
+        // Vertical window clamp: in tall worlds (e.g. Overworld h=256), light from emitters
+        // further than 15 blocks vertically cannot reach this 16-block section, cutting BFS volume ~5.5x.
+        int yMin = h > 48 ? Math.Max(0, y0 - 15) : 0;
+        int yMax = h > 48 ? Math.Min(h - 1, y0 + SUBCHUNK_SIZE - 1 + 15) : (h - 1);
+        int vy   = yMax - yMin + 1;
+
+        const int pad = 12;
+        int vx    = w + pad * 2;
+        int vz    = w + pad * 2;
+        int total = vx * vy * vz;
 
         if (_bfsSolid == null || _bfsSolid.Length < total)
         {
@@ -1509,8 +1532,8 @@ public sealed class VoxelSubchunkEngine : IDisposable
         _bfsQueue.Clear();
 
         BlockRenderMeta[] metaTbl = registry.FastMetaTable;
-        int strideZ = h;
-        int strideX = h * vz;
+        int strideZ = vy;
+        int strideX = vy * vz;
 
         for (int ix = 0; ix < vx; ix++)
         {
@@ -1519,14 +1542,15 @@ public sealed class VoxelSubchunkEngine : IDisposable
             {
                 int lz = iz - pad;
                 int colBase = ix * strideX + iz * strideZ;
-                for (int ly = 0; ly < h; ly++)
+                for (int iy = 0; iy < vy; iy++)
                 {
+                    int ly = yMin + iy;
                     byte id = nb.Sample(lx, ly, lz, w, h);
                     if (id == 0) continue;
                     ref readonly BlockRenderMeta m = ref metaTbl[id];
                     if (!m.Exists) continue;
 
-                    int idx = colBase + ly;
+                    int idx = colBase + iy;
                     if (m.IsFullOpaqueCube) _bfsSolid[idx] = 1;
                     if (m.LightEmission > 0 && (m.LightR | m.LightG | m.LightB) != 0)
                     {
@@ -1559,16 +1583,16 @@ public sealed class VoxelSubchunkEngine : IDisposable
             int ix  = idx / strideX;
             int rem = idx - ix * strideX;
             int iz  = rem / strideZ;
-            int ly  = rem - iz * strideZ;
+            int iy  = rem - iz * strideZ;
 
             for (int d = 0; d < 6; d++)
             {
                 int nix = ix + dx[d];
-                int nly = ly + dy[d];
+                int niy = iy + dy[d];
                 int niz = iz + dz[d];
-                if ((uint)nix >= (uint)vx || (uint)nly >= (uint)h || (uint)niz >= (uint)vz) continue;
+                if ((uint)nix >= (uint)vx || (uint)niy >= (uint)vy || (uint)niz >= (uint)vz) continue;
 
-                int nidx = nix * strideX + niz * strideZ + nly;
+                int nidx = nix * strideX + niz * strideZ + niy;
                 if (_bfsSolid[nidx] != 0) continue;
 
                 bool chg = false;
@@ -1583,8 +1607,7 @@ public sealed class VoxelSubchunkEngine : IDisposable
             }
         }
 
-        // Copy 18×18×18 section slice into NativeArrays for BurstBinaryGreedyMeshJob
-        int y0 = sectionY * SUBCHUNK_SIZE;
+        // Copy 18×18×18 section slice into NativeArrays for BurstBinaryGreedyMeshJob & MicroVoxelWorldBlockCache
         byte* dstR = (byte*)Unity.Collections.LowLevel.Unsafe.NativeArrayUnsafeUtility.GetUnsafePtr(outR);
         byte* dstG = (byte*)Unity.Collections.LowLevel.Unsafe.NativeArrayUnsafeUtility.GetUnsafePtr(outG);
         byte* dstB = (byte*)Unity.Collections.LowLevel.Unsafe.NativeArrayUnsafeUtility.GetUnsafePtr(outB);
@@ -1599,12 +1622,12 @@ public sealed class VoxelSubchunkEngine : IDisposable
                 int dstCol = (px * 18 + pz) * 18;
                 for (int py = 0; py < 18; py++)
                 {
-                    int ly = y0 + py - 1;
-                    if ((uint)ly < (uint)h)
+                    int iy = (y0 + py - 1) - yMin;
+                    if ((uint)iy < (uint)vy)
                     {
-                        dstR[dstCol + py] = _bfsR[srcCol + ly];
-                        dstG[dstCol + py] = _bfsG[srcCol + ly];
-                        dstB[dstCol + py] = _bfsB[srcCol + ly];
+                        dstR[dstCol + py] = _bfsR[srcCol + iy];
+                        dstG[dstCol + py] = _bfsG[srcCol + iy];
+                        dstB[dstCol + py] = _bfsB[srcCol + iy];
                     }
                     else
                     {

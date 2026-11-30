@@ -25,10 +25,17 @@ public class DimensionEnvironmentController : MonoBehaviour
     private float _zoneHumMult = 1f;
     private Light[] _cachedDirectionalLights;
     private Camera _lastSyncedCamera;
+    private UnityEngine.Rendering.AmbientMode _lastAmbientMode = (UnityEngine.Rendering.AmbientMode)(-1);
+    private Material _lastSkyboxMaterial;
+    private bool _hasAppliedEnvironment;
 
     private static readonly int DisableMainLightProp    = Shader.PropertyToID("_VoxelDisableMainLight");
     private static readonly int BlockLightIntensityProp = Shader.PropertyToID("_VoxelBlockLightIntensity");
+    private static readonly int BlockLightPowerProp     = Shader.PropertyToID("_VoxelBlockLightPower");
+    private static readonly int EmissiveBoostProp       = Shader.PropertyToID("_VoxelEmissiveBoost");
     private static readonly int LightTintProp           = Shader.PropertyToID("_VoxelLightTint");
+    private static readonly int FogHorizonColorProp     = Shader.PropertyToID("_VoxelFogHorizonColor");
+    private static readonly int FogHeightParamsProp     = Shader.PropertyToID("_VoxelFogHeightParams");
 
     public DimensionEnvironmentProfile ActiveProfile => _activeProfile;
 
@@ -240,9 +247,10 @@ public class DimensionEnvironmentController : MonoBehaviour
                 ? wm.Settings.viewDistanceInChunks * wm.Settings.chunkWidth
                 : 80f;
             bool isEnclosed = wm != null && wm.CurrentDimensionProfile != null && wm.CurrentDimensionProfile.isEnclosed;
+            float openStartFrac = Mathf.Clamp(profile.openWorldFogStartFraction, 0.05f, 0.80f);
             float fogStart = isEnclosed
                 ? Mathf.Clamp(profile.linearFogStart, 0f, maxViewDist * 0.25f)
-                : Mathf.Max(profile.linearFogStart, maxViewDist * 0.58f);
+                : Mathf.Max(profile.linearFogStart, maxViewDist * openStartFrac);
             float fogEnd = Mathf.Max(fogStart + (isEnclosed ? 12f : 32f), maxViewDist * profile.fogEndViewDistanceFraction);
             RenderSettings.fogMode = FogMode.Linear;
             RenderSettings.fogStartDistance = fogStart;
@@ -256,14 +264,59 @@ public class DimensionEnvironmentController : MonoBehaviour
             RenderSettings.fogEndDistance = profile.linearFogEnd;
         }
 
-        RenderSettings.ambientMode = UnityEngine.Rendering.AmbientMode.Flat;
-        RenderSettings.ambientLight = effAmbient;
+        var targetAmbientMode = profile.useTrilightAmbient
+            ? UnityEngine.Rendering.AmbientMode.Trilight
+            : UnityEngine.Rendering.AmbientMode.Flat;
+        bool needGiRefresh = !_hasAppliedEnvironment
+            || _lastAmbientMode != targetAmbientMode
+            || _lastSkyboxMaterial != profile.skyboxMaterial;
+
+        RenderSettings.ambientMode = targetAmbientMode;
+        if (profile.useTrilightAmbient)
+        {
+            float mult = profile.ambientMultiplier;
+            RenderSettings.ambientSkyColor     = profile.ambientLightColor   * mult * tint;
+            RenderSettings.ambientEquatorColor = profile.ambientEquatorColor * mult * tint;
+            RenderSettings.ambientGroundColor  = profile.ambientGroundColor  * mult * tint;
+        }
+        else
+        {
+            RenderSettings.ambientLight = effAmbient;
+        }
         RenderSettings.skybox = profile.skyboxMaterial;
+
+        if (needGiRefresh)
+        {
+            _lastAmbientMode = targetAmbientMode;
+            _lastSkyboxMaterial = profile.skyboxMaterial;
+            _hasAppliedEnvironment = true;
+            DynamicGI.UpdateEnvironment();
+        }
 
         Shader.SetGlobalFloat(DisableMainLightProp, profile.enableDirectionalLight ? 0f : 1f);
         Shader.SetGlobalFloat(BlockLightIntensityProp, profile.voxelLightIntensity);
+        Shader.SetGlobalFloat(BlockLightPowerProp, Mathf.Max(0.5f, profile.blockLightFalloffPower));
+        Shader.SetGlobalFloat(EmissiveBoostProp, Mathf.Max(0.5f, profile.emissiveIntensity));
         Shader.SetGlobalColor(LightTintProp, tint);
 
+        if (profile.enableFog && profile.enableAtmosphericHeightFog)
+        {
+            Color effHorizon = profile.fogHorizonColor * tint;
+            effHorizon.a = Mathf.Clamp01(profile.fogHorizonBlend);
+            Shader.SetGlobalColor(FogHorizonColorProp, effHorizon);
+            Shader.SetGlobalVector(FogHeightParamsProp, new Vector4(
+                profile.fogHeightBaseY,
+                1f / Mathf.Max(1f, profile.fogHeightFalloffRange),
+                Mathf.Clamp(profile.fogMinHighAltitudeFactor, 0.1f, 1.0f),
+                Mathf.Clamp01(profile.fogSunScatterStrength)));
+        }
+        else
+        {
+            Shader.SetGlobalColor(FogHorizonColorProp, new Color(0f, 0f, 0f, 0f));
+            Shader.SetGlobalVector(FogHeightParamsProp, Vector4.zero);
+        }
+
+        Quaternion sunRot = Quaternion.Euler(profile.directionalLightEuler);
         if (_cachedDirectionalLights != null)
         {
             for (int i = 0; i < _cachedDirectionalLights.Length; i++)
@@ -273,6 +326,8 @@ public class DimensionEnvironmentController : MonoBehaviour
                 dl.enabled = profile.enableDirectionalLight;
                 dl.color = profile.directionalLightColor;
                 dl.intensity = profile.directionalLightIntensity;
+                if (profile.enableDirectionalLight && profile.overrideDirectionalLightRotation)
+                    dl.transform.rotation = sunRot;
             }
         }
         if (sceneDirectionalLight != null)
@@ -280,6 +335,8 @@ public class DimensionEnvironmentController : MonoBehaviour
             sceneDirectionalLight.enabled = profile.enableDirectionalLight;
             sceneDirectionalLight.color = profile.directionalLightColor;
             sceneDirectionalLight.intensity = profile.directionalLightIntensity;
+            if (profile.enableDirectionalLight && profile.overrideDirectionalLightRotation)
+                sceneDirectionalLight.transform.rotation = sunRot;
         }
         RenderSettings.sun = profile.enableDirectionalLight ? sceneDirectionalLight : null;
 

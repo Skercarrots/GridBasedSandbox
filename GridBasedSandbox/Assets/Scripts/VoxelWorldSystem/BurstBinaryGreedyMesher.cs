@@ -538,14 +538,25 @@ public unsafe struct BurstBinaryGreedyMeshJob : IJob
         GetFaceCornerOffsets(face, corner, out int3 s1, out int3 s2);
         int3 c = s1 + s2;
 
-        bool s1Solid = IsOpaqueBlock(SamplePadded(nx + s1.x, ny + s1.y, nz + s1.z));
-        bool s2Solid = IsOpaqueBlock(SamplePadded(nx + s2.x, ny + s2.y, nz + s2.z));
-        bool cSolid  = IsOpaqueBlock(SamplePadded(nx + c.x,  ny + c.y,  nz + c.z));
+        byte n0Id = SamplePadded(nx, ny, nz);
+        byte s1Id = SamplePadded(nx + s1.x, ny + s1.y, nz + s1.z);
+        byte s2Id = SamplePadded(nx + s2.x, ny + s2.y, nz + s2.z);
+        byte cId  = SamplePadded(nx + c.x,  ny + c.y,  nz + c.z);
+
+        bool s1Solid = IsOpaqueBlock(s1Id);
+        bool s2Solid = IsOpaqueBlock(s2Id);
+        bool cSolid  = IsOpaqueBlock(cId);
 
         if (!isWater)
+        {
             ao = (s1Solid && s2Solid) ? 0 : (3 - ((s1Solid ? 1 : 0) + (s2Solid ? 1 : 0) + (cSolid ? 1 : 0)));
+            if (ao > 1 && (IsContactAoCaster(n0Id) || IsContactAoCaster(s1Id) || IsContactAoCaster(s2Id) || IsContactAoCaster(cId)))
+                ao--;
+        }
         else
+        {
             ao = 3;
+        }
 
         if (!HasBlockLight)
         {
@@ -995,6 +1006,10 @@ public unsafe struct BurstBinaryGreedyMeshJob : IJob
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private bool IsOpaqueBlock(byte id)
         => id != 0 && BlockMeta[id].IsSolid && !BlockMeta[id].IsTransparent && BlockMeta[id].FaceOcclusionMask == 0x3F;
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private bool IsContactAoCaster(byte id)
+        => id != 0 && BlockMeta[id].Exists && BlockMeta[id].CastsContactAO;
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private bool IsOpaqueVisible(byte id)

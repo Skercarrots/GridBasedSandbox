@@ -22,10 +22,19 @@ public sealed class MicroVoxelBlockTemplate
     public bool                      Supports4WayRotation;
     public bool                      IsEmissive;
     public bool                      HasSelectiveEmissive;
+    public bool                      HasTopSupportSurface;
+    public int                       MultiBlockGroupId;
+    /// <summary>Per-quad unrotated face direction (0=+Y,1=-Y,2=+Z,3=-Z,4=-X,5=+X) derived once at Rebuild.</summary>
+    public byte[]                    QuadFaceDirs;
+    /// <summary>Per-vertex pure internal MicroAO (LightUV.w divided by unrotated FaceShade) so rotated world face shade + contact AO compose cleanly.</summary>
+    public float[]                   VertexMicroAO;
 }
 
 public sealed class MicroVoxelWorldBlockCache
 {
+    // Exact directional shade table matching VoxelChunkPacked.shader & MicroVoxelMeshCompiler
+    private static readonly float[] FaceShades = { 1.00f, 0.84f, 0.88f, 0.86f, 0.78f, 0.80f };
+
     private readonly MicroVoxelBlockTemplate[] _templates = new MicroVoxelBlockTemplate[256];
     public bool HasAnyCustomBlocks { get; private set; }
 
@@ -59,21 +68,89 @@ public sealed class MicroVoxelWorldBlockCache
 
             if (compiled.Parts.Count == 0) continue;
 
+            MicroVoxelCompiledMeshData vd = compiled.Parts[0];
             List<Bounds> boxes = MicroVoxelColliderGenerator.GenerateCombinedBoxes(
                 model, MicroVoxelOriginMode.BlockCornerZeroToOne, visibleOnly: false);
+
+            PrebakeTemplateShadingMetadata(vd, out byte[] quadFaceDirs, out float[] vertexMicroAO);
 
             _templates[def.blockId] = new MicroVoxelBlockTemplate
             {
                 BlockId               = def.blockId,
-                VisualData            = compiled.Parts[0],
+                VisualData            = vd,
                 ColliderBoxes         = boxes,
                 BaseFaceOcclusionMask = compiled.CombinedFaceOcclusionMask,
                 Supports4WayRotation  = def.supports4WayRotation,
                 IsEmissive            = def.isEmissive,
-                HasSelectiveEmissive  = compiled.Parts[0].HasSelectiveEmissiveFaces
+                HasSelectiveEmissive  = vd.HasSelectiveEmissiveFaces,
+                HasTopSupportSurface  = ComputeHasTopSupportSurface(model),
+                MultiBlockGroupId     = def.multiBlockTemplate != null ? def.multiBlockTemplate.GetInstanceID() : 0,
+                QuadFaceDirs          = quadFaceDirs,
+                VertexMicroAO         = vertexMicroAO
             };
             HasAnyCustomBlocks = true;
         }
+    }
+
+    private static void PrebakeTemplateShadingMetadata(
+        MicroVoxelCompiledMeshData vd, out byte[] quadFaceDirs, out float[] vertexMicroAO)
+    {
+        int quadCount = vd.QuadCount;
+        int vertCount = vd.Positions.Count;
+        quadFaceDirs  = new byte[quadCount];
+        vertexMicroAO = new float[vertCount];
+
+        for (int q = 0; q < quadCount; q++)
+        {
+            int srcV = q * 4;
+            byte faceDir = NormalToFaceDir(vd.Normals[srcV]);
+            quadFaceDirs[q] = faceDir;
+            float invFaceShade = 1f / FaceShades[faceDir];
+
+            for (int c = 0; c < 4; c++)
+            {
+                int v = srcV + c;
+                float rawW = vd.LightUVs[v].w;
+                if (rawW > 1.5f)
+                    vertexMicroAO[v] = 2.0f; // sentinel for self-lit selective emissive vertex
+                else if (rawW > 0.001f)
+                    vertexMicroAO[v] = Mathf.Clamp(rawW * invFaceShade, 0.45f, 1.0f);
+                else
+                    vertexMicroAO[v] = 1.0f;
+            }
+        }
+    }
+
+    private static bool ComputeHasTopSupportSurface(MicroVoxelModelAsset model)
+    {
+        if (model == null) return false;
+        int res = model.resolution;
+        if (res <= 0) return false;
+
+        byte[] grid = model.BuildCombinedGrid(visibleOnly: false, out _);
+        if (grid == null || grid.Length < res * res * res) return false;
+
+        int topY = res - 1;
+        int topSolid = 0;
+        for (int x = 0; x < res; x++)
+        {
+            for (int z = 0; z < res; z++)
+            {
+                if (grid[(x * res + z) * res + topY] != 0)
+                    topSolid++;
+            }
+        }
+
+        return topSolid * 100 >= res * res * 35; // >= 35% solid tabletop coverage at y = res-1
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static byte NormalToFaceDir(Vector3 n)
+    {
+        float ax = Mathf.Abs(n.x), ay = Mathf.Abs(n.y), az = Mathf.Abs(n.z);
+        if (ay >= ax && ay >= az) return n.y >= 0f ? (byte)0 : (byte)1;
+        if (az >= ax)             return n.z >= 0f ? (byte)2 : (byte)3;
+        return n.x >= 0f ? (byte)5 : (byte)4;
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -222,16 +299,12 @@ public sealed class MicroVoxelWorldBlockCache
                     if (DoesNeighborOcclude(paddedBlocks, paddedRotations, hasRotations, blockMeta, px - 1, py, pz, 4)) neighborFullMask |= 1 << 4;
                     if (DoesNeighborOcclude(paddedBlocks, paddedRotations, hasRotations, blockMeta, px + 1, py, pz, 5)) neighborFullMask |= 1 << 5;
 
-                    // Sample RGB block light at this cell (needed for non-emissive blocks AND selective-emissive housings!)
-                    float lr = 0f, lg = 0f, lb = 0f;
-                    if (hasBlockLight && (!tpl.IsEmissive || tpl.HasSelectiveEmissive))
-                    {
-                        SampleBlockLightRGB(paddedLightR, paddedLightG, paddedLightB, px, py, pz, out lr, out lg, out lb);
-                    }
-
                     Vector3 blockOrigin = new Vector3(lx, ly, lz);
-                    StampVisualTemplate(
-                        tpl, blockOrigin, rotY, neighborFullMask, lr, lg, lb,
+                    StampVisualTemplateWorldAware(
+                        tpl, blockOrigin, rotY, neighborFullMask,
+                        paddedBlocks, blockMeta,
+                        hasBlockLight, paddedLightR, paddedLightG, paddedLightB,
+                        px, py, pz,
                         outVerts, outNormals, outColors, outUVs, outLightUVs, outIndices,
                         ref bMin, ref bMax);
 
@@ -244,6 +317,374 @@ public sealed class MicroVoxelWorldBlockCache
         localBounds = outVerts.Count > 0
             ? new Bounds((bMin + bMax) * 0.5f, bMax - bMin)
             : new Bounds(Vector3.zero, Vector3.zero);
+    }
+
+    private void StampVisualTemplateWorldAware(
+        MicroVoxelBlockTemplate tpl,
+        Vector3 blockOrigin,
+        byte rotY,
+        byte neighborFullMask,
+        NativeArray<byte> paddedBlocks,
+        NativeArray<BurstBlockMeta> blockMeta,
+        bool hasBlockLight,
+        NativeArray<byte> paddedLightR,
+        NativeArray<byte> paddedLightG,
+        NativeArray<byte> paddedLightB,
+        int px, int py, int pz,
+        List<Vector3> outVerts,
+        List<Vector3> outNormals,
+        List<Color32> outColors,
+        List<Vector2> outUVs,
+        List<Vector4> outLightUVs,
+        List<int>     outIndices,
+        ref Vector3 bMin, ref Vector3 bMax)
+    {
+        MicroVoxelCompiledMeshData vd = tpl.VisualData;
+        if (vd == null || vd.QuadCount == 0) return;
+
+        int quadCount = vd.QuadCount;
+        bool wholeBlockEmissive = tpl.IsEmissive && !tpl.HasSelectiveEmissive;
+        bool selectiveEmissive  = tpl.HasSelectiveEmissive;
+        bool sampleLight        = hasBlockLight && (!tpl.IsEmissive || selectiveEmissive);
+        byte[] quadFaceDirs     = tpl.QuadFaceDirs;
+        float[] vertexMicroAO   = tpl.VertexMicroAO;
+        int selfGroupId         = tpl.MultiBlockGroupId;
+
+        for (int q = 0; q < quadCount; q++)
+        {
+            byte outerFace = vd.QuadOuterFace[q];
+            if (outerFace < 6)
+            {
+                int cullWorldFace = RotateFaceDirY(outerFace, rotY);
+                if ((neighborFullMask & (1 << cullWorldFace)) != 0)
+                    continue; // Flush outer micro-voxel quad hidden against solid neighbor block!
+            }
+
+            int srcV = q * 4;
+            int dstV = outVerts.Count;
+
+            int baseFace       = quadFaceDirs != null ? quadFaceDirs[q] : NormalToFaceDir(vd.Normals[srcV]);
+            int worldFace      = RotateFaceDirY(baseFace, rotY);
+            float worldFaceShd = FaceShades[worldFace];
+
+            float s0 = 1f, s1 = 1f, s2 = 1f, s3 = 1f;
+
+            for (int c = 0; c < 4; c++)
+            {
+                int sv = srcV + c;
+                Vector3 localPos = RotateBlockLocalPosY(vd.Positions[sv], rotY);
+                Vector3 pos      = localPos + blockOrigin;
+                Vector3 nrm      = RotateNormalY(vd.Normals[sv], rotY);
+
+                bMin = Vector3.Min(bMin, pos);
+                bMax = Vector3.Max(bMax, pos);
+
+                outVerts.Add(pos);
+                outNormals.Add(nrm);
+                outColors.Add(vd.Colors[sv]);
+                outUVs.Add(vd.UVs[sv]);
+
+                float srcAlpha = vd.LightUVs[sv].w;
+                bool vertSelfLit = wholeBlockEmissive || (selectiveEmissive && srcAlpha > 1.5f);
+                if (vertSelfLit)
+                {
+                    outLightUVs.Add(new Vector4(1f, 1f, 1f, 2.0f));
+                }
+                else
+                {
+                    float microAO   = vertexMicroAO != null ? vertexMicroAO[sv] : (srcAlpha > 0.001f ? Mathf.Clamp(srcAlpha / FaceShades[baseFace], 0.45f, 1.0f) : 1.0f);
+                    float contactAO = ComputeVertexWorldContactAO(paddedBlocks, blockMeta, px, py, pz, selfGroupId, localPos, worldFace);
+                    float finalShd  = Mathf.Clamp(worldFaceShd * microAO * contactAO, 0.25f, 1.0f);
+
+                    float lr = 0f, lg = 0f, lb = 0f;
+                    if (sampleLight)
+                    {
+                        SampleTrilinearBlockLightRGB(
+                            paddedBlocks, blockMeta,
+                            paddedLightR, paddedLightG, paddedLightB,
+                            px, py, pz, localPos, nrm,
+                            out lr, out lg, out lb);
+                    }
+
+                    outLightUVs.Add(new Vector4(lr, lg, lb, finalShd));
+                    if (c == 0) s0 = finalShd;
+                    else if (c == 1) s1 = finalShd;
+                    else if (c == 2) s2 = finalShd;
+                    else s3 = finalShd;
+                }
+            }
+
+            // Flip quad diagonal based on final combined microAO * worldContactAO to eliminate shading creases
+            if (!wholeBlockEmissive && (s0 + s2 < s1 + s3))
+            {
+                outIndices.Add(dstV + 1);
+                outIndices.Add(dstV + 2);
+                outIndices.Add(dstV + 3);
+                outIndices.Add(dstV + 1);
+                outIndices.Add(dstV + 3);
+                outIndices.Add(dstV + 0);
+            }
+            else
+            {
+                outIndices.Add(dstV + 0);
+                outIndices.Add(dstV + 1);
+                outIndices.Add(dstV + 2);
+                outIndices.Add(dstV + 0);
+                outIndices.Add(dstV + 2);
+                outIndices.Add(dstV + 3);
+            }
+        }
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private float GetContactOccluderWeight(
+        NativeArray<byte> paddedBlocks,
+        NativeArray<BurstBlockMeta> blockMeta,
+        int nx, int ny, int nz,
+        int oyOffset,
+        int selfGroupId)
+    {
+        const int PADDED = 18;
+        byte nbId = paddedBlocks[(nx * PADDED + nz) * PADDED + ny];
+        if (nbId == 0) return 0f;
+
+        BurstBlockMeta m = blockMeta[nbId];
+        if (!m.Exists || !m.IsSolid || m.IsTransparent || m.IsCutout) return 0f;
+        if (!m.IsCustomMesh) return 1.0f;
+
+        MicroVoxelBlockTemplate nbTpl = _templates[nbId];
+        if (nbTpl == null) return 0f;
+        if (selfGroupId != 0 && nbTpl.MultiBlockGroupId == selfGroupId) return 0f;
+        if (nbTpl.BaseFaceOcclusionMask == 0x3F) return 1.0f;
+        if (oyOffset == -1 && nbTpl.HasTopSupportSurface) return 0.60f;
+        return 0f;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static float SmoothFalloff(float dist, float radius)
+    {
+        if (dist >= radius) return 0f;
+        float t = 1f - dist / radius;
+        return t * t * (3f - 2f * t);
+    }
+
+    private float ComputeVertexWorldContactAO(
+        NativeArray<byte> paddedBlocks,
+        NativeArray<BurstBlockMeta> blockMeta,
+        int px, int py, int pz,
+        int selfGroupId,
+        Vector3 localPos,
+        int worldFace)
+    {
+        // Determine normal offset, tangent axes, and distances in [0, 1]
+        int ndx = 0, ndy = 0, ndz = 0;
+        int udx = 0, udy = 0, udz = 0;
+        int vdx = 0, vdy = 0, vdz = 0;
+        float pu, pv, dFront;
+
+        switch (worldFace)
+        {
+            case 0: // +Y (u=X, v=Z)
+                ndy = 1; udx = 1; vdz = 1;
+                pu = localPos.x; pv = localPos.z; dFront = 1f - localPos.y;
+                break;
+            case 1: // -Y (u=X, v=Z)
+                ndy = -1; udx = 1; vdz = 1;
+                pu = localPos.x; pv = localPos.z; dFront = localPos.y;
+                break;
+            case 2: // +Z (u=X, v=Y)
+                ndz = 1; udx = 1; vdy = 1;
+                pu = localPos.x; pv = localPos.y; dFront = 1f - localPos.z;
+                break;
+            case 3: // -Z (u=X, v=Y)
+                ndz = -1; udx = 1; vdy = 1;
+                pu = localPos.x; pv = localPos.y; dFront = localPos.z;
+                break;
+            case 4: // -X (u=Z, v=Y)
+                ndx = -1; udz = 1; vdy = 1;
+                pu = localPos.z; pv = localPos.y; dFront = localPos.x;
+                break;
+            default: // 5: +X (u=Z, v=Y)
+                ndx = 1; udz = 1; vdy = 1;
+                pu = localPos.z; pv = localPos.y; dFront = 1f - localPos.x;
+                break;
+        }
+
+        const float R_TAN   = 0.45f;
+        const float R_FRONT = 0.35f;
+
+        // Visibility weights ensure only occluders protruding into the vertex's +normal hemisphere cast AO:
+        //   sameSliceVis  = 0 when flush at boundary (dFront=0), ramps to 1 when recessed inside cell
+        //   frontSliceVis = 1 near outer boundary (dFront<=0.5), fades out when deep inside cell
+        float sameSliceVis  = Mathf.Clamp01(dFront * 2.5f);
+        float frontSliceVis = Mathf.Clamp01((1f - dFront) * 2.0f);
+
+        // Tangent U proximity (-u or +u)
+        int suSign = 0;
+        float occU = 0f;
+        float fallUNeg = SmoothFalloff(pu, R_TAN);
+        float fallUPos = SmoothFalloff(1f - pu, R_TAN);
+        if (fallUNeg > 0f || fallUPos > 0f)
+        {
+            if (fallUNeg >= fallUPos)
+            {
+                suSign = -1;
+                float wSame  = sameSliceVis > 0.001f
+                    ? GetContactOccluderWeight(paddedBlocks, blockMeta, px - udx, py - udy, pz - udz, -udy, selfGroupId) * sameSliceVis
+                    : 0f;
+                float wFront = frontSliceVis > 0.001f
+                    ? GetContactOccluderWeight(paddedBlocks, blockMeta, px + ndx - udx, py + ndy - udy, pz + ndz - udz, ndy - udy, selfGroupId) * frontSliceVis
+                    : 0f;
+                occU = Mathf.Max(wSame, wFront) * fallUNeg;
+            }
+            else
+            {
+                suSign = 1;
+                float wSame  = sameSliceVis > 0.001f
+                    ? GetContactOccluderWeight(paddedBlocks, blockMeta, px + udx, py + udy, pz + udz, udy, selfGroupId) * sameSliceVis
+                    : 0f;
+                float wFront = frontSliceVis > 0.001f
+                    ? GetContactOccluderWeight(paddedBlocks, blockMeta, px + ndx + udx, py + ndy + udy, pz + ndz + udz, ndy + udy, selfGroupId) * frontSliceVis
+                    : 0f;
+                occU = Mathf.Max(wSame, wFront) * fallUPos;
+            }
+        }
+
+        // Tangent V proximity (-v or +v)
+        int svSign = 0;
+        float occV = 0f;
+        float fallVNeg = SmoothFalloff(pv, R_TAN);
+        float fallVPos = SmoothFalloff(1f - pv, R_TAN);
+        if (fallVNeg > 0f || fallVPos > 0f)
+        {
+            if (fallVNeg >= fallVPos)
+            {
+                svSign = -1;
+                float wSame  = sameSliceVis > 0.001f
+                    ? GetContactOccluderWeight(paddedBlocks, blockMeta, px - vdx, py - vdy, pz - vdz, -vdy, selfGroupId) * sameSliceVis
+                    : 0f;
+                float wFront = frontSliceVis > 0.001f
+                    ? GetContactOccluderWeight(paddedBlocks, blockMeta, px + ndx - vdx, py + ndy - vdy, pz + ndz - vdz, ndy - vdy, selfGroupId) * frontSliceVis
+                    : 0f;
+                occV = Mathf.Max(wSame, wFront) * fallVNeg;
+            }
+            else
+            {
+                svSign = 1;
+                float wSame  = sameSliceVis > 0.001f
+                    ? GetContactOccluderWeight(paddedBlocks, blockMeta, px + vdx, py + vdy, pz + vdz, vdy, selfGroupId) * sameSliceVis
+                    : 0f;
+                float wFront = frontSliceVis > 0.001f
+                    ? GetContactOccluderWeight(paddedBlocks, blockMeta, px + ndx + vdx, py + ndy + vdy, pz + ndz + vdz, ndy + vdy, selfGroupId) * frontSliceVis
+                    : 0f;
+                occV = Mathf.Max(wSame, wFront) * fallVPos;
+            }
+        }
+
+        // Diagonal corner proximity when near both U and V boundaries (e.g. room floor+wall corner)
+        float occCorner = 0f;
+        if (suSign != 0 && svSign != 0)
+        {
+            float cornerFall = (suSign < 0 ? fallUNeg : fallUPos) * (svSign < 0 ? fallVNeg : fallVPos);
+            if (cornerFall > 0.001f)
+            {
+                int cx = suSign * udx + svSign * vdx;
+                int cy = suSign * udy + svSign * vdy;
+                int cz = suSign * udz + svSign * vdz;
+                float wSame  = sameSliceVis > 0.001f
+                    ? GetContactOccluderWeight(paddedBlocks, blockMeta, px + cx, py + cy, pz + cz, cy, selfGroupId) * sameSliceVis
+                    : 0f;
+                float wFront = frontSliceVis > 0.001f
+                    ? GetContactOccluderWeight(paddedBlocks, blockMeta, px + ndx + cx, py + ndy + cy, pz + ndz + cz, ndy + cy, selfGroupId) * frontSliceVis
+                    : 0f;
+                occCorner = Mathf.Max(wSame, wFront) * cornerFall;
+            }
+        }
+
+        // Direct facing-surface proximity (e.g. tight gap behind cabinet against wall, or underside near floor)
+        float occFront = 0f;
+        float fallFront = SmoothFalloff(dFront, R_FRONT);
+        if (fallFront > 0.001f)
+        {
+            float wDirect = GetContactOccluderWeight(paddedBlocks, blockMeta, px + ndx, py + ndy, pz + ndz, ndy, selfGroupId);
+            occFront = wDirect * fallFront;
+        }
+
+        float combined = Mathf.Clamp01(occU * 0.72f + occV * 0.72f + occCorner * 0.30f + occFront * 0.60f);
+        return 1.0f - 0.44f * combined;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static bool IsSolidNonEmitter(byte id, NativeArray<BurstBlockMeta> blockMeta)
+    {
+        if (id == 0) return false;
+        BurstBlockMeta m = blockMeta[id];
+        return m.Exists && m.IsSolid && !m.IsTransparent && !m.IsCutout && !m.IsCustomMesh && m.LightEmission == 0;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static void AccumulateLightCorner(
+        NativeArray<byte> paddedBlocks, NativeArray<BurstBlockMeta> blockMeta,
+        NativeArray<byte> rArr, NativeArray<byte> gArr, NativeArray<byte> bArr,
+        int cx, int cy, int cz, float w,
+        ref float sumR, ref float sumG, ref float sumB, ref float wSum)
+    {
+        const int PADDED = 18;
+        int idx = (cx * PADDED + cz) * PADDED + cy;
+        if (IsSolidNonEmitter(paddedBlocks[idx], blockMeta))
+            return;
+
+        sumR += w * rArr[idx];
+        sumG += w * gArr[idx];
+        sumB += w * bArr[idx];
+        wSum += w;
+    }
+
+    private static void SampleTrilinearBlockLightRGB(
+        NativeArray<byte> paddedBlocks,
+        NativeArray<BurstBlockMeta> blockMeta,
+        NativeArray<byte> rArr, NativeArray<byte> gArr, NativeArray<byte> bArr,
+        int px, int py, int pz,
+        Vector3 localPos, Vector3 normal,
+        out float lr, out float lg, out float lb)
+    {
+        // Normal-biased cell-center sample coordinate in padded [0..17] space:
+        // gives directional gradients across opposite prop faces and avoids wall-interior bleed.
+        float fx = Mathf.Clamp((px + localPos.x + normal.x * 0.25f) - 0.5f, 0f, 16.999f);
+        float fy = Mathf.Clamp((py + localPos.y + normal.y * 0.25f) - 0.5f, 0f, 16.999f);
+        float fz = Mathf.Clamp((pz + localPos.z + normal.z * 0.25f) - 0.5f, 0f, 16.999f);
+
+        int x0 = (int)fx; float tx = fx - x0; int x1 = x0 + 1;
+        int y0 = (int)fy; float ty = fy - y0; int y1 = y0 + 1;
+        int z0 = (int)fz; float tz = fz - z0; int z1 = z0 + 1;
+
+        float wx0 = 1f - tx, wx1 = tx;
+        float wy0 = 1f - ty, wy1 = ty;
+        float wz0 = 1f - tz, wz1 = tz;
+
+        float sumR = 0f, sumG = 0f, sumB = 0f, wSum = 0f;
+
+        AccumulateLightCorner(paddedBlocks, blockMeta, rArr, gArr, bArr, x0, y0, z0, wx0 * wy0 * wz0, ref sumR, ref sumG, ref sumB, ref wSum);
+        AccumulateLightCorner(paddedBlocks, blockMeta, rArr, gArr, bArr, x1, y0, z0, wx1 * wy0 * wz0, ref sumR, ref sumG, ref sumB, ref wSum);
+        AccumulateLightCorner(paddedBlocks, blockMeta, rArr, gArr, bArr, x0, y1, z0, wx0 * wy1 * wz0, ref sumR, ref sumG, ref sumB, ref wSum);
+        AccumulateLightCorner(paddedBlocks, blockMeta, rArr, gArr, bArr, x1, y1, z0, wx1 * wy1 * wz0, ref sumR, ref sumG, ref sumB, ref wSum);
+        AccumulateLightCorner(paddedBlocks, blockMeta, rArr, gArr, bArr, x0, y0, z1, wx0 * wy0 * wz1, ref sumR, ref sumG, ref sumB, ref wSum);
+        AccumulateLightCorner(paddedBlocks, blockMeta, rArr, gArr, bArr, x1, y0, z1, wx1 * wy0 * wz1, ref sumR, ref sumG, ref sumB, ref wSum);
+        AccumulateLightCorner(paddedBlocks, blockMeta, rArr, gArr, bArr, x0, y1, z1, wx0 * wy1 * wz1, ref sumR, ref sumG, ref sumB, ref wSum);
+        AccumulateLightCorner(paddedBlocks, blockMeta, rArr, gArr, bArr, x1, y1, z1, wx1 * wy1 * wz1, ref sumR, ref sumG, ref sumB, ref wSum);
+
+        const float inv15 = 1f / 15f;
+        if (wSum > 0.0001f)
+        {
+            float scale = inv15 / wSum;
+            lr = sumR * scale;
+            lg = sumG * scale;
+            lb = sumB * scale;
+            return;
+        }
+
+        // Zero-GC fallback if all 8 corners are solid non-emitters
+        SampleBlockLightRGB(rArr, gArr, bArr, px, py, pz, out lr, out lg, out lb);
     }
 
     public static void StampVisualTemplate(
@@ -375,24 +816,32 @@ public sealed class MicroVoxelWorldBlockCache
         int idx = (px * PADDED + pz) * PADDED + py;
         int r = rArr[idx], g = gArr[idx], b = bArr[idx];
 
-        // If custom block cell itself didn't hold light (e.g. full-face custom cube), take max of 6 neighbors
+        // If custom block cell itself didn't hold light (e.g. full-face custom cube), take max of 6 neighbors (zero GC)
         if ((r | g | b) == 0)
         {
-            int[] dx = { 0, 0, 0, 0, -1, 1 };
-            int[] dy = { 1, -1, 0, 0, 0, 0 };
-            int[] dz = { 0, 0, 1, -1, 0, 0 };
-            for (int f = 0; f < 6; f++)
-            {
-                int nIdx = ((px + dx[f]) * PADDED + (pz + dz[f])) * PADDED + (py + dy[f]);
-                if (rArr[nIdx] > r) r = rArr[nIdx];
-                if (gArr[nIdx] > g) g = gArr[nIdx];
-                if (bArr[nIdx] > b) b = bArr[nIdx];
-            }
+            MaxNeighborLight(rArr, gArr, bArr, px, py + 1, pz, ref r, ref g, ref b);
+            MaxNeighborLight(rArr, gArr, bArr, px, py - 1, pz, ref r, ref g, ref b);
+            MaxNeighborLight(rArr, gArr, bArr, px, py, pz + 1, ref r, ref g, ref b);
+            MaxNeighborLight(rArr, gArr, bArr, px, py, pz - 1, ref r, ref g, ref b);
+            MaxNeighborLight(rArr, gArr, bArr, px - 1, py, pz, ref r, ref g, ref b);
+            MaxNeighborLight(rArr, gArr, bArr, px + 1, py, pz, ref r, ref g, ref b);
         }
 
         const float inv15 = 1f / 15f;
         lr = r * inv15;
         lg = g * inv15;
         lb = b * inv15;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static void MaxNeighborLight(
+        NativeArray<byte> rArr, NativeArray<byte> gArr, NativeArray<byte> bArr,
+        int nx, int ny, int nz, ref int r, ref int g, ref int b)
+    {
+        const int PADDED = 18;
+        int nIdx = (nx * PADDED + nz) * PADDED + ny;
+        if (rArr[nIdx] > r) r = rArr[nIdx];
+        if (gArr[nIdx] > g) g = gArr[nIdx];
+        if (bArr[nIdx] > b) b = bArr[nIdx];
     }
 }

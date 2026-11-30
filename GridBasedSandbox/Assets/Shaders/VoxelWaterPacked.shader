@@ -34,8 +34,11 @@ Shader "Universal Render Pipeline/Voxel/WaterPacked"
             #pragma vertex Vert
             #pragma fragment Frag
             #include_with_pragmas "Packages/com.unity.render-pipelines.universal/ShaderLibrary/DOTS.hlsl"
+            #pragma multi_compile _ _MAIN_LIGHT_SHADOWS _MAIN_LIGHT_SHADOWS_CASCADE _MAIN_LIGHT_SHADOWS_SCREEN
+            #pragma multi_compile_fragment _ _SHADOWS_SOFT _SHADOWS_SOFT_LOW _SHADOWS_SOFT_MEDIUM _SHADOWS_SOFT_HIGH
             #pragma multi_compile_fog
 
+            #define _SURFACE_TYPE_TRANSPARENT 1
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
 
@@ -65,13 +68,53 @@ Shader "Universal Render Pipeline/Voxel/WaterPacked"
             float  _VoxelBlockLightDim;
             float  _VoxelDisableMainLight;
             float  _VoxelBlockLightIntensity;
+            float  _VoxelBlockLightPower;
             float4 _VoxelLightTint;
+            float4 _VoxelFogHorizonColor;
+            float4 _VoxelFogHeightParams;
 
             CBUFFER_START(UnityPerMaterial)
                 float4 _BaseColor;
                 float  _SpecStrength;
                 float  _SpecPower;
             CBUFFER_END
+
+            half3 ShapeVoxelBlockLight(half3 rawLight)
+            {
+                half falloffPow = (_VoxelBlockLightPower <= 0.001) ? 1.0h : (half)_VoxelBlockLightPower;
+                half peak = max(rawLight.r, max(rawLight.g, rawLight.b));
+                if (peak <= 0.0001h)
+                    return half3(0.0h, 0.0h, 0.0h);
+                half curvedPeak = pow(peak, falloffPow);
+                return rawLight * (curvedPeak / peak);
+            }
+
+            half3 ApplyVoxelAtmosphericFog(half3 color, float3 positionWS, half fogFactor, half3 mainLightDir, half3 mainLightColor, half mainLightMask)
+            {
+                #if defined(FOG_LINEAR) || defined(FOG_EXP) || defined(FOG_EXP2)
+                half baseFogAmount = saturate(1.0h - (half)ComputeFogIntensity(fogFactor));
+                if (_VoxelFogHorizonColor.a <= 0.001)
+                {
+                    return lerp(color, (half3)unity_FogColor.rgb, baseFogAmount);
+                }
+
+                half heightAboveBase = max(0.0h, (half)((positionWS.y - _VoxelFogHeightParams.x) * _VoxelFogHeightParams.y));
+                half heightScale = lerp(1.0h, (half)_VoxelFogHeightParams.z, saturate(heightAboveBase));
+                half horizonSeal = smoothstep(0.76h, 0.98h, baseFogAmount);
+                half fogAmount = saturate(baseFogAmount * lerp(heightScale, 1.0h, horizonSeal));
+
+                half3 viewDirWS = (half3)normalize(positionWS - _WorldSpaceCameraPos);
+                half horizonElev = saturate(viewDirWS.y * 2.5h + 0.15h);
+                half3 skyFogCol = lerp((half3)_VoxelFogHorizonColor.rgb, (half3)unity_FogColor.rgb, saturate(horizonElev * (half)_VoxelFogHorizonColor.a));
+                half sunCos = saturate(dot(viewDirWS, mainLightDir));
+                half sunGlow = pow(sunCos, 6.0h) * (half)_VoxelFogHeightParams.w * mainLightMask;
+                skyFogCol += mainLightColor * (sunGlow * 0.28h);
+
+                return lerp(color, skyFogCol, fogAmount);
+                #else
+                return color;
+                #endif
+            }
 
             static const float3 kFaceNormals[6] =
             {
@@ -135,19 +178,26 @@ Shader "Universal Render Pipeline/Voxel/WaterPacked"
                 half lightIntensity  = (_VoxelBlockLightIntensity <= 0.001) ? 1.0h : (half)_VoxelBlockLightIntensity;
                 half3 lightTint      = (_VoxelLightTint.a <= 0.001) ? half3(1.0h, 1.0h, 1.0h) : (half3)_VoxelLightTint.rgb;
 
+                #if defined(_MAIN_LIGHT_SHADOWS) || defined(_MAIN_LIGHT_SHADOWS_CASCADE) || defined(_MAIN_LIGHT_SHADOWS_SCREEN)
+                float4 shadowCoord = TransformWorldToShadowCoord(input.positionWS);
+                Light mainLight = GetMainLight(shadowCoord);
+                #else
                 Light mainLight = GetMainLight();
+                #endif
                 half NdotL = saturate(dot(nWS, (half3)mainLight.direction));
+                half shadowAtten = (half)mainLight.shadowAttenuation;
 
                 half3 viewDir = (half3)GetWorldSpaceNormalizeViewDir(input.positionWS);
                 half3 halfVec = normalize((half3)mainLight.direction + viewDir);
-                half spec = pow(saturate(dot(nWS, halfVec)), (half)_SpecPower) * (half)_SpecStrength * mainLightMask;
+                half spec = pow(saturate(dot(nWS, halfVec)), (half)_SpecPower) * (half)_SpecStrength * shadowAtten * mainLightMask;
 
                 half3 ambient = SampleSH(nWS) * shade;
-                half3 diffuse = (half3)mainLight.color * (NdotL * shade * mainLightMask);
-                half3 blockLight = input.lightInfo.rgb * lightTint * (shade * blockLightScale * lightIntensity);
+                half3 diffuse = (half3)mainLight.color * (NdotL * shadowAtten * shade * mainLightMask);
+                half3 shapedBlock = ShapeVoxelBlockLight(input.lightInfo.rgb);
+                half3 blockLight = shapedBlock * lightTint * (shade * blockLightScale * lightIntensity);
 
                 half3 finalColor = albedo.rgb * (ambient + diffuse + blockLight) + (half3)mainLight.color * spec;
-                finalColor = MixFog(finalColor, input.fogFactor);
+                finalColor = ApplyVoxelAtmosphericFog(finalColor, input.positionWS, input.fogFactor, (half3)mainLight.direction, (half3)mainLight.color, mainLightMask);
 
                 return half4(finalColor, albedo.a);
             }

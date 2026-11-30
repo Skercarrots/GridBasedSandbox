@@ -120,6 +120,16 @@ public sealed unsafe class VoxelBatchRenderer : IDisposable
 
     public NativeArray<BrgSubchunkRecord> Records => _records;
 
+    /// <summary>
+    /// Recenters BRG's global bounding box tightly around the currently streamed world volume
+    /// (called only on focus chunk / view-distance change — zero per-frame cost, high directional shadow depth precision).
+    /// </summary>
+    public void UpdateGlobalBounds(Bounds worldBounds)
+    {
+        if (_disposed) return;
+        _brg.SetGlobalBounds(worldBounds);
+    }
+
     public VoxelBatchRenderer(Material opaqueMat, Material waterMat, int chunkLayer, Material customMat = null, Material cutoutMat = null)
     {
         _chunkLayer = chunkLayer;
@@ -142,7 +152,9 @@ public sealed unsafe class VoxelBatchRenderer : IDisposable
         _records = new NativeArray<BrgSubchunkRecord>(MAX_INSTANCES, Allocator.Persistent);
 
         _brg = new BatchRendererGroup(OnPerformCulling, IntPtr.Zero);
-        _brg.SetGlobalBounds(new Bounds(Vector3.zero, new Vector3(200000f, 10000f, 200000f)));
+        // Tight initial bounds (dynamically recentered on active streamed chunks via UpdateGlobalBounds)
+        // so URP's 16-bit directional shadow map never stretches across a 200km box.
+        _brg.SetGlobalBounds(new Bounds(Vector3.zero, new Vector3(1024f, 512f, 1024f)));
 
         var metadata = new NativeArray<MetadataValue>(2, Allocator.Temp);
         metadata[0] = new MetadataValue
@@ -512,6 +524,9 @@ public sealed unsafe class VoxelBatchRenderer : IDisposable
                     for (int s = 0; s < splitCount && s < 16; s++)
                     {
                         CullingSplit split = CullingSplits[s];
+                        if (IsShadowPass && split.sphereRadius > 0f &&
+                            !IntersectsSphere(rec.BoundsCenter, rec.BoundsExtents, split.sphereCenter, split.sphereRadius))
+                            continue;
                         if (IntersectsPlanes(rec.BoundsCenter, rec.BoundsExtents, split.cullingPlaneOffset, split.cullingPlaneCount))
                             splitMask |= (ushort)(1 << s);
                     }
@@ -605,7 +620,7 @@ public sealed unsafe class VoxelBatchRenderer : IDisposable
                         renderingLayerMask = 1u,
                         layer              = (byte)ChunkLayer,
                         motionMode         = MotionVectorGenerationMode.ForceNoMotion,
-                        shadowCastingMode  = IsShadowPass ? ShadowCastingMode.On : ShadowCastingMode.Off,
+                        shadowCastingMode  = ShadowCastingMode.On,
                         receiveShadows     = true,
                         staticShadowCaster = false,
                         allDepthSorted     = false
@@ -645,7 +660,7 @@ public sealed unsafe class VoxelBatchRenderer : IDisposable
                         renderingLayerMask = 1u,
                         layer              = (byte)ChunkLayer,
                         motionMode         = MotionVectorGenerationMode.ForceNoMotion,
-                        shadowCastingMode  = IsShadowPass ? ShadowCastingMode.On : ShadowCastingMode.Off,
+                        shadowCastingMode  = ShadowCastingMode.On,
                         receiveShadows     = true,
                         staticShadowCaster = false,
                         allDepthSorted     = false
@@ -685,7 +700,7 @@ public sealed unsafe class VoxelBatchRenderer : IDisposable
                         renderingLayerMask = 1u,
                         layer              = (byte)ChunkLayer,
                         motionMode         = MotionVectorGenerationMode.ForceNoMotion,
-                        shadowCastingMode  = IsShadowPass ? ShadowCastingMode.On : ShadowCastingMode.Off,
+                        shadowCastingMode  = ShadowCastingMode.On,
                         receiveShadows     = true,
                         staticShadowCaster = false,
                         allDepthSorted     = false
@@ -757,6 +772,14 @@ public sealed unsafe class VoxelBatchRenderer : IDisposable
                 if (d + r < 0f) return false;
             }
             return true;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static bool IntersectsSphere(float3 center, float3 extents, float3 sphereCenter, float sphereRadius)
+        {
+            float3 closest = math.clamp(sphereCenter, center - extents, center + extents);
+            float3 diff = closest - sphereCenter;
+            return math.dot(diff, diff) <= sphereRadius * sphereRadius;
         }
     }
 }

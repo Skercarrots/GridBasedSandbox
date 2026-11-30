@@ -1,5 +1,7 @@
 using System.Collections.Generic;
 using UnityEngine;
+using UnityEngine.Rendering;
+using UnityEngine.Rendering.Universal;
 using Stopwatch = System.Diagnostics.Stopwatch;
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -933,8 +935,15 @@ public class VoxelWorldManager : MonoBehaviour, IChunkNeighbourSampler
     private int GetShadowChunkRadius()
     {
         int chunkW = settings != null ? Mathf.Max(1, settings.chunkWidth) : 16;
-        float shadowDist = QualitySettings.shadowDistance;
-        if (shadowDist <= 0.1f) shadowDist = 50f;
+        float shadowDist = 0f;
+        var urp = (QualitySettings.renderPipeline as UniversalRenderPipelineAsset)
+               ?? (GraphicsSettings.defaultRenderPipeline as UniversalRenderPipelineAsset);
+        if (urp != null)
+            shadowDist = urp.shadowDistance;
+        if (shadowDist <= 0.1f)
+            shadowDist = QualitySettings.shadowDistance;
+        if (shadowDist <= 0.1f)
+            shadowDist = 110f;
         return Mathf.CeilToInt(shadowDist / chunkW) + 1;
     }
 
@@ -1138,6 +1147,9 @@ public class VoxelWorldManager : MonoBehaviour, IChunkNeighbourSampler
     // Reusable scratch buffers for zero-GC bounded reverse-BFS block-light sampling
     private const int LIGHT_SAMPLE_RADIUS = 14;
     private const int LIGHT_SAMPLE_DIM    = LIGHT_SAMPLE_RADIUS * 2 + 1; // 29
+    private static readonly int[] LightSampleDx = { 1, -1, 0,  0, 0,  0 };
+    private static readonly int[] LightSampleDy = { 0,  0, 1, -1, 0,  0 };
+    private static readonly int[] LightSampleDz = { 0,  0, 0,  0, 1, -1 };
     private byte[] _lightSampleDist;
     private readonly Queue<int> _lightSampleQueue = new Queue<int>(256);
 
@@ -1254,9 +1266,9 @@ public class VoxelWorldManager : MonoBehaviour, IChunkNeighbourSampler
         distBuf[centerIdx] = 1; // stored as dist + 1 (0 = unvisited)
         queue.Enqueue(centerIdx);
 
-        int[] ndx = { 1, -1, 0,  0, 0,  0 };
-        int[] ndy = { 0,  0, 1, -1, 0,  0 };
-        int[] ndz = { 0,  0, 0,  0, 1, -1 };
+        int[] ndx = LightSampleDx;
+        int[] ndy = LightSampleDy;
+        int[] ndz = LightSampleDz;
 
         while (queue.Count > 0)
         {
@@ -1343,6 +1355,9 @@ public class VoxelWorldManager : MonoBehaviour, IChunkNeighbourSampler
         int lz = wz - data.WorldOriginZ;
         if (!data.IsInBounds(lx, ly, lz)) return false;
 
+        byte prevId = data.GetBlock(lx, ly, lz);
+        bool hadEmittersBefore = settings.blockRegistry != null && settings.blockRegistry.HasEmissiveBlocks && data.HasLightEmitters(settings.blockRegistry);
+
         data.SetBlock(lx, ly, lz, id, rotationY);
         _modifiedChunks.Add(coord);
 
@@ -1362,6 +1377,48 @@ public class VoxelWorldManager : MonoBehaviour, IChunkNeighbourSampler
                     new VoxelSubchunkEngine.SubchunkKey(cx, secY, cz),
                     buildCollider: IsInPhysicsBubble(c),
                     highPriority: true);
+            }
+
+            // Check if this edit changes light emission or solid occlusion inside a lit neighborhood
+            int lightRadius = 0;
+            if (settings.blockRegistry != null && settings.blockRegistry.HasEmissiveBlocks)
+            {
+                byte[] emitTbl = settings.blockRegistry.LightEmissionTable;
+                lightRadius = Mathf.Max(emitTbl[prevId], emitTbl[id]);
+                if (lightRadius == 0 && settings.blockRegistry.FullOpaqueCubeTable[prevId] != settings.blockRegistry.FullOpaqueCubeTable[id])
+                {
+                    bool anyLit = hadEmittersBefore;
+                    if (!anyLit)
+                    {
+                        for (int ox = -1; ox <= 1 && !anyLit; ox++)
+                        for (int oz = -1; oz <= 1; oz++)
+                        {
+                            if (_chunkDataCache.TryGetValue(new Vector2Int(coord.x + ox, coord.y + oz), out var nch) &&
+                                nch != null && nch.HasLightEmitters(settings.blockRegistry))
+                            {
+                                anyLit = true;
+                                break;
+                            }
+                        }
+                    }
+                    if (anyLit) lightRadius = 12;
+                }
+            }
+
+            if (lightRadius > 0)
+            {
+                int minCx = BlockToChunkCoord(wx - lightRadius, wz).x;
+                int maxCx = BlockToChunkCoord(wx + lightRadius, wz).x;
+                int minCz = BlockToChunkCoord(wx, wz - lightRadius).y;
+                int maxCz = BlockToChunkCoord(wx, wz + lightRadius).y;
+                int minSy = Mathf.Max(0, (ly - lightRadius) >> 4);
+                int maxSy = Mathf.Min(secCount - 1, (ly + lightRadius) >> 4);
+
+                for (int rcx = minCx; rcx <= maxCx; rcx++)
+                for (int rcz = minCz; rcz <= maxCz; rcz++)
+                for (int rsy = minSy; rsy <= maxSy; rsy++)
+                    EnqueueSubIfActive(rcx, rsy, rcz);
+                return true;
             }
 
             // Remesh ONLY the affected 16³ subchunk (and directly touching seam subchunks!)

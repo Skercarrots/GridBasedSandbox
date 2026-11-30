@@ -16,8 +16,9 @@ public struct BurstBlockMeta
     public const byte FLAG_SOLID       = 1 << 1;
     public const byte FLAG_TRANSPARENT = 1 << 2;
     public const byte FLAG_EMISSIVE    = 1 << 3;
-    public const byte FLAG_CUSTOM_MESH = 1 << 4;
-    public const byte FLAG_CUTOUT      = 1 << 5;
+    public const byte FLAG_CUSTOM_MESH      = 1 << 4;
+    public const byte FLAG_CUTOUT           = 1 << 5;
+    public const byte FLAG_CASTS_CONTACT_AO = 1 << 6;
 
     public byte    Flags;
     public byte    LightEmission;
@@ -38,8 +39,9 @@ public struct BurstBlockMeta
     public bool IsSolid       { [MethodImpl(MethodImplOptions.AggressiveInlining)] get => (Flags & FLAG_SOLID) != 0; }
     public bool IsTransparent { [MethodImpl(MethodImplOptions.AggressiveInlining)] get => (Flags & FLAG_TRANSPARENT) != 0; }
     public bool IsEmissive    { [MethodImpl(MethodImplOptions.AggressiveInlining)] get => (Flags & FLAG_EMISSIVE) != 0; }
-    public bool IsCustomMesh  { [MethodImpl(MethodImplOptions.AggressiveInlining)] get => (Flags & FLAG_CUSTOM_MESH) != 0; }
-    public bool IsCutout      { [MethodImpl(MethodImplOptions.AggressiveInlining)] get => (Flags & FLAG_CUTOUT) != 0; }
+    public bool IsCustomMesh   { [MethodImpl(MethodImplOptions.AggressiveInlining)] get => (Flags & FLAG_CUSTOM_MESH) != 0; }
+    public bool IsCutout       { [MethodImpl(MethodImplOptions.AggressiveInlining)] get => (Flags & FLAG_CUTOUT) != 0; }
+    public bool CastsContactAO { [MethodImpl(MethodImplOptions.AggressiveInlining)] get => (Flags & FLAG_CASTS_CONTACT_AO) != 0; }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static byte RotateOcclusionMaskY(byte mask, byte rotY)
@@ -89,8 +91,9 @@ public struct BurstBlockMeta
             if (m.IsSolid)       flags |= FLAG_SOLID;
             if (m.IsTransparent) flags |= FLAG_TRANSPARENT;
             if (m.IsEmissive)    flags |= FLAG_EMISSIVE;
-            if (m.IsCustomMesh)  flags |= FLAG_CUSTOM_MESH;
-            if (m.IsCutout)      flags |= FLAG_CUTOUT;
+            if (m.IsCustomMesh)   flags |= FLAG_CUSTOM_MESH;
+            if (m.IsCutout)       flags |= FLAG_CUTOUT;
+            if (m.CastsContactAO) flags |= FLAG_CASTS_CONTACT_AO;
 
             table[i] = new BurstBlockMeta
             {

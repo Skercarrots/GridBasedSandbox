@@ -19,6 +19,7 @@ public readonly struct BlockRenderMeta
     public readonly bool       IsCustomMesh;
     public readonly byte       FaceOcclusionMask;
     public readonly bool       IsFullOpaqueCube;
+    public readonly bool       CastsContactAO;
     public readonly byte       LightEmission;
     public readonly byte       LightR;
     public readonly byte       LightG;
@@ -43,6 +44,7 @@ public readonly struct BlockRenderMeta
         IsCustomMesh      = def.IsCustomMesh;
         FaceOcclusionMask = def.ResolvedFaceOcclusionMask;
         IsFullOpaqueCube  = def.isSolid && !def.isTransparent && !def.isCutout && !def.IsCustomMesh;
+        CastsContactAO    = def.IsCustomMesh && ComputeModelCastsContactAO(def.microVoxelModel);
         LightEmission     = def.lightEmission;
         LightR        = (byte)Mathf.Clamp(Mathf.RoundToInt(def.lightEmission * def.lightColor.r), 0, 15);
         LightG        = (byte)Mathf.Clamp(Mathf.RoundToInt(def.lightEmission * def.lightColor.g), 0, 15);
@@ -78,6 +80,46 @@ public readonly struct BlockRenderMeta
             _ => DefaultTile
         };
         return candidate.x < 0 ? DefaultTile : candidate;
+    }
+
+    /// <summary>
+    /// Evaluates whether a custom micro-voxel model is a bulky floor-resting prop
+    /// (desks, cabinets, chairs, boxes, coolers, dividers, planters) that should cast
+    /// soft 1-notch contact AO onto directly touching terrain floor/wall corners.
+    /// Excludes flat floor papers, wall-mounted boards/post-its, hanging signs, and thin lamps.
+    /// </summary>
+    private static bool ComputeModelCastsContactAO(MicroVoxelModelAsset model)
+    {
+        if (model == null) return false;
+        model.EnsureValid();
+        int res = model.resolution;
+        if (res <= 0) return false;
+
+        byte[] grid = model.BuildCombinedGrid(visibleOnly: false, out _);
+        if (grid == null || grid.Length < res * res * res) return false;
+
+        int minY = res;
+        int maxY = -1;
+        int totalSolid = 0;
+
+        for (int x = 0; x < res; x++)
+        {
+            for (int z = 0; z < res; z++)
+            {
+                int colBase = (x * res + z) * res;
+                for (int y = 0; y < res; y++)
+                {
+                    if (grid[colBase + y] == 0) continue;
+                    totalSolid++;
+                    if (y < minY) minY = y;
+                    if (y > maxY) maxY = y;
+                }
+            }
+        }
+
+        if (totalSolid == 0) return false;
+        int minVolume = (res * res * res) / 14; // ~7% of 1m^3 (292 voxels at res=16)
+        return minY <= 1 && maxY >= (res >> 1) && totalSolid >= minVolume;
     }
 }
 

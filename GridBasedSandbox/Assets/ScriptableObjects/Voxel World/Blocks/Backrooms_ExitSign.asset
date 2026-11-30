@@ -23,8 +23,8 @@ MonoBehaviour:
   multiBlockTemplate: {fileID: 0}
   multiBlockCellOffset: {x: 0, y: 0, z: 0}
   isEmissive: 1
-  lightEmission: 10
-  lightColor: {r: 1, g: 0.23137255, b: 0.1882353, a: 1}
+  lightEmission: 12
+  lightColor: {r: 1, g: 0.15, b: 0.12, a: 1}
   placeholderColor: {r: 0, g: 0, b: 0, a: 0}
   defaultTile: {x: 3, y: 3}
   tileTop: {x: -1, y: 0}

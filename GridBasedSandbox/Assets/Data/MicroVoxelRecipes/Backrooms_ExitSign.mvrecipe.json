@@ -13,8 +13,8 @@
     "supports4WayRotation": true,
     "isUnbreakable": false,
     "isEmissive": true,
-    "lightEmission": 10,
-    "lightColor": "#FF3B30",
+    "lightEmission": 12,
+    "lightColor": "#FF261F",
     "devMenu": {
       "register": true,
       "category": "Backrooms Props",
