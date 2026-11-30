@@ -42,5 +42,62 @@ MonoBehaviour:
   customCeiling: {fileID: 0}
   customLight: {fileID: 0}
   thresholdFloorBlock: {fileID: 0}
+  propRules:
+  - ruleName: Office Chair (Stray Aisle)
+    propBlock: {fileID: 11400000, guid: f964193c3c2b9ab4a9bae4b8dbd12940, type: 2}
+    multiBlock: {fileID: 0}
+    anchor: 2
+    probability: 0.05
+    cellStride: 9
+    faceAwayFromWall: 0
+    randomRotationY: 1
+    fixedRotationY: 0
+    requireOpenWalkway: 1
+    managedTag: pack:backrooms_starter_props
+  - ruleName: Filing Cabinet (Against Wall)
+    propBlock: {fileID: 11400000, guid: a08963b90c1fd3548b3cb94596f82e32, type: 2}
+    multiBlock: {fileID: 0}
+    anchor: 0
+    probability: 0.28
+    cellStride: 4
+    faceAwayFromWall: 1
+    randomRotationY: 0
+    fixedRotationY: 0
+    requireOpenWalkway: 1
+    managedTag: pack:backrooms_starter_props
+  - ruleName: Water Cooler (Wall Corner)
+    propBlock: {fileID: 11400000, guid: a823e23f0977ea84ab93aefe7389072e, type: 2}
+    multiBlock: {fileID: 0}
+    anchor: 1
+    probability: 0.24
+    cellStride: 6
+    faceAwayFromWall: 1
+    randomRotationY: 0
+    fixedRotationY: 0
+    requireOpenWalkway: 1
+    managedTag: pack:backrooms_starter_props
+  - ruleName: Exit Sign (Ceiling Hang)
+    propBlock: {fileID: 11400000, guid: e38ab3a196a7b3b468131935a7f89072, type: 2}
+    multiBlock: {fileID: 0}
+    anchor: 3
+    probability: 0.1
+    cellStride: 8
+    faceAwayFromWall: 0
+    randomRotationY: 1
+    fixedRotationY: 0
+    requireOpenWalkway: 1
+    managedTag: pack:backrooms_starter_props
+  - ruleName: Office Corner Potted Plant
+    propBlock: {fileID: 11400000, guid: 3d5a572dd7b5dbc4d8bb0abd38434919, type: 2}
+    multiBlock: {fileID: 0}
+    anchor: 1
+    probability: 0.34
+    cellStride: 6
+    faceAwayFromWall: 1
+    randomRotationY: 0
+    fixedRotationY: 0
+    requireOpenWalkway: 1
+    managedTag: pack:backrooms_office_suite
+  entityRules: []
   temperatureOffset: 0.05
   humVolumeMultiplier: 0.95

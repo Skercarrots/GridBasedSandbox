@@ -1,0 +1,832 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: cd6778fe7248a4f4d9c81d8b46fa2b02, type: 3}
+  m_Name: Backrooms_ExitSign
+  m_EditorClassIdentifier: Assembly-CSharp::MicroVoxelModelAsset
+  resolution: 16
+  outputMode: 0
+  textureMode: 0
+  enableMicroAO: 1
+  palette:
+  - serializedVersion: 2
+    rgba: 0
+  - serializedVersion: 2
+    rgba: 4288984248
+  - serializedVersion: 2
+    rgba: 4282727994
+  - serializedVersion: 2
+    rgba: 4291221210
+  - serializedVersion: 2
+    rgba: 4287931560
+  - serializedVersion: 2
+    rgba: 4280429288
+  - serializedVersion: 2
+    rgba: 4293588223
+  paletteEmissive: 00000000000101
+  parts:
+  - partId: 1
+    partName: exit_sign
+    parentPartId: -1
+    pivot: {x: 8, y: 16, z: 8}
+    visible: 1
+    voxels: 00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000303030303030303030000000000000003030303030303030300000000000000030303030303030303000000000000000303030303030303030000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000003030303030303030300000000000000030303030303030303000000000000000303030303030303030000000000000003030303030303030300000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000030303030303030303000000000000000303030303030303030000000000000003030303030303030300000000000000030303030303030303000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000303030303030303030000000000000003030303030303030300010000000000030303030303030303000100000000000303030303030303030000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000003030303030303030300000000000000030303030303030303020100000000000303030303030303030201000000000003030303030303030300000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000030303030303030303000000000000000303030303030303030001000000000003030303030303030300010000000000030303030303030303000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000303030303030303030000000000000003030303030303030300010000000000030303030303030303000100000000000303030303030303030000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000003030303030303030300000000000000030303030303030303000100000000000303030303030303030001000000000003030303030303030300000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000030303030303030303000000000000000303030303030303030001000000000003030303030303030300010000000000030303030303030303000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000303030303030303030000000000000003030303030303030300010000000000030303030303030303000100000000000303030303030303030000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000003030303030303030300000000000000030303030303030303000100000000000303030303030303030001000000000003030303030303030300000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000030303030303030303000000000000000303030303030303030201000000000003030303030303030302010000000000030303030303030303000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000303030303030303030000000000000003030303030303030300010000000000030303030303030303000100000000000303030303030303030000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000003030303030303030300000000000000030303030303030303000000000000000303030303030303030000000000000003030303030303030300000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000030303030303030303000000000000000303030303030303030000000000000003030303030303030300000000000000030303030303030303000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000303030303030303030000000000000003030303030303030300000000000000030303030303030303000000000000000303030303030303030000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+    faceOverrides:
+    - voxelIndex: 101
+      faceDir: 1
+      colorIndex: 4
+    - voxelIndex: 117
+      faceDir: 1
+      colorIndex: 4
+    - voxelIndex: 133
+      faceDir: 1
+      colorIndex: 4
+    - voxelIndex: 149
+      faceDir: 1
+      colorIndex: 4
+    - voxelIndex: 357
+      faceDir: 1
+      colorIndex: 4
+    - voxelIndex: 373
+      faceDir: 1
+      colorIndex: 4
+    - voxelIndex: 389
+      faceDir: 1
+      colorIndex: 4
+    - voxelIndex: 405
+      faceDir: 1
+      colorIndex: 4
+    - voxelIndex: 613
+      faceDir: 1
+      colorIndex: 4
+    - voxelIndex: 629
+      faceDir: 1
+      colorIndex: 4
+    - voxelIndex: 645
+      faceDir: 1
+      colorIndex: 4
+    - voxelIndex: 661
+      faceDir: 1
+      colorIndex: 4
+    - voxelIndex: 869
+      faceDir: 1
+      colorIndex: 4
+    - voxelIndex: 885
+      faceDir: 1
+      colorIndex: 4
+    - voxelIndex: 901
+      faceDir: 1
+      colorIndex: 4
+    - voxelIndex: 917
+      faceDir: 1
+      colorIndex: 4
+    - voxelIndex: 1125
+      faceDir: 1
+      colorIndex: 4
+    - voxelIndex: 1141
+      faceDir: 1
+      colorIndex: 4
+    - voxelIndex: 1157
+      faceDir: 1
+      colorIndex: 4
+    - voxelIndex: 1173
+      faceDir: 1
+      colorIndex: 4
+    - voxelIndex: 1381
+      faceDir: 1
+      colorIndex: 4
+    - voxelIndex: 1397
+      faceDir: 1
+      colorIndex: 4
+    - voxelIndex: 1413
+      faceDir: 1
+      colorIndex: 4
+    - voxelIndex: 1429
+      faceDir: 1
+      colorIndex: 4
+    - voxelIndex: 1637
+      faceDir: 1
+      colorIndex: 4
+    - voxelIndex: 1653
+      faceDir: 1
+      colorIndex: 4
+    - voxelIndex: 1669
+      faceDir: 1
+      colorIndex: 4
+    - voxelIndex: 1685
+      faceDir: 1
+      colorIndex: 4
+    - voxelIndex: 1893
+      faceDir: 1
+      colorIndex: 4
+    - voxelIndex: 1909
+      faceDir: 1
+      colorIndex: 4
+    - voxelIndex: 1925
+      faceDir: 1
+      colorIndex: 4
+    - voxelIndex: 1941
+      faceDir: 1
+      colorIndex: 4
+    - voxelIndex: 2149
+      faceDir: 1
+      colorIndex: 4
+    - voxelIndex: 2165
+      faceDir: 1
+      colorIndex: 4
+    - voxelIndex: 2181
+      faceDir: 1
+      colorIndex: 4
+    - voxelIndex: 2197
+      faceDir: 1
+      colorIndex: 4
+    - voxelIndex: 2405
+      faceDir: 1
+      colorIndex: 4
+    - voxelIndex: 2421
+      faceDir: 1
+      colorIndex: 4
+    - voxelIndex: 2437
+      faceDir: 1
+      colorIndex: 4
+    - voxelIndex: 2453
+      faceDir: 1
+      colorIndex: 4
+    - voxelIndex: 2661
+      faceDir: 1
+      colorIndex: 4
+    - voxelIndex: 2677
+      faceDir: 1
+      colorIndex: 4
+    - voxelIndex: 2693
+      faceDir: 1
+      colorIndex: 4
+    - voxelIndex: 2709
+      faceDir: 1
+      colorIndex: 4
+    - voxelIndex: 2917
+      faceDir: 1
+      colorIndex: 4
+    - voxelIndex: 2933
+      faceDir: 1
+      colorIndex: 4
+    - voxelIndex: 2949
+      faceDir: 1
+      colorIndex: 4
+    - voxelIndex: 2965
+      faceDir: 1
+      colorIndex: 4
+    - voxelIndex: 3173
+      faceDir: 1
+      colorIndex: 4
+    - voxelIndex: 3189
+      faceDir: 1
+      colorIndex: 4
+    - voxelIndex: 3205
+      faceDir: 1
+      colorIndex: 4
+    - voxelIndex: 3221
+      faceDir: 1
+      colorIndex: 4
+    - voxelIndex: 3429
+      faceDir: 1
+      colorIndex: 4
+    - voxelIndex: 3445
+      faceDir: 1
+      colorIndex: 4
+    - voxelIndex: 3461
+      faceDir: 1
+      colorIndex: 4
+    - voxelIndex: 3477
+      faceDir: 1
+      colorIndex: 4
+    - voxelIndex: 3685
+      faceDir: 1
+      colorIndex: 4
+    - voxelIndex: 3701
+      faceDir: 1
+      colorIndex: 4
+    - voxelIndex: 3717
+      faceDir: 1
+      colorIndex: 4
+    - voxelIndex: 3733
+      faceDir: 1
+      colorIndex: 4
+    - voxelIndex: 3941
+      faceDir: 1
+      colorIndex: 4
+    - voxelIndex: 3957
+      faceDir: 1
+      colorIndex: 4
+    - voxelIndex: 3973
+      faceDir: 1
+      colorIndex: 4
+    - voxelIndex: 3989
+      faceDir: 1
+      colorIndex: 4
+    - voxelIndex: 406
+      faceDir: 2
+      colorIndex: 5
+    - voxelIndex: 407
+      faceDir: 2
+      colorIndex: 5
+    - voxelIndex: 408
+      faceDir: 2
+      colorIndex: 5
+    - voxelIndex: 409
+      faceDir: 2
+      colorIndex: 5
+    - voxelIndex: 410
+      faceDir: 2
+      colorIndex: 5
+    - voxelIndex: 411
+      faceDir: 2
+      colorIndex: 5
+    - voxelIndex: 412
+      faceDir: 2
+      colorIndex: 5
+    - voxelIndex: 662
+      faceDir: 2
+      colorIndex: 5
+    - voxelIndex: 663
+      faceDir: 2
+      colorIndex: 5
+    - voxelIndex: 664
+      faceDir: 2
+      colorIndex: 5
+    - voxelIndex: 665
+      faceDir: 2
+      colorIndex: 5
+    - voxelIndex: 666
+      faceDir: 2
+      colorIndex: 5
+    - voxelIndex: 668
+      faceDir: 2
+      colorIndex: 5
+    - voxelIndex: 918
+      faceDir: 2
+      colorIndex: 5
+    - voxelIndex: 924
+      faceDir: 2
+      colorIndex: 5
+    - voxelIndex: 1174
+      faceDir: 2
+      colorIndex: 5
+    - voxelIndex: 1175
+      faceDir: 2
+      colorIndex: 5
+    - voxelIndex: 1176
+      faceDir: 2
+      colorIndex: 5
+    - voxelIndex: 1177
+      faceDir: 2
+      colorIndex: 5
+    - voxelIndex: 1178
+      faceDir: 2
+      colorIndex: 5
+    - voxelIndex: 1180
+      faceDir: 2
+      colorIndex: 5
+    - voxelIndex: 1430
+      faceDir: 2
+      colorIndex: 5
+    - voxelIndex: 1431
+      faceDir: 2
+      colorIndex: 5
+    - voxelIndex: 1432
+      faceDir: 2
+      colorIndex: 5
+    - voxelIndex: 1433
+      faceDir: 2
+      colorIndex: 5
+    - voxelIndex: 1434
+      faceDir: 2
+      colorIndex: 5
+    - voxelIndex: 1435
+      faceDir: 2
+      colorIndex: 5
+    - voxelIndex: 1436
+      faceDir: 2
+      colorIndex: 5
+    - voxelIndex: 1686
+      faceDir: 2
+      colorIndex: 5
+    - voxelIndex: 1692
+      faceDir: 2
+      colorIndex: 5
+    - voxelIndex: 1942
+      faceDir: 2
+      colorIndex: 5
+    - voxelIndex: 1943
+      faceDir: 2
+      colorIndex: 5
+    - voxelIndex: 1944
+      faceDir: 2
+      colorIndex: 5
+    - voxelIndex: 1945
+      faceDir: 2
+      colorIndex: 5
+    - voxelIndex: 1946
+      faceDir: 2
+      colorIndex: 5
+    - voxelIndex: 1947
+      faceDir: 2
+      colorIndex: 5
+    - voxelIndex: 1948
+      faceDir: 2
+      colorIndex: 5
+    - voxelIndex: 2198
+      faceDir: 2
+      colorIndex: 5
+    - voxelIndex: 2201
+      faceDir: 2
+      colorIndex: 5
+    - voxelIndex: 2204
+      faceDir: 2
+      colorIndex: 5
+    - voxelIndex: 2454
+      faceDir: 2
+      colorIndex: 5
+    - voxelIndex: 2455
+      faceDir: 2
+      colorIndex: 5
+    - voxelIndex: 2456
+      faceDir: 2
+      colorIndex: 5
+    - voxelIndex: 2458
+      faceDir: 2
+      colorIndex: 5
+    - voxelIndex: 2459
+      faceDir: 2
+      colorIndex: 5
+    - voxelIndex: 2460
+      faceDir: 2
+      colorIndex: 5
+    - voxelIndex: 2710
+      faceDir: 2
+      colorIndex: 5
+    - voxelIndex: 2713
+      faceDir: 2
+      colorIndex: 5
+    - voxelIndex: 2716
+      faceDir: 2
+      colorIndex: 5
+    - voxelIndex: 2966
+      faceDir: 2
+      colorIndex: 5
+    - voxelIndex: 2967
+      faceDir: 2
+      colorIndex: 5
+    - voxelIndex: 2968
+      faceDir: 2
+      colorIndex: 5
+    - voxelIndex: 2969
+      faceDir: 2
+      colorIndex: 5
+    - voxelIndex: 2970
+      faceDir: 2
+      colorIndex: 5
+    - voxelIndex: 2971
+      faceDir: 2
+      colorIndex: 5
+    - voxelIndex: 2972
+      faceDir: 2
+      colorIndex: 5
+    - voxelIndex: 3222
+      faceDir: 2
+      colorIndex: 5
+    - voxelIndex: 3224
+      faceDir: 2
+      colorIndex: 5
+    - voxelIndex: 3226
+      faceDir: 2
+      colorIndex: 5
+    - voxelIndex: 3228
+      faceDir: 2
+      colorIndex: 5
+    - voxelIndex: 3478
+      faceDir: 2
+      colorIndex: 5
+    - voxelIndex: 3484
+      faceDir: 2
+      colorIndex: 5
+    - voxelIndex: 3734
+      faceDir: 2
+      colorIndex: 5
+    - voxelIndex: 3735
+      faceDir: 2
+      colorIndex: 5
+    - voxelIndex: 3736
+      faceDir: 2
+      colorIndex: 5
+    - voxelIndex: 3737
+      faceDir: 2
+      colorIndex: 5
+    - voxelIndex: 3738
+      faceDir: 2
+      colorIndex: 5
+    - voxelIndex: 3739
+      faceDir: 2
+      colorIndex: 5
+    - voxelIndex: 3740
+      faceDir: 2
+      colorIndex: 5
+    - voxelIndex: 358
+      faceDir: 3
+      colorIndex: 5
+    - voxelIndex: 359
+      faceDir: 3
+      colorIndex: 5
+    - voxelIndex: 360
+      faceDir: 3
+      colorIndex: 5
+    - voxelIndex: 361
+      faceDir: 3
+      colorIndex: 5
+    - voxelIndex: 362
+      faceDir: 3
+      colorIndex: 5
+    - voxelIndex: 363
+      faceDir: 3
+      colorIndex: 5
+    - voxelIndex: 364
+      faceDir: 3
+      colorIndex: 5
+    - voxelIndex: 614
+      faceDir: 3
+      colorIndex: 5
+    - voxelIndex: 620
+      faceDir: 3
+      colorIndex: 5
+    - voxelIndex: 870
+      faceDir: 3
+      colorIndex: 5
+    - voxelIndex: 872
+      faceDir: 3
+      colorIndex: 5
+    - voxelIndex: 874
+      faceDir: 3
+      colorIndex: 5
+    - voxelIndex: 876
+      faceDir: 3
+      colorIndex: 5
+    - voxelIndex: 1126
+      faceDir: 3
+      colorIndex: 5
+    - voxelIndex: 1127
+      faceDir: 3
+      colorIndex: 5
+    - voxelIndex: 1128
+      faceDir: 3
+      colorIndex: 5
+    - voxelIndex: 1129
+      faceDir: 3
+      colorIndex: 5
+    - voxelIndex: 1130
+      faceDir: 3
+      colorIndex: 5
+    - voxelIndex: 1131
+      faceDir: 3
+      colorIndex: 5
+    - voxelIndex: 1132
+      faceDir: 3
+      colorIndex: 5
+    - voxelIndex: 1382
+      faceDir: 3
+      colorIndex: 5
+    - voxelIndex: 1385
+      faceDir: 3
+      colorIndex: 5
+    - voxelIndex: 1388
+      faceDir: 3
+      colorIndex: 5
+    - voxelIndex: 1638
+      faceDir: 3
+      colorIndex: 5
+    - voxelIndex: 1639
+      faceDir: 3
+      colorIndex: 5
+    - voxelIndex: 1640
+      faceDir: 3
+      colorIndex: 5
+    - voxelIndex: 1642
+      faceDir: 3
+      colorIndex: 5
+    - voxelIndex: 1643
+      faceDir: 3
+      colorIndex: 5
+    - voxelIndex: 1644
+      faceDir: 3
+      colorIndex: 5
+    - voxelIndex: 1894
+      faceDir: 3
+      colorIndex: 5
+    - voxelIndex: 1897
+      faceDir: 3
+      colorIndex: 5
+    - voxelIndex: 1900
+      faceDir: 3
+      colorIndex: 5
+    - voxelIndex: 2150
+      faceDir: 3
+      colorIndex: 5
+    - voxelIndex: 2151
+      faceDir: 3
+      colorIndex: 5
+    - voxelIndex: 2152
+      faceDir: 3
+      colorIndex: 5
+    - voxelIndex: 2153
+      faceDir: 3
+      colorIndex: 5
+    - voxelIndex: 2154
+      faceDir: 3
+      colorIndex: 5
+    - voxelIndex: 2155
+      faceDir: 3
+      colorIndex: 5
+    - voxelIndex: 2156
+      faceDir: 3
+      colorIndex: 5
+    - voxelIndex: 2406
+      faceDir: 3
+      colorIndex: 5
+    - voxelIndex: 2412
+      faceDir: 3
+      colorIndex: 5
+    - voxelIndex: 2662
+      faceDir: 3
+      colorIndex: 5
+    - voxelIndex: 2663
+      faceDir: 3
+      colorIndex: 5
+    - voxelIndex: 2664
+      faceDir: 3
+      colorIndex: 5
+    - voxelIndex: 2665
+      faceDir: 3
+      colorIndex: 5
+    - voxelIndex: 2666
+      faceDir: 3
+      colorIndex: 5
+    - voxelIndex: 2667
+      faceDir: 3
+      colorIndex: 5
+    - voxelIndex: 2668
+      faceDir: 3
+      colorIndex: 5
+    - voxelIndex: 2918
+      faceDir: 3
+      colorIndex: 5
+    - voxelIndex: 2919
+      faceDir: 3
+      colorIndex: 5
+    - voxelIndex: 2920
+      faceDir: 3
+      colorIndex: 5
+    - voxelIndex: 2921
+      faceDir: 3
+      colorIndex: 5
+    - voxelIndex: 2922
+      faceDir: 3
+      colorIndex: 5
+    - voxelIndex: 2924
+      faceDir: 3
+      colorIndex: 5
+    - voxelIndex: 3174
+      faceDir: 3
+      colorIndex: 5
+    - voxelIndex: 3180
+      faceDir: 3
+      colorIndex: 5
+    - voxelIndex: 3430
+      faceDir: 3
+      colorIndex: 5
+    - voxelIndex: 3431
+      faceDir: 3
+      colorIndex: 5
+    - voxelIndex: 3432
+      faceDir: 3
+      colorIndex: 5
+    - voxelIndex: 3433
+      faceDir: 3
+      colorIndex: 5
+    - voxelIndex: 3434
+      faceDir: 3
+      colorIndex: 5
+    - voxelIndex: 3436
+      faceDir: 3
+      colorIndex: 5
+    - voxelIndex: 3686
+      faceDir: 3
+      colorIndex: 5
+    - voxelIndex: 3687
+      faceDir: 3
+      colorIndex: 5
+    - voxelIndex: 3688
+      faceDir: 3
+      colorIndex: 5
+    - voxelIndex: 3689
+      faceDir: 3
+      colorIndex: 5
+    - voxelIndex: 3690
+      faceDir: 3
+      colorIndex: 5
+    - voxelIndex: 3691
+      faceDir: 3
+      colorIndex: 5
+    - voxelIndex: 3692
+      faceDir: 3
+      colorIndex: 5
+    - voxelIndex: 3479
+      faceDir: 2
+      colorIndex: 6
+    - voxelIndex: 3480
+      faceDir: 2
+      colorIndex: 6
+    - voxelIndex: 3481
+      faceDir: 2
+      colorIndex: 6
+    - voxelIndex: 3482
+      faceDir: 2
+      colorIndex: 6
+    - voxelIndex: 3483
+      faceDir: 2
+      colorIndex: 6
+    - voxelIndex: 3227
+      faceDir: 2
+      colorIndex: 6
+    - voxelIndex: 3225
+      faceDir: 2
+      colorIndex: 6
+    - voxelIndex: 3223
+      faceDir: 2
+      colorIndex: 6
+    - voxelIndex: 2714
+      faceDir: 2
+      colorIndex: 6
+    - voxelIndex: 2715
+      faceDir: 2
+      colorIndex: 6
+    - voxelIndex: 2202
+      faceDir: 2
+      colorIndex: 6
+    - voxelIndex: 2203
+      faceDir: 2
+      colorIndex: 6
+    - voxelIndex: 2457
+      faceDir: 2
+      colorIndex: 6
+    - voxelIndex: 2711
+      faceDir: 2
+      colorIndex: 6
+    - voxelIndex: 2712
+      faceDir: 2
+      colorIndex: 6
+    - voxelIndex: 2199
+      faceDir: 2
+      colorIndex: 6
+    - voxelIndex: 2200
+      faceDir: 2
+      colorIndex: 6
+    - voxelIndex: 1687
+      faceDir: 2
+      colorIndex: 6
+    - voxelIndex: 1688
+      faceDir: 2
+      colorIndex: 6
+    - voxelIndex: 1689
+      faceDir: 2
+      colorIndex: 6
+    - voxelIndex: 1690
+      faceDir: 2
+      colorIndex: 6
+    - voxelIndex: 1691
+      faceDir: 2
+      colorIndex: 6
+    - voxelIndex: 667
+      faceDir: 2
+      colorIndex: 6
+    - voxelIndex: 923
+      faceDir: 2
+      colorIndex: 6
+    - voxelIndex: 1179
+      faceDir: 2
+      colorIndex: 6
+    - voxelIndex: 919
+      faceDir: 2
+      colorIndex: 6
+    - voxelIndex: 920
+      faceDir: 2
+      colorIndex: 6
+    - voxelIndex: 921
+      faceDir: 2
+      colorIndex: 6
+    - voxelIndex: 922
+      faceDir: 2
+      colorIndex: 6
+    - voxelIndex: 615
+      faceDir: 3
+      colorIndex: 6
+    - voxelIndex: 616
+      faceDir: 3
+      colorIndex: 6
+    - voxelIndex: 617
+      faceDir: 3
+      colorIndex: 6
+    - voxelIndex: 618
+      faceDir: 3
+      colorIndex: 6
+    - voxelIndex: 619
+      faceDir: 3
+      colorIndex: 6
+    - voxelIndex: 875
+      faceDir: 3
+      colorIndex: 6
+    - voxelIndex: 873
+      faceDir: 3
+      colorIndex: 6
+    - voxelIndex: 871
+      faceDir: 3
+      colorIndex: 6
+    - voxelIndex: 1386
+      faceDir: 3
+      colorIndex: 6
+    - voxelIndex: 1387
+      faceDir: 3
+      colorIndex: 6
+    - voxelIndex: 1898
+      faceDir: 3
+      colorIndex: 6
+    - voxelIndex: 1899
+      faceDir: 3
+      colorIndex: 6
+    - voxelIndex: 1641
+      faceDir: 3
+      colorIndex: 6
+    - voxelIndex: 1383
+      faceDir: 3
+      colorIndex: 6
+    - voxelIndex: 1384
+      faceDir: 3
+      colorIndex: 6
+    - voxelIndex: 1895
+      faceDir: 3
+      colorIndex: 6
+    - voxelIndex: 1896
+      faceDir: 3
+      colorIndex: 6
+    - voxelIndex: 2407
+      faceDir: 3
+      colorIndex: 6
+    - voxelIndex: 2408
+      faceDir: 3
+      colorIndex: 6
+    - voxelIndex: 2409
+      faceDir: 3
+      colorIndex: 6
+    - voxelIndex: 2410
+      faceDir: 3
+      colorIndex: 6
+    - voxelIndex: 2411
+      faceDir: 3
+      colorIndex: 6
+    - voxelIndex: 2923
+      faceDir: 3
+      colorIndex: 6
+    - voxelIndex: 3179
+      faceDir: 3
+      colorIndex: 6
+    - voxelIndex: 3435
+      faceDir: 3
+      colorIndex: 6
+    - voxelIndex: 3175
+      faceDir: 3
+      colorIndex: 6
+    - voxelIndex: 3176
+      faceDir: 3
+      colorIndex: 6
+    - voxelIndex: 3177
+      faceDir: 3
+      colorIndex: 6
+    - voxelIndex: 3178
+      faceDir: 3
+      colorIndex: 6
+  nextPartId: 2
+  linkedBlockType: {fileID: 11400000, guid: e38ab3a196a7b3b468131935a7f89072, type: 2}
+  linkedItemData: {fileID: 11400000, guid: 873506c8354d0cf4f97f7d2a5f82f2f1, type: 2}
+  linkedPrefab: {fileID: 0}
+  linkedCompiledMesh: {fileID: 4300000, guid: a44ec2f9ee9d975429488b8020336dc5, type: 2}
+  linkedTexture: {fileID: 0}
+  linkedMaterial: {fileID: 0}
+  attachScriptableRig: 0
+  scriptableDeviceType: device
+  scriptableVariableName: device

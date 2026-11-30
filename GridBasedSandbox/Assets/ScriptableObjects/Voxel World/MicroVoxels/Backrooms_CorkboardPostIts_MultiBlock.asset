@@ -1,0 +1,27 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: f5fe6d70c05e1de4fb4853a42b6bddbf, type: 3}
+  m_Name: Backrooms_CorkboardPostIts_MultiBlock
+  m_EditorClassIdentifier: Assembly-CSharp::MicroVoxelMultiBlockTemplate
+  assemblyName: Backrooms Corkboard (Post-Its)
+  gridSize: {x: 2, y: 1, z: 1}
+  anchorOffset: {x: 0, y: 0, z: 0}
+  supports4WayRotation: 1
+  cells:
+  - localOffset: {x: 0, y: 0, z: 0}
+    blockType: {fileID: 11400000, guid: f7c15c989d4da4145bb7d19115da7cdb, type: 2}
+    blockId: 80
+  - localOffset: {x: 1, y: 0, z: 0}
+    blockType: {fileID: 11400000, guid: 6faff8fe513b3a74badf90997dffb3f0, type: 2}
+    blockId: 81
+  linkedStructureTemplate: {fileID: 11400000, guid: 03218bab2d872e149bcac0a4c42af3e5, type: 2}
+  linkedItemData: {fileID: 11400000, guid: dc99c00aab13d12419568901a3235289, type: 2}

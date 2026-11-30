@@ -1,0 +1,206 @@
+{
+  "schemaVersion": 1,
+  "packId": "backrooms_starter_props",
+  "notes": "Backrooms Office & Hallway Starter Props Pack — 5 cohesive 1x1x1 custom micro-voxel blocks wired into Backrooms zone scatter.",
+  "recipes": [
+    "Backrooms_OfficeChair.mvrecipe.json",
+    "Backrooms_FilingCabinet.mvrecipe.json",
+    "Backrooms_WaterCooler.mvrecipe.json",
+    "Backrooms_ExitSign.mvrecipe.json",
+    "Backrooms_CardboardBox.mvrecipe.json"
+  ],
+  "worldGen": {
+    "backroomsZoneProps": [
+      {
+        "zoneAsset": "Assets/ScriptableObjects/Voxel World/Backrooms/Zones/Zone_OfficeCubicles.asset",
+        "rules": [
+          {
+            "ruleName": "Office Chair (Stray Aisle)",
+            "block": "Backrooms_OfficeChair",
+            "anchor": "OpenFloor",
+            "probability": 0.05,
+            "cellStride": 9,
+            "faceAwayFromWall": false,
+            "randomRotationY": true,
+            "requireOpenWalkway": true
+          },
+          {
+            "ruleName": "Filing Cabinet (Against Wall)",
+            "block": "Backrooms_FilingCabinet",
+            "anchor": "AgainstWall",
+            "probability": 0.28,
+            "cellStride": 4,
+            "faceAwayFromWall": true,
+            "randomRotationY": false,
+            "requireOpenWalkway": true
+          },
+          {
+            "ruleName": "Water Cooler (Wall Corner)",
+            "block": "Backrooms_WaterCooler",
+            "anchor": "WallCorner",
+            "probability": 0.24,
+            "cellStride": 6,
+            "faceAwayFromWall": true,
+            "randomRotationY": false,
+            "requireOpenWalkway": true
+          },
+          {
+            "ruleName": "Exit Sign (Ceiling Hang)",
+            "block": "Backrooms_ExitSign",
+            "anchor": "CeilingHang",
+            "probability": 0.10,
+            "cellStride": 8,
+            "faceAwayFromWall": false,
+            "randomRotationY": true,
+            "requireOpenWalkway": true
+          }
+        ]
+      },
+      {
+        "zoneAsset": "Assets/ScriptableObjects/Voxel World/Backrooms/Zones/Zone_StandardLobby.asset",
+        "rules": [
+          {
+            "ruleName": "Lobby Office Chair",
+            "block": "Backrooms_OfficeChair",
+            "anchor": "OpenFloor",
+            "probability": 0.10,
+            "cellStride": 7,
+            "faceAwayFromWall": false,
+            "randomRotationY": true,
+            "requireOpenWalkway": true
+          },
+          {
+            "ruleName": "Lobby Water Cooler",
+            "block": "Backrooms_WaterCooler",
+            "anchor": "WallCorner",
+            "probability": 0.16,
+            "cellStride": 8,
+            "faceAwayFromWall": true,
+            "randomRotationY": false,
+            "requireOpenWalkway": true
+          },
+          {
+            "ruleName": "Lobby Exit Sign",
+            "block": "Backrooms_ExitSign",
+            "anchor": "CeilingHang",
+            "probability": 0.14,
+            "cellStride": 7,
+            "faceAwayFromWall": false,
+            "randomRotationY": true,
+            "requireOpenWalkway": true
+          }
+        ]
+      },
+      {
+        "zoneAsset": "Assets/ScriptableObjects/Voxel World/Backrooms/Zones/Zone_EndlessCorridors.asset",
+        "rules": [
+          {
+            "ruleName": "Corridor Exit Sign",
+            "block": "Backrooms_ExitSign",
+            "anchor": "CeilingHang",
+            "probability": 0.16,
+            "cellStride": 7,
+            "faceAwayFromWall": false,
+            "randomRotationY": true,
+            "requireOpenWalkway": true
+          }
+        ]
+      },
+      {
+        "zoneAsset": "Assets/ScriptableObjects/Voxel World/Backrooms/Zones/Zone_ClaustrophobicMaze.asset",
+        "rules": [
+          {
+            "ruleName": "Maze Exit Sign",
+            "block": "Backrooms_ExitSign",
+            "anchor": "CeilingHang",
+            "probability": 0.15,
+            "cellStride": 7,
+            "faceAwayFromWall": false,
+            "randomRotationY": true,
+            "requireOpenWalkway": true
+          },
+          {
+            "ruleName": "Maze Filing Cabinet",
+            "block": "Backrooms_FilingCabinet",
+            "anchor": "AgainstWall",
+            "probability": 0.12,
+            "cellStride": 7,
+            "faceAwayFromWall": true,
+            "randomRotationY": false,
+            "requireOpenWalkway": true
+          }
+        ]
+      },
+      {
+        "zoneAsset": "Assets/ScriptableObjects/Voxel World/Backrooms/Zones/Zone_ServiceTunnels.asset",
+        "rules": [
+          {
+            "ruleName": "Service Cardboard Box (Corner)",
+            "block": "Backrooms_CardboardBox",
+            "anchor": "WallCorner",
+            "probability": 0.30,
+            "cellStride": 5,
+            "faceAwayFromWall": true,
+            "randomRotationY": false,
+            "requireOpenWalkway": true
+          },
+          {
+            "ruleName": "Service Cardboard Box (Wall)",
+            "block": "Backrooms_CardboardBox",
+            "anchor": "AgainstWall",
+            "probability": 0.18,
+            "cellStride": 6,
+            "faceAwayFromWall": true,
+            "randomRotationY": false,
+            "requireOpenWalkway": true
+          },
+          {
+            "ruleName": "Service Exit Sign",
+            "block": "Backrooms_ExitSign",
+            "anchor": "CeilingHang",
+            "probability": 0.12,
+            "cellStride": 8,
+            "faceAwayFromWall": false,
+            "randomRotationY": true,
+            "requireOpenWalkway": true
+          }
+        ]
+      },
+      {
+        "zoneAsset": "Assets/ScriptableObjects/Voxel World/Backrooms/Zones/Zone_DecayedWing.asset",
+        "rules": [
+          {
+            "ruleName": "Decayed Cardboard Box (Corner)",
+            "block": "Backrooms_CardboardBox",
+            "anchor": "WallCorner",
+            "probability": 0.28,
+            "cellStride": 5,
+            "faceAwayFromWall": true,
+            "randomRotationY": false,
+            "requireOpenWalkway": true
+          },
+          {
+            "ruleName": "Decayed Cardboard Box (Wall)",
+            "block": "Backrooms_CardboardBox",
+            "anchor": "AgainstWall",
+            "probability": 0.16,
+            "cellStride": 6,
+            "faceAwayFromWall": true,
+            "randomRotationY": false,
+            "requireOpenWalkway": true
+          },
+          {
+            "ruleName": "Decayed Exit Sign",
+            "block": "Backrooms_ExitSign",
+            "anchor": "CeilingHang",
+            "probability": 0.12,
+            "cellStride": 8,
+            "faceAwayFromWall": false,
+            "randomRotationY": true,
+            "requireOpenWalkway": true
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -1,0 +1,81 @@
+{
+  "schemaVersion": 1,
+  "assetName": "Backrooms_OfficeDesk",
+  "displayName": "Backrooms Office Desk",
+  "resolution": 16,
+  "gridSize": [2, 1, 1],
+  "anchorCell": [0, 0, 0],
+  "outputMode": "StaticVoxelBlock",
+  "textureMode": "VertexColors",
+  "enableMicroAO": true,
+  "overwritePolicy": "ifUnmodified",
+  "notes": "2-meter corporate laminate & grey-steel frame office desk facing +Z with flush y=15 tabletop so tabletop clutter blocks sit pixel-flush on top, modesty panel, 3-drawer side pedestal, center pencil drawer, and twin recessed cable grommets.",
+  "block": {
+    "supports4WayRotation": true,
+    "isUnbreakable": false,
+    "isEmissive": false,
+    "lightEmission": 0,
+    "devMenu": {
+      "register": true,
+      "category": "Backrooms Props",
+      "defaultAmount": 64
+    }
+  },
+  "palette": {
+    "steel_dark":    "#30343B",
+    "steel_mid":     "#474C55",
+    "pedestal_body": "#9A937E",
+    "pedestal_dark": "#807966",
+    "drawer_face":   "#ACA58F",
+    "drawer_seam":   "#3F3C34",
+    "handle":        "#24272D",
+    "wood_top":      "#C2A67C",
+    "wood_grain":    "#AE9268",
+    "wood_edge":     "#6A573F",
+    "modesty":       "#8A7E66",
+    "grommet":       "#26292F"
+  },
+  "parts": [
+    {
+      "name": "desk",
+      "ops": [
+        { "op": "box", "min": [1, 0, 2],  "max": [2, 1, 13],  "color": "steel_dark", "mirror": ["x"] },
+        { "op": "box", "min": [1, 2, 2],  "max": [2, 13, 3],  "color": "steel_mid",  "mirror": ["x"] },
+        { "op": "box", "min": [1, 2, 12], "max": [2, 13, 13], "color": "steel_mid",  "mirror": ["x"] },
+        { "op": "box", "min": [1, 12, 2], "max": [2, 13, 13], "color": "steel_dark", "mirror": ["x"] },
+
+        { "op": "box", "min": [3, 4, 2],  "max": [28, 13, 3], "color": "modesty" },
+        { "op": "dither", "min": [3, 4, 2], "max": [28, 13, 3], "target": "modesty", "alt": "pedestal_dark", "chance": 0.14, "seed": 621 },
+
+        { "op": "box", "min": [3, 12, 4], "max": [20, 13, 13], "color": "steel_dark" },
+        { "op": "box", "min": [6, 12, 13],"max": [17, 13, 13], "color": "drawer_face" },
+        { "op": "paintFace", "min": [10, 12, 13], "max": [13, 12, 13], "face": "+Z", "color": "handle" },
+
+        { "op": "box", "min": [21, 1, 2], "max": [28, 13, 13], "color": "pedestal_body" },
+        { "op": "dither", "min": [21, 1, 2], "max": [28, 13, 13], "target": "pedestal_body", "alt": "pedestal_dark", "chance": 0.12, "seed": 622 },
+        { "op": "box", "min": [21, 0, 2], "max": [28, 0, 13], "color": "steel_dark" },
+
+        {
+          "op": "repeat",
+          "count": 3,
+          "stride": [0, 4, 0],
+          "ops": [
+            { "op": "paintFace", "min": [22, 2, 13], "max": [27, 4, 13], "face": "+Z", "color": "drawer_face" },
+            { "op": "paintFace", "min": [22, 1, 13], "max": [27, 1, 13], "face": "+Z", "color": "drawer_seam" },
+            { "op": "paintFace", "min": [23, 3, 13], "max": [26, 3, 13], "face": "+Z", "color": "handle" }
+          ]
+        },
+
+        { "op": "box", "min": [0, 14, 1], "max": [31, 15, 14], "color": "wood_top" },
+        { "op": "dither", "min": [0, 14, 1], "max": [31, 15, 14], "target": "wood_top", "alt": "wood_grain", "chance": 0.20, "seed": 623 },
+
+        { "op": "paintFace", "min": [0, 14, 14], "max": [31, 15, 14], "face": "+Z", "color": "wood_edge" },
+        { "op": "paintFace", "min": [0, 14, 1],  "max": [31, 15, 1],  "face": "-Z", "color": "wood_edge" },
+        { "op": "paintFace", "min": [0, 14, 1],  "max": [0, 15, 14],  "face": "-X", "color": "wood_edge" },
+        { "op": "paintFace", "min": [31, 14, 1], "max": [31, 15, 14], "face": "+X", "color": "wood_edge" },
+
+        { "op": "paintFace", "min": [4, 15, 3],  "max": [5, 15, 4],  "face": "+Y", "color": "grommet", "mirror": ["x"] }
+      ]
+    }
+  ]
+}

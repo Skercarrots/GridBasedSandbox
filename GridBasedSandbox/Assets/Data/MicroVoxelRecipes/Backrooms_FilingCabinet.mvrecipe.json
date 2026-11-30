@@ -1,0 +1,58 @@
+{
+  "schemaVersion": 1,
+  "assetName": "Backrooms_FilingCabinet",
+  "displayName": "Backrooms Filing Cabinet",
+  "resolution": 16,
+  "outputMode": "StaticVoxelBlock",
+  "textureMode": "VertexColors",
+  "enableMicroAO": true,
+  "overwritePolicy": "ifUnmodified",
+  "notes": "Tall 4-drawer putty/dark-beige steel filing cabinet facing +Z with recessed drawer bays, dark handles, and cream index label plates.",
+  "block": {
+    "supports4WayRotation": true,
+    "isUnbreakable": false,
+    "isEmissive": false,
+    "lightEmission": 0,
+    "devMenu": {
+      "register": true,
+      "category": "Backrooms Props",
+      "defaultAmount": 64
+    }
+  },
+  "palette": {
+    "body":        "#8C8570",
+    "body_dark":   "#6E6856",
+    "drawer_face": "#9E9782",
+    "drawer_seam": "#3F3C33",
+    "handle":      "#2B2E35",
+    "label":       "#DBD4BE",
+    "plinth":      "#26282D",
+    "lock_metal":  "#B5B8BE"
+  },
+  "parts": [
+    {
+      "name": "cabinet",
+      "pivot": "bottomCenter",
+      "ops": [
+        { "op": "box", "min": [2, 0, 1], "max": [13, 0, 13], "color": "plinth" },
+        { "op": "box", "min": [2, 1, 1], "max": [13, 15, 13], "color": "body" },
+        { "op": "dither", "min": [2, 1, 1], "max": [13, 15, 13], "target": "body", "alt": "body_dark", "chance": 0.12, "seed": 202 },
+
+        {
+          "op": "repeat",
+          "count": 4,
+          "stride": [0, 3, 0],
+          "ops": [
+            { "op": "box",       "min": [3, 2, 14], "max": [12, 3, 14], "color": "drawer_face" },
+            { "op": "paintFace", "min": [3, 4, 13], "max": [12, 4, 13], "face": "+Z", "color": "drawer_seam" },
+            { "op": "paintFace", "min": [5, 2, 14], "max": [10, 2, 14], "face": "+Z", "color": "handle" },
+            { "op": "paintFace", "min": [7, 3, 14], "max": [8, 3, 14],  "face": "+Z", "color": "label" }
+          ]
+        },
+
+        { "op": "paintFace", "min": [3, 1, 13], "max": [12, 1, 13], "face": "+Z", "color": "drawer_seam" },
+        { "op": "paintFace", "min": [11, 14, 13], "max": [11, 14, 13], "face": "+Z", "color": "lock_metal" }
+      ]
+    }
+  ]
+}

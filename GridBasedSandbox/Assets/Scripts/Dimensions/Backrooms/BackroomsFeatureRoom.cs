@@ -54,6 +54,19 @@ public class LandmarkBrush
 
     [Tooltip("Block to paint. Leave EMPTY to paint air (carve).")]
     public VoxelBlockType block;
+
+    [Tooltip("Optional multi-cell micro-voxel assembly (e.g. 2x1x1 desk). When assigned, overrides 'block' and stamps all rotated cells.")]
+    public MicroVoxelMultiBlockTemplate multiBlock;
+
+    [Tooltip("4-way cardinal Y-rotation (0=+Z, 1=+X, 2=-Z, 3=-X) for directional custom micro-voxel blocks.")]
+    [Range(0, 3)]
+    public byte rotationY = 0;
+
+    [Tooltip("When true, this brush places a decorative prop (furniture/fixture) rather than a structural wall — excluded from minimap/BFS wall classification.")]
+    public bool isDecorativeProp = false;
+
+    [HideInInspector]
+    public string managedTag;
 }
 
 [CreateAssetMenu(fileName = "Room_Landmark", menuName = "VoxelWorld/Backrooms/Feature Room (Landmark)")]
@@ -94,16 +107,25 @@ public class BackroomsFeatureRoom : ScriptableObject
     [Header("Brushes (applied in order)")]
     public LandmarkBrush[] brushes = new LandmarkBrush[0];
 
-    // Block IDs baked on the main thread (Generate() runs on worker threads)
+    // Block IDs, rotations & optional multi-block assemblies baked on the main thread (Generate() runs on worker threads)
     [NonSerialized] private byte[] _blockIds;
+    [NonSerialized] private byte[] _rotations;
+    [NonSerialized] private BakedMultiBlockCell[][] _multiBlockCells;
 
-    /// <summary>Bakes brush block IDs. Main thread only; called by the generator's Prepare().</summary>
+    /// <summary>Bakes brush block IDs, rotations, and multi-block cells. Main thread only; called by the generator's Prepare().</summary>
     public void Bake()
     {
         int count = brushes != null ? brushes.Length : 0;
-        _blockIds = new byte[count];
+        _blockIds        = new byte[count];
+        _rotations       = new byte[count];
+        _multiBlockCells = new BakedMultiBlockCell[count][];
         for (int i = 0; i < count; i++)
-            _blockIds[i] = brushes[i] != null && brushes[i].block != null ? brushes[i].block.blockId : (byte)0;
+        {
+            var br = brushes[i];
+            _blockIds[i]        = br != null && br.block != null ? br.block.blockId : (byte)0;
+            _rotations[i]       = br != null ? (byte)(br.rotationY & 3) : (byte)0;
+            _multiBlockCells[i] = br != null && br.multiBlock != null ? br.multiBlock.BakeCells() : null;
+        }
     }
 
     /// <summary>
@@ -123,7 +145,10 @@ public class BackroomsFeatureRoom : ScriptableObject
         byte defaultBedrockId = 6)
     {
         if (brushes == null || brushes.Length == 0) return;
-        if (_blockIds == null || _blockIds.Length != brushes.Length) Bake();
+        if (_blockIds == null || _blockIds.Length != brushes.Length ||
+            _rotations == null || _rotations.Length != brushes.Length ||
+            _multiBlockCells == null || _multiBlockCells.Length != brushes.Length)
+            Bake();
 
         int firstAirY = carpetLocalY + 1;
         int baseCeilingY = carpetLocalY + 1 + freeHeight;
@@ -190,6 +215,7 @@ public class BackroomsFeatureRoom : ScriptableObject
             int sizeX = Mathf.Max(1, brush.size.x);
             int sizeZ = Mathf.Max(1, brush.size.z);
 
+            BakedMultiBlockCell[] mbCells = _multiBlockCells[b];
             for (int rx = 0; rx < repeatX; rx++)
             {
                 for (int rz = 0; rz < repeatZ; rz++)
@@ -197,7 +223,23 @@ public class BackroomsFeatureRoom : ScriptableObject
                     int bx0 = roomOriginX + brush.offset.x + rx * brush.spacing.x;
                     int bz0 = roomOriginZ + brush.offset.z + rz * brush.spacing.y;
 
-                    FillBox(chunk, bx0, bx0 + sizeX, bz0, bz0 + sizeZ, yMin, yMax, _blockIds[b]);
+                    if (mbCells != null && mbCells.Length > 0)
+                    {
+                        byte rotY = _rotations[b];
+                        for (int ci = 0; ci < mbCells.Length; ci++)
+                        {
+                            var cell = mbCells[ci];
+                            Vector3Int ro = MicroVoxelMultiBlockTemplate.RotateCellOffsetY(cell.Offset, rotY);
+                            int cx = bx0 + ro.x;
+                            int cy = yMin + ro.y;
+                            int cz = bz0 + ro.z;
+                            FillBox(chunk, cx, cx + 1, cz, cz + 1, cy, cy, cell.BlockId, rotY);
+                        }
+                    }
+                    else
+                    {
+                        FillBox(chunk, bx0, bx0 + sizeX, bz0, bz0 + sizeZ, yMin, yMax, _blockIds[b], _rotations[b]);
+                    }
                 }
             }
         }
@@ -282,7 +324,7 @@ public class BackroomsFeatureRoom : ScriptableObject
                 for (int i = 0; i < brushes.Length; i++)
                 {
                     var b = brushes[i];
-                    if (b == null || (b.layer != LandmarkLayer.FullFreeHeight && b.layer != LandmarkLayer.FreeVolume))
+                    if (b == null || b.isDecorativeProp || (b.layer != LandmarkLayer.FullFreeHeight && b.layer != LandmarkLayer.FreeVolume))
                         continue;
 
                     int repX = Mathf.Max(1, b.repeat.x);
@@ -338,7 +380,7 @@ public class BackroomsFeatureRoom : ScriptableObject
     }
 
     /// <summary>Fills the part of [x0,x1) × [z0,z1) × [yMin,yMax] that falls inside this chunk.</summary>
-    private static void FillBox(VoxelChunkData chunk, int x0, int x1, int z0, int z1, int yMin, int yMax, byte id)
+    private static void FillBox(VoxelChunkData chunk, int x0, int x1, int z0, int z1, int yMin, int yMax, byte id, byte rotationY = 0)
     {
         int chunkMinX = chunk.WorldOriginX;
         int chunkMinZ = chunk.WorldOriginZ;
@@ -357,7 +399,7 @@ public class BackroomsFeatureRoom : ScriptableObject
             for (int wz = startZ; wz < endZ; wz++)
             {
                 for (int y = y0; y <= y1; y++)
-                    chunk.SetBlock(wx - chunkMinX, y, wz - chunkMinZ, id);
+                    chunk.SetBlock(wx - chunkMinX, y, wz - chunkMinZ, id, rotationY);
             }
         }
     }

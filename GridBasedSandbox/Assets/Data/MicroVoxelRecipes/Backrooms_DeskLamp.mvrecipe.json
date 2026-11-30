@@ -1,0 +1,65 @@
+{
+  "schemaVersion": 1,
+  "assetName": "Backrooms_DeskLamp",
+  "displayName": "Backrooms Desk Lamp",
+  "resolution": 16,
+  "outputMode": "StaticVoxelBlock",
+  "textureMode": "VertexColors",
+  "enableMicroAO": true,
+  "overwritePolicy": "ifUnmodified",
+  "notes": "Articulated vintage architect/banker swing-arm desk lamp facing +Z with heavy enamel metal base, sturdy stepped spring-arm linkage, brass pivot knuckles, tilted enamel hood shade, and clearly visible selectively emissive warm-white bulb.",
+  "block": {
+    "supports4WayRotation": true,
+    "isUnbreakable": false,
+    "isEmissive": true,
+    "lightEmission": 7,
+    "lightColor": "#FFF2CC",
+    "devMenu": {
+      "register": true,
+      "category": "Backrooms Props",
+      "defaultAmount": 64
+    }
+  },
+  "palette": {
+    "enamel_base":  "#39443F",
+    "enamel_dark":  "#27302C",
+    "enamel_hi":    "#4F5E57",
+    "steel_arm":    "#4E545D",
+    "brass":        "#B8954A",
+    "bulb_warm":    { "color": "#FFF4D2", "emissive": true },
+    "shade_glow":   { "color": "#F5DFA0", "emissive": true }
+  },
+  "parts": [
+    {
+      "name": "desk_lamp",
+      "pivot": "bottomCenter",
+      "ops": [
+        { "op": "cylinder", "axis": "y", "center": [8, 5.5], "radius": 2.7, "min": 0, "max": 0, "color": "enamel_dark" },
+        { "op": "cylinder", "axis": "y", "center": [8, 5.5], "radius": 2.3, "min": 1, "max": 1, "color": "enamel_base" },
+        { "op": "voxels", "coords": [[7, 2, 6], [8, 2, 6]], "color": "brass" },
+
+        { "op": "box", "min": [7, 2, 4], "max": [8, 4, 4], "color": "steel_arm" },
+        { "op": "box", "min": [7, 4, 3], "max": [8, 7, 4], "color": "steel_arm" },
+        { "op": "box", "min": [7, 7, 3], "max": [8, 8, 4], "color": "brass" },
+
+        { "op": "box", "min": [7, 8, 4],  "max": [8, 9, 5],  "color": "steel_arm" },
+        { "op": "box", "min": [7, 9, 5],  "max": [8, 10, 6], "color": "steel_arm" },
+        { "op": "box", "min": [7, 10, 6], "max": [8, 11, 7], "color": "steel_arm" },
+        { "op": "box", "min": [7, 11, 7], "max": [8, 12, 9], "color": "steel_arm" },
+        { "op": "box", "min": [7, 12, 8], "max": [8, 12, 9], "color": "brass" },
+
+        { "op": "box", "min": [6, 11, 8], "max": [9, 11, 11], "color": "enamel_base" },
+        { "op": "box", "min": [5, 10, 7], "max": [10, 10, 12], "color": "enamel_base" },
+        { "op": "box", "min": [5, 9, 7],  "max": [10, 9, 11], "color": "enamel_base" },
+        { "op": "dither", "min": [5, 9, 7], "max": [10, 11, 12], "target": "enamel_base", "alt": "enamel_dark", "chance": 0.16, "seed": 641 },
+        { "op": "paintFace", "min": [6, 11, 8], "max": [9, 11, 11], "face": "+Y", "color": "enamel_hi" },
+
+        { "op": "carveBox", "min": [6, 9, 8], "max": [9, 9, 11] },
+        { "op": "paintFace", "min": [6, 10, 8], "max": [9, 10, 11], "face": "-Y", "color": "shade_glow" },
+        { "op": "paintFace", "min": [6, 10, 12], "max": [9, 10, 12], "face": "-Y", "color": "shade_glow" },
+        { "op": "box", "min": [7, 9, 9], "max": [8, 9, 11], "color": "bulb_warm" },
+        { "op": "box", "min": [7, 8, 9], "max": [8, 8, 10], "color": "bulb_warm" }
+      ]
+    }
+  ]
+}

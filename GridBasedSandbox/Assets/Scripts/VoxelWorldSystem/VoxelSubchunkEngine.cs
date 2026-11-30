@@ -78,6 +78,7 @@ public sealed class VoxelSubchunkEngine : IDisposable
         public int         Version;
         public bool        HasSolid;
         public bool        HasWater;
+        public bool        HasCutout;
         public bool        HasCustom;
         public Bounds      LocalBounds;
 
@@ -117,6 +118,7 @@ public sealed class VoxelSubchunkEngine : IDisposable
         public NativeList<VoxelPackedVertex> OutVertices;
         public NativeList<int>               OutSolidIndices;
         public NativeList<int>               OutWaterIndices;
+        public NativeList<int>               OutCutoutIndices;
         public NativeList<float3>            OutColVertices;
         public NativeList<int>               OutColIndices;
         public NativeReference<SubchunkMeshSummary> OutSummary;
@@ -128,33 +130,35 @@ public sealed class VoxelSubchunkEngine : IDisposable
         public SubchunkJobSlot()
         {
             int padVol = 18 * 18 * 18;
-            PaddedBlocks    = new NativeArray<byte>(padVol, Allocator.Persistent);
-            PaddedRotations = new NativeArray<byte>(padVol, Allocator.Persistent);
-            PaddedLightR    = new NativeArray<byte>(padVol, Allocator.Persistent);
-            PaddedLightG    = new NativeArray<byte>(padVol, Allocator.Persistent);
-            PaddedLightB    = new NativeArray<byte>(padVol, Allocator.Persistent);
-            OutVertices     = new NativeList<VoxelPackedVertex>(1024, Allocator.Persistent);
-            OutSolidIndices = new NativeList<int>(1536, Allocator.Persistent);
-            OutWaterIndices = new NativeList<int>(256, Allocator.Persistent);
-            OutColVertices  = new NativeList<float3>(512, Allocator.Persistent);
-            OutColIndices   = new NativeList<int>(768, Allocator.Persistent);
-            OutSummary      = new NativeReference<SubchunkMeshSummary>(Allocator.Persistent);
+            PaddedBlocks     = new NativeArray<byte>(padVol, Allocator.Persistent);
+            PaddedRotations  = new NativeArray<byte>(padVol, Allocator.Persistent);
+            PaddedLightR     = new NativeArray<byte>(padVol, Allocator.Persistent);
+            PaddedLightG     = new NativeArray<byte>(padVol, Allocator.Persistent);
+            PaddedLightB     = new NativeArray<byte>(padVol, Allocator.Persistent);
+            OutVertices      = new NativeList<VoxelPackedVertex>(1024, Allocator.Persistent);
+            OutSolidIndices  = new NativeList<int>(1536, Allocator.Persistent);
+            OutWaterIndices  = new NativeList<int>(256, Allocator.Persistent);
+            OutCutoutIndices = new NativeList<int>(512, Allocator.Persistent);
+            OutColVertices   = new NativeList<float3>(512, Allocator.Persistent);
+            OutColIndices    = new NativeList<int>(768, Allocator.Persistent);
+            OutSummary       = new NativeReference<SubchunkMeshSummary>(Allocator.Persistent);
         }
 
         public void Dispose()
         {
             if (InUse) { Handle.Complete(); InUse = false; }
-            if (PaddedBlocks.IsCreated)    PaddedBlocks.Dispose();
-            if (PaddedRotations.IsCreated) PaddedRotations.Dispose();
-            if (PaddedLightR.IsCreated)    PaddedLightR.Dispose();
-            if (PaddedLightG.IsCreated)    PaddedLightG.Dispose();
-            if (PaddedLightB.IsCreated)    PaddedLightB.Dispose();
-            if (OutVertices.IsCreated)     OutVertices.Dispose();
-            if (OutSolidIndices.IsCreated) OutSolidIndices.Dispose();
-            if (OutWaterIndices.IsCreated) OutWaterIndices.Dispose();
-            if (OutColVertices.IsCreated)  OutColVertices.Dispose();
-            if (OutColIndices.IsCreated)   OutColIndices.Dispose();
-            if (OutSummary.IsCreated)      OutSummary.Dispose();
+            if (PaddedBlocks.IsCreated)     PaddedBlocks.Dispose();
+            if (PaddedRotations.IsCreated)  PaddedRotations.Dispose();
+            if (PaddedLightR.IsCreated)     PaddedLightR.Dispose();
+            if (PaddedLightG.IsCreated)     PaddedLightG.Dispose();
+            if (PaddedLightB.IsCreated)     PaddedLightB.Dispose();
+            if (OutVertices.IsCreated)      OutVertices.Dispose();
+            if (OutSolidIndices.IsCreated)  OutSolidIndices.Dispose();
+            if (OutWaterIndices.IsCreated)  OutWaterIndices.Dispose();
+            if (OutCutoutIndices.IsCreated) OutCutoutIndices.Dispose();
+            if (OutColVertices.IsCreated)   OutColVertices.Dispose();
+            if (OutColIndices.IsCreated)    OutColIndices.Dispose();
+            if (OutSummary.IsCreated)       OutSummary.Dispose();
         }
     }
 
@@ -176,6 +180,7 @@ public sealed class VoxelSubchunkEngine : IDisposable
         public NativeList<VoxelPackedVertex> OutVertices;
         public NativeList<int>               OutSolidIndices;
         public NativeList<int>               OutWaterIndices;
+        public NativeList<int>               OutCutoutIndices;
         public NativeList<float3>            DummyColVerts;
         public NativeList<int>               DummyColIndices;
         public NativeReference<SubchunkMeshSummary> OutSummary;
@@ -183,13 +188,14 @@ public sealed class VoxelSubchunkEngine : IDisposable
 
         public LodJobSlot()
         {
-            PaddedSlice     = new NativeArray<byte>(18 * 18 * 18, Allocator.Persistent);
-            OutVertices     = new NativeList<VoxelPackedVertex>(512, Allocator.Persistent);
-            OutSolidIndices = new NativeList<int>(768, Allocator.Persistent);
-            OutWaterIndices = new NativeList<int>(128, Allocator.Persistent);
-            DummyColVerts   = new NativeList<float3>(1, Allocator.Persistent);
-            DummyColIndices = new NativeList<int>(1, Allocator.Persistent);
-            OutSummary      = new NativeReference<SubchunkMeshSummary>(Allocator.Persistent);
+            PaddedSlice      = new NativeArray<byte>(18 * 18 * 18, Allocator.Persistent);
+            OutVertices      = new NativeList<VoxelPackedVertex>(512, Allocator.Persistent);
+            OutSolidIndices  = new NativeList<int>(768, Allocator.Persistent);
+            OutWaterIndices  = new NativeList<int>(128, Allocator.Persistent);
+            OutCutoutIndices = new NativeList<int>(256, Allocator.Persistent);
+            DummyColVerts    = new NativeList<float3>(1, Allocator.Persistent);
+            DummyColIndices  = new NativeList<int>(1, Allocator.Persistent);
+            OutSummary       = new NativeReference<SubchunkMeshSummary>(Allocator.Persistent);
         }
 
         public void EnsureColumnCapacity(int worldHeight)
@@ -209,13 +215,14 @@ public sealed class VoxelSubchunkEngine : IDisposable
                     Handle.Complete();
             }
             InUse = false;
-            if (PaddedSlice.IsCreated)     PaddedSlice.Dispose();
-            if (OutVertices.IsCreated)     OutVertices.Dispose();
-            if (OutSolidIndices.IsCreated) OutSolidIndices.Dispose();
-            if (OutWaterIndices.IsCreated) OutWaterIndices.Dispose();
-            if (DummyColVerts.IsCreated)   DummyColVerts.Dispose();
-            if (DummyColIndices.IsCreated) DummyColIndices.Dispose();
-            if (OutSummary.IsCreated)      OutSummary.Dispose();
+            if (PaddedSlice.IsCreated)      PaddedSlice.Dispose();
+            if (OutVertices.IsCreated)      OutVertices.Dispose();
+            if (OutSolidIndices.IsCreated)  OutSolidIndices.Dispose();
+            if (OutWaterIndices.IsCreated)  OutWaterIndices.Dispose();
+            if (OutCutoutIndices.IsCreated) OutCutoutIndices.Dispose();
+            if (DummyColVerts.IsCreated)    DummyColVerts.Dispose();
+            if (DummyColIndices.IsCreated)  DummyColIndices.Dispose();
+            if (OutSummary.IsCreated)       OutSummary.Dispose();
         }
     }
 
@@ -243,6 +250,7 @@ public sealed class VoxelSubchunkEngine : IDisposable
     private int                _seed;
 
     private Material            _packedOpaqueMat;
+    private Material            _packedCutoutMat;
     private Material            _packedWaterMat;
     private Material            _customMicroVoxelMat;
     private NativeArray<BurstBlockMeta> _burstBlockMeta;
@@ -343,9 +351,9 @@ public sealed class VoxelSubchunkEngine : IDisposable
         RebuildPackedMaterials(settings);
 
         if (_brg == null)
-            _brg = new VoxelBatchRenderer(_packedOpaqueMat, _packedWaterMat, _chunkLayer, _customMicroVoxelMat);
+            _brg = new VoxelBatchRenderer(_packedOpaqueMat, _packedWaterMat, _chunkLayer, _customMicroVoxelMat, _packedCutoutMat);
         else
-            _brg.SetMaterials(_packedOpaqueMat, _packedWaterMat, _customMicroVoxelMat);
+            _brg.SetMaterials(_packedOpaqueMat, _packedWaterMat, _customMicroVoxelMat, _packedCutoutMat);
     }
 
     /// <summary>Re-bakes BurstBlockMeta and custom micro-voxel templates after an in-editor live re-export.</summary>
@@ -360,6 +368,7 @@ public sealed class VoxelSubchunkEngine : IDisposable
     private void RebuildPackedMaterials(VoxelWorldSettings settings)
     {
         if (_packedOpaqueMat     != null) { UnityEngine.Object.Destroy(_packedOpaqueMat);     _packedOpaqueMat     = null; }
+        if (_packedCutoutMat     != null) { UnityEngine.Object.Destroy(_packedCutoutMat);     _packedCutoutMat     = null; }
         if (_packedWaterMat      != null) { UnityEngine.Object.Destroy(_packedWaterMat);      _packedWaterMat      = null; }
         if (_customMicroVoxelMat != null) { UnityEngine.Object.Destroy(_customMicroVoxelMat); _customMicroVoxelMat = null; }
         if (settings == null) return;
@@ -393,6 +402,18 @@ public sealed class VoxelSubchunkEngine : IDisposable
         };
         if (tileArray != null) _packedOpaqueMat.SetTexture("_TileArray", tileArray);
         _packedOpaqueMat.SetColor("_BaseColor", baseTint);
+
+        _packedCutoutMat = new Material(opaqueShader)
+        {
+            name             = "VoxelChunkPackedCutout_Runtime",
+            enableInstancing = true,
+            renderQueue      = (int)RenderQueue.AlphaTest
+        };
+        _packedCutoutMat.EnableKeyword("_ALPHATEST_ON");
+        _packedCutoutMat.SetOverrideTag("RenderType", "TransparentCutout");
+        if (tileArray != null) _packedCutoutMat.SetTexture("_TileArray", tileArray);
+        _packedCutoutMat.SetColor("_BaseColor", baseTint);
+        _packedCutoutMat.SetFloat("_Cutoff", 0.5f);
 
         Shader waterShader = settings.packedWaterShader != null
             ? settings.packedWaterShader
@@ -574,7 +595,7 @@ public sealed class VoxelSubchunkEngine : IDisposable
             for (int i = 0; i < list.Count; i++)
             {
                 LiveSubchunk sub = list[i];
-                if (!sub.HasSolid && !sub.HasCustom) continue;
+                if (!sub.HasSolid && !sub.HasCutout && !sub.HasCustom) continue;
                 if (sub.IsBaking) FinalizeSubchunkCollider(sub, forceComplete: true);
                 if (!sub.HasActiveCollider) return false;
             }
@@ -606,7 +627,7 @@ public sealed class VoxelSubchunkEngine : IDisposable
                 continue;
             }
 
-            if ((!sub.HasSolid && !sub.HasCustom) || sub.HasActiveCollider || sub.IsBaking) continue;
+            if ((!sub.HasSolid && !sub.HasCutout && !sub.HasCustom) || sub.HasActiveCollider || sub.IsBaking) continue;
 
             if (sub.ColliderMesh != null && sub.ColliderMesh.vertexCount > 0)
             {
@@ -784,12 +805,13 @@ public sealed class VoxelSubchunkEngine : IDisposable
                 DebugOreMask0   = oreMask0,
                 DebugOreMask1   = oreMask1,
                 WaterHeight     = waterH,
-                OutVertices     = slot.OutVertices,
-                OutSolidIndices = slot.OutSolidIndices,
-                OutWaterIndices = slot.OutWaterIndices,
-                OutColVertices  = slot.OutColVertices,
-                OutColIndices   = slot.OutColIndices,
-                OutSummary      = slot.OutSummary
+                OutVertices      = slot.OutVertices,
+                OutSolidIndices  = slot.OutSolidIndices,
+                OutWaterIndices  = slot.OutWaterIndices,
+                OutCutoutIndices = slot.OutCutoutIndices,
+                OutColVertices   = slot.OutColVertices,
+                OutColIndices    = slot.OutColIndices,
+                OutSummary       = slot.OutSummary
             };
 
             slot.Handle = job.Schedule();
@@ -906,6 +928,7 @@ public sealed class VoxelSubchunkEngine : IDisposable
                 sub.VisMask15 = sum.VisibilityMask15;
                 sub.HasSolid  = sum.SolidIndexCount > 0;
                 sub.HasWater  = sum.WaterIndexCount > 0;
+                sub.HasCutout = sum.CutoutIndexCount > 0;
                 sub.HasCustom = slot.BuiltCustomMesh;
 
                 if (!slot.BuiltCustomMesh && sub.CustomRenderMesh != null)
@@ -928,6 +951,7 @@ public sealed class VoxelSubchunkEngine : IDisposable
                         slot.OutVertices.AsArray(),
                         slot.OutSolidIndices.AsArray(),
                         slot.OutWaterIndices.AsArray(),
+                        slot.OutCutoutIndices.AsArray(),
                         in sub.LocalBounds);
                     _batchUploadMeshes.Add(sub.RenderMesh);
                 }
@@ -1011,14 +1035,14 @@ public sealed class VoxelSubchunkEngine : IDisposable
                 sub.BrgSlot = _brg.RegisterSubchunk(
                     sub.RenderMesh, worldOrigin, new float3(1f, 1f, 1f), in sub.LocalBounds,
                     lodLevel: 0, sub.HasSolid, sub.HasWater, castShadows,
-                    sub.CustomRenderMesh, sub.HasCustom);
+                    sub.CustomRenderMesh, sub.HasCustom, sub.HasCutout);
             }
             else
             {
                 _brg.UpdateSubchunk(
                     sub.BrgSlot, sub.RenderMesh, worldOrigin, new float3(1f, 1f, 1f), in sub.LocalBounds,
                     sub.HasSolid, sub.HasWater, castShadows,
-                    sub.CustomRenderMesh, sub.HasCustom);
+                    sub.CustomRenderMesh, sub.HasCustom, sub.HasCutout);
             }
 
             _visGraph.SetCell(slot.Key.CX, slot.Key.SY, slot.Key.CZ, sub.VisMask15, sub.BrgSlot);
@@ -1160,6 +1184,7 @@ public sealed class VoxelSubchunkEngine : IDisposable
                     slot.OutVertices.AsArray(),
                     slot.OutSolidIndices.AsArray(),
                     slot.OutWaterIndices.AsArray(),
+                    slot.OutCutoutIndices.AsArray(),
                     in localBounds);
                 Mesh.ApplyAndDisposeWritableMeshData(mda, mesh, VoxelMeshDataUploader.FastUploadFlags);
                 mesh.bounds = localBounds;
@@ -1176,7 +1201,8 @@ public sealed class VoxelSubchunkEngine : IDisposable
                     lodLevel: slot.Key.LodLevel,
                     hasSolid: sum.SolidIndexCount > 0,
                     hasWater: sum.WaterIndexCount > 0,
-                    castShadows: false);
+                    castShadows: false,
+                    hasCutout: sum.CutoutIndexCount > 0);
 
                 if (brgSlot >= 0)
                 {
@@ -1245,12 +1271,13 @@ public sealed class VoxelSubchunkEngine : IDisposable
             DebugOreMask0   = oreMask0,
             DebugOreMask1   = oreMask1,
             WaterHeight     = waterH,
-            OutVertices     = slot.OutVertices,
-            OutSolidIndices = slot.OutSolidIndices,
-            OutWaterIndices = slot.OutWaterIndices,
-            OutColVertices  = slot.DummyColVerts,
-            OutColIndices   = slot.DummyColIndices,
-            OutSummary      = slot.OutSummary
+            OutVertices      = slot.OutVertices,
+            OutSolidIndices  = slot.OutSolidIndices,
+            OutWaterIndices  = slot.OutWaterIndices,
+            OutCutoutIndices = slot.OutCutoutIndices,
+            OutColVertices   = slot.DummyColVerts,
+            OutColIndices    = slot.DummyColIndices,
+            OutSummary       = slot.OutSummary
         };
 
         slot.Handle = meshJob.Schedule();
@@ -1926,6 +1953,7 @@ public sealed class VoxelSubchunkEngine : IDisposable
         }
 
         if (_packedOpaqueMat     != null) UnityEngine.Object.Destroy(_packedOpaqueMat);
+        if (_packedCutoutMat     != null) UnityEngine.Object.Destroy(_packedCutoutMat);
         if (_packedWaterMat      != null) UnityEngine.Object.Destroy(_packedWaterMat);
         if (_customMicroVoxelMat != null) UnityEngine.Object.Destroy(_customMicroVoxelMat);
         if (_burstBlockMeta.IsCreated) _burstBlockMeta.Dispose();

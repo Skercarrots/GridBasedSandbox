@@ -154,6 +154,7 @@ public class BackroomsGenerator : WorldGenerator
     [System.NonSerialized] private BackroomsLayoutStrategy _activeDefaultLayout;
     [System.NonSerialized] private bool _isPrepared;
     [System.NonSerialized] private bool _hasAnyIsolatedZone;
+    [System.NonSerialized] private int  _maxMultiBlockPropReach;
 
     public struct MapSpecialRoomEntry
     {
@@ -202,6 +203,7 @@ public class BackroomsGenerator : WorldGenerator
         }
 
         _hasAnyIsolatedZone = false;
+        _maxMultiBlockPropReach = 0;
 
         if (continents != null)
         {
@@ -215,8 +217,12 @@ public class BackroomsGenerator : WorldGenerator
                     for (int j = 0; j < c.allowedZones.Count; j++)
                     {
                         var cz = c.allowedZones[j];
+                        if (cz != null && cz.layout != null)
+                            cz.layout.Prepare();
                         if (cz != null && cz.isolateWithDoubleWall)
                             _hasAnyIsolatedZone = true;
+                        if (cz != null && cz.MaxMultiBlockPropReach > _maxMultiBlockPropReach)
+                            _maxMultiBlockPropReach = cz.MaxMultiBlockPropReach;
                     }
                 }
             }
@@ -233,6 +239,8 @@ public class BackroomsGenerator : WorldGenerator
                         zones[i].layout.Prepare();
                     if (zones[i].isolateWithDoubleWall)
                         _hasAnyIsolatedZone = true;
+                    if (zones[i].MaxMultiBlockPropReach > _maxMultiBlockPropReach)
+                        _maxMultiBlockPropReach = zones[i].MaxMultiBlockPropReach;
                 }
             }
         }
@@ -489,7 +497,8 @@ public class BackroomsGenerator : WorldGenerator
 
     private static bool IsWalkableColumn(in BackroomsColumnSpec spec)
     {
-        return spec.wallHeight == 0 || (spec.wallHeight == BackroomsColumnSpec.FullHeight && spec.wallBottomOffset >= 2);
+        return (spec.wallHeight == 0 && spec.upperPropBlock == 0) ||
+               (spec.wallHeight == BackroomsColumnSpec.FullHeight && spec.wallBottomOffset >= 2);
     }
 
     private void EvaluateContinentAndZone(
@@ -562,6 +571,7 @@ public class BackroomsGenerator : WorldGenerator
                 {
                     spec.wallHeight = 0;
                     spec.wallBottomOffset = 0;
+                    spec.upperPropBlock = 0;
                     spec.poolDepth = 0;
                     spec.isCorridor = true;
                     return false;
@@ -722,16 +732,34 @@ public class BackroomsGenerator : WorldGenerator
                 else if (spec.wallHeight > 0)
                 {
                     byte wallId = spec.customWallBlock != 0 ? spec.customWallBlock : cell.wallpaperBlock;
+                    byte wallRot = spec.customWallBlock != 0 ? (byte)(spec.customWallRotation & 3) : (byte)0;
                     int startY = yFirstAir + spec.wallBottomOffset;
                     int wallTopY = Mathf.Min(yLastAir, startY + spec.wallHeight - 1);
                     for (int ly = startY; ly <= wallTopY; ly++)
                     {
                         if (ly >= 0 && ly < data.Height)
                         {
-                            bool isCap = (ly == wallTopY && spec.wallIsHalf);
+                            // Respect explicit custom furniture/divider blocks instead of overriding with _halfWallCapId (MetalPanel)
+                            bool isCap = (ly == wallTopY && spec.wallIsHalf && spec.customWallBlock == 0);
                             byte bId = isCap ? _halfWallCapId : wallId;
-                            data.SetBlock(lx, ly, lz, bId);
+                            data.SetBlock(lx, ly, lz, bId, isCap ? (byte)0 : wallRot);
                         }
+                    }
+                }
+
+                // 4b. Upper-layer prop placement (yFirstAir + 1): supports BOTH tabletop clutter above
+                // desks (wallHeight == 1) AND eye-level wall-mounted props over open floor (wallHeight == 0).
+                if (spec.wallHeight != BackroomsColumnSpec.FullHeight && spec.upperPropBlock != 0)
+                {
+                    int upperY = yFirstAir + spec.wallBottomOffset + 1;
+                    if (upperY <= yLastAir && upperY >= 0 && upperY < data.Height)
+                    {
+                        bool allowUpper = true;
+                        if (spec.wallHeight == 0)
+                            allowUpper = CanStampWallMountedProp(settings, wx, wz, spec.upperPropBlock, (byte)(spec.upperPropRotation & 3), seed);
+
+                        if (allowUpper)
+                            data.SetBlock(lx, upperY, lz, spec.upperPropBlock, (byte)(spec.upperPropRotation & 3));
                     }
                 }
 
@@ -781,11 +809,264 @@ public class BackroomsGenerator : WorldGenerator
                 // 7. Structural roof slab
                 if (yRoofBedrock >= 0 && yRoofBedrock < data.Height)
                     data.SetBlock(lx, yRoofBedrock, lz, _bedrockId);
+
+                // 8. Procedural zone props & furniture (fast inline pass when no multi-block rules are active)
+                if (_maxMultiBlockPropReach == 0 && cell.zone != null && cell.zone.BakedPropRules != null && cell.zone.BakedPropRules.Length > 0)
+                {
+                    TryApplyZonePropsToCell(
+                        data, in cell, cell.zone.BakedPropRules,
+                        wx, wz, lx, lz, seed,
+                        yCarpet, yFirstAir, yLastAir, yCeiling, waterId,
+                        multiBlockOnly: false);
+                }
+            }
+        }
+
+        // ── Phase 1b: Cross-Chunk Multi-Block Zone Props FIRST, then single-cell props ──
+        if (_maxMultiBlockPropReach > 0)
+        {
+            int pad = _maxMultiBlockPropReach;
+            for (int lx = -pad; lx < width + pad; lx++)
+            {
+                int wx = originX + lx;
+                for (int lz = -pad; lz < width + pad; lz++)
+                {
+                    int wz = originZ + lz;
+                    var cell = EvaluateCell(wx, wz, seed);
+                    if (cell.zone == null || cell.zone.BakedPropRules == null || cell.zone.MaxMultiBlockPropReach == 0)
+                        continue;
+
+                    TryApplyZonePropsToCell(
+                        data, in cell, cell.zone.BakedPropRules,
+                        wx, wz, lx, lz, seed,
+                        yCarpet, yFirstAir, yLastAir, yCeiling, waterId,
+                        multiBlockOnly: true);
+                }
+            }
+
+            // Now stamp 1x1x1 single-cell props around any already-placed multi-block assemblies
+            for (int lx = 0; lx < width; lx++)
+            {
+                int wx = originX + lx;
+                for (int lz = 0; lz < width; lz++)
+                {
+                    int wz = originZ + lz;
+                    var cell = EvaluateCell(wx, wz, seed);
+                    if (cell.zone == null || cell.zone.BakedPropRules == null || cell.zone.BakedPropRules.Length == 0)
+                        continue;
+
+                    TryApplyZonePropsToCell(
+                        data, in cell, cell.zone.BakedPropRules,
+                        wx, wz, lx, lz, seed,
+                        yCarpet, yFirstAir, yLastAir, yCeiling, waterId,
+                        multiBlockOnly: false);
+                }
             }
         }
 
         // ── Phase 2: Rare Feature Rooms (Unique Rooms) ───────────────────────
         ApplyNearbySpecialRooms(data, settings, seed, originX, originZ, width, yCarpet, hFree);
+    }
+
+    private void TryApplyZonePropsToCell(
+        VoxelChunkData data,
+        in BackroomsCellInfo cell,
+        BakedBackroomsPropRule[] rules,
+        int wx, int wz, int lx, int lz, int seed,
+        int yCarpet, int yFirstAir, int yLastAir, int yCeiling,
+        byte waterId,
+        bool multiBlockOnly)
+    {
+        // Never obstruct walls, half-walls, doorways, pools, isolated borders, or the Arrival Room chamber
+        if (cell.isSolidWall || cell.isDoorway || cell.isArrivalRoom || cell.isIsolatedBorder ||
+            cell.poolDepth > 0 || cell.spec.wallHeight > 0)
+            return;
+        if (wx >= -1 && wx <= 7 && wz >= -1 && wz <= 7)
+            return;
+
+        // Lazily evaluate cardinal neighbors only if at least one rule's jittered grid selects this exact cell
+        bool neighborsSampled = false;
+        bool wallN = false, wallS = false, wallE = false, wallW = false;
+        bool openN = false, openS = false, openE = false, openW = false;
+        bool anyDoorwayNeighbor = false;
+        int wallCount = 0;
+        int openCount = 0;
+
+        for (int r = 0; r < rules.Length; r++)
+        {
+            BakedBackroomsPropRule rule = rules[r];
+            if (rule.IsMultiBlock != multiBlockOnly) continue;
+            if ((cell.spec.suppressZoneFloorProps || cell.spec.upperPropBlock != 0) &&
+                rule.Anchor != BackroomsPropAnchor.CeilingHang)
+                continue;
+
+            // Multi-block rules enforce disjoint jitter margin (>= 2*MaxReach + 1 separation)
+            // so two assemblies from the same rule can NEVER overlap across chunk borders.
+            int stride = rule.IsMultiBlock
+                ? Mathf.Max(rule.CellStride, rule.MaxReach * 2 + 2)
+                : rule.CellStride;
+            int jitterSpan = rule.IsMultiBlock
+                ? Mathf.Max(1, stride - rule.MaxReach * 2)
+                : stride;
+
+            int gx = FloorDiv(wx, stride);
+            int gz = FloorDiv(wz, stride);
+
+            // Fast O(1) jittered-grid candidate selection (rejects ~95-99% of cells without touching neighbors)
+            int gridHash = DeterministicRng.Hash(seed, gx, gz, rule.Salt);
+            int candX = gx * stride + ((gridHash & 0x7FFF) % jitterSpan);
+            int candZ = gz * stride + (((gridHash >> 15) & 0x7FFF) % jitterSpan);
+            if (wx != candX || wz != candZ) continue;
+
+            int probHash = DeterministicRng.Hash(seed, wx, wz, rule.Salt ^ 0x2C1B3C6D);
+            float roll = (probHash & 0xFFFF) / 65536f;
+            if (roll >= rule.Probability) continue;
+
+            if (rule.Anchor == BackroomsPropAnchor.CeilingHang && !rule.IsMultiBlock)
+            {
+                if (yLastAir <= yFirstAir + 1 || yLastAir < 0 || yLastAir >= data.Height) continue;
+                if (yCeiling < 0 || yCeiling >= data.Height) continue;
+                if (cell.isLight || data.GetBlock(lx, yCeiling, lz) == 0) continue;
+                if (data.GetBlock(lx, yLastAir, lz) != 0) continue;
+
+                byte rotY = rule.RandomRotationY ? (byte)((probHash >> 16) & 3) : rule.FixedRotationY;
+                data.SetBlock(lx, yLastAir, lz, rule.BlockId, rotY);
+                return;
+            }
+
+            if (!rule.IsMultiBlock)
+            {
+                if (yFirstAir < 0 || yFirstAir >= data.Height || yCarpet < 0 || yCarpet >= data.Height) continue;
+                byte floorId = data.GetBlock(lx, yCarpet, lz);
+                if (floorId == 0 || floorId == waterId) continue;
+                if (data.GetBlock(lx, yFirstAir, lz) != 0) continue;
+            }
+
+            if (!neighborsSampled)
+            {
+                neighborsSampled = true;
+                var cN = EvaluateCell(wx, wz + 1, seed);
+                var cS = EvaluateCell(wx, wz - 1, seed);
+                var cE = EvaluateCell(wx + 1, wz, seed);
+                var cW = EvaluateCell(wx - 1, wz, seed);
+
+                wallN = cN.isSolidWall || cN.spec.wallHeight >= 2;
+                wallS = cS.isSolidWall || cS.spec.wallHeight >= 2;
+                wallE = cE.isSolidWall || cE.spec.wallHeight >= 2;
+                wallW = cW.isSolidWall || cW.spec.wallHeight >= 2;
+
+                openN = !cN.isSolidWall && cN.spec.wallHeight == 0 && cN.poolDepth == 0;
+                openS = !cS.isSolidWall && cS.spec.wallHeight == 0 && cS.poolDepth == 0;
+                openE = !cE.isSolidWall && cE.spec.wallHeight == 0 && cE.poolDepth == 0;
+                openW = !cW.isSolidWall && cW.spec.wallHeight == 0 && cW.poolDepth == 0;
+
+                anyDoorwayNeighbor = cN.isDoorway || cS.isDoorway || cE.isDoorway || cW.isDoorway;
+                wallCount = (wallN ? 1 : 0) + (wallS ? 1 : 0) + (wallE ? 1 : 0) + (wallW ? 1 : 0);
+                openCount = (openN ? 1 : 0) + (openS ? 1 : 0) + (openE ? 1 : 0) + (openW ? 1 : 0);
+            }
+
+            if (rule.RequireOpenWalkway)
+            {
+                if (anyDoorwayNeighbor) continue;
+                if ((wallN && wallS) || (wallE && wallW)) continue;
+            }
+
+            byte chosenRot = rule.RandomRotationY ? (byte)((probHash >> 16) & 3) : rule.FixedRotationY;
+            bool anchorMatch = false;
+
+            switch (rule.Anchor)
+            {
+                case BackroomsPropAnchor.AgainstWall:
+                    if (wallCount == 1 && (!rule.RequireOpenWalkway || openCount >= 3))
+                    {
+                        anchorMatch = true;
+                        if (rule.FaceAwayFromWall)
+                        {
+                            if (wallS)      chosenRot = 0;
+                            else if (wallW) chosenRot = 1;
+                            else if (wallN) chosenRot = 2;
+                            else            chosenRot = 3;
+                        }
+                    }
+                    break;
+
+                case BackroomsPropAnchor.WallCorner:
+                    if (wallCount == 2 && !(wallN && wallS) && !(wallE && wallW) && (!rule.RequireOpenWalkway || openCount == 2))
+                    {
+                        int diagDx = wallE ? -1 : 1;
+                        int diagDz = wallN ? -1 : 1;
+                        if (rule.RequireOpenWalkway)
+                        {
+                            var cDiag = EvaluateCell(wx + diagDx, wz + diagDz, seed);
+                            if (cDiag.isSolidWall || cDiag.spec.wallHeight > 0 || cDiag.poolDepth > 0)
+                                break;
+                        }
+
+                        anchorMatch = true;
+                        if (rule.FaceAwayFromWall)
+                        {
+                            bool pickZAxis = ((probHash >> 18) & 1) == 0;
+                            if (pickZAxis)
+                                chosenRot = wallS ? (byte)0 : (byte)2;
+                            else
+                                chosenRot = wallW ? (byte)1 : (byte)3;
+                        }
+                    }
+                    break;
+
+                case BackroomsPropAnchor.OpenFloor:
+                    if (wallCount == 0 && openCount == 4)
+                        anchorMatch = true;
+                    break;
+            }
+
+            if (!anchorMatch) continue;
+
+            if (!rule.IsMultiBlock)
+            {
+                data.SetBlock(lx, yFirstAir, lz, rule.BlockId, chosenRot);
+                return;
+            }
+
+            // Multi-block assembly validation across ALL rotated sub-cells using global EvaluateCell()
+            // so adjacent chunks agree 100% identically across chunk boundaries!
+            byte mbRot = rule.Supports4WayRotation ? chosenRot : (byte)0;
+            bool allCellsFit = true;
+            var cells = rule.MultiBlockCells;
+            for (int ci = 0; ci < cells.Length; ci++)
+            {
+                Vector3Int ro = MicroVoxelMultiBlockTemplate.RotateCellOffsetY(cells[ci].Offset, mbRot);
+                int cWx = wx + ro.x;
+                int cWz = wz + ro.z;
+                int cLy = yFirstAir + ro.y;
+
+                if (cLy < yFirstAir || cLy > yLastAir || cLy >= data.Height) { allCellsFit = false; break; }
+                if (cWx >= -1 && cWx <= 7 && cWz >= -1 && cWz <= 7) { allCellsFit = false; break; }
+
+                var cInfo = (cWx == wx && cWz == wz) ? cell : EvaluateCell(cWx, cWz, seed);
+                if (cInfo.isSolidWall || cInfo.isDoorway || cInfo.isArrivalRoom || cInfo.isIsolatedBorder ||
+                    cInfo.poolDepth > 0 || cInfo.spec.wallHeight > 0 ||
+                    cInfo.spec.suppressZoneFloorProps || cInfo.spec.upperPropBlock != 0)
+                {
+                    allCellsFit = false;
+                    break;
+                }
+            }
+
+            if (!allCellsFit) continue;
+
+            // Stamp ONLY the sub-cells belonging to THIS chunk!
+            for (int ci = 0; ci < cells.Length; ci++)
+            {
+                Vector3Int ro = MicroVoxelMultiBlockTemplate.RotateCellOffsetY(cells[ci].Offset, mbRot);
+                int cLx = lx + ro.x;
+                int cLy = yFirstAir + ro.y;
+                int cLz = lz + ro.z;
+                if (data.IsInBounds(cLx, cLy, cLz) && data.GetBlock(cLx, cLy, cLz) == 0)
+                    data.SetBlock(cLx, cLy, cLz, cells[ci].BlockId, mbRot);
+            }
+            return;
+        }
     }
 
     private void ApplyNearbySpecialRooms(VoxelChunkData data, VoxelWorldSettings settings, int seed, int originX, int originZ, int width, int carpetLocalY, int hFree)
@@ -800,12 +1081,21 @@ public class BackroomsGenerator : WorldGenerator
         int minRegZ = FloorDiv(originZ - searchPad, regSize);
         int maxRegZ = FloorDiv(originZ + width + searchPad, regSize);
 
+        bool anyRoomNearChunk = false;
         for (int rx = minRegX; rx <= maxRegX; rx++)
         {
             for (int rz = minRegZ; rz <= maxRegZ; rz++)
             {
                 if (!TryGetSpecialRoomForRegion(seed, rx, rz, regSize, out BackroomsFeatureRoom room, out int roomWorldX, out int roomWorldZ))
                     continue;
+
+                int corrPad = room.carveAccessCorridors ? room.accessCorridorLength : 0;
+                int minX = roomWorldX - corrPad - 2;
+                int maxX = roomWorldX + room.width + corrPad + 2;
+                int minZ = roomWorldZ - corrPad - 2;
+                int maxZ = roomWorldZ + room.length + corrPad + 2;
+                if (originX + width >= minX && originX <= maxX && originZ + width >= minZ && originZ <= maxZ)
+                    anyRoomNearChunk = true;
 
                 BackroomsZoneProfile centerZone = GetZoneAt(roomWorldX + room.width / 2, roomWorldZ + room.length / 2, seed);
                 byte rmCarpet    = centerZone != null ? centerZone.GetEffectiveCarpet(_carpetId) : _carpetId;
@@ -815,6 +1105,166 @@ public class BackroomsGenerator : WorldGenerator
                 room.Stamp(data, roomWorldX, roomWorldZ, carpetLocalY, hFree, rmCarpet, rmCeiling, rmLight, rmWallpaper, _bedrockId);
             }
         }
+
+        // Clean up any half-sliced multi-block props (e.g. 2m Office Desk, 2m Chalkboard/Corkboard) or
+        // wall-anchored props whose sibling cell or backing wall was carved away by a special room / corridor.
+        if (anyRoomNearChunk && settings != null && settings.blockRegistry != null)
+        {
+            int yFirstAir = carpetLocalY + 1;
+            int yUpper    = carpetLocalY + 2;
+            if (yFirstAir >= 0 && yFirstAir < data.Height)
+            {
+                var reg = settings.blockRegistry;
+                for (int lx = 0; lx < width; lx++)
+                {
+                    int wx = originX + lx;
+                    for (int lz = 0; lz < width; lz++)
+                    {
+                        int wz = originZ + lz;
+                        if (TryEvaluateSpecialRoomAt(wx, wz, seed, out _, out _, out _))
+                            continue; // Intentionally stamped by the special room itself
+
+                        // Pass A: Ground-level (yFirstAir) props (desks, cabinets, etc.)
+                        byte id = data.GetBlock(lx, yFirstAir, lz);
+                        if (id != 0)
+                        {
+                            VoxelBlockType def = reg.GetBlock(id);
+                            if (def != null && def.IsCustomMesh)
+                            {
+                                byte rotY = (byte)(data.GetBlockRotation(lx, yFirstAir, lz) & 3);
+                                if (IsPropCompromisedBySpecialRoom(def, wx, wz, rotY, seed, checkBackingWallOnMultiBlock: false))
+                                {
+                                    data.SetBlock(lx, yFirstAir, lz, 0, 0);
+                                    if (yUpper < data.Height)
+                                    {
+                                        byte upId = data.GetBlock(lx, yUpper, lz);
+                                        if (upId != 0)
+                                        {
+                                            var upDef = reg.GetBlock(upId);
+                                            if (upDef != null && upDef.IsCustomMesh)
+                                                data.SetBlock(lx, yUpper, lz, 0, 0);
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // Pass B: Eye-level wall-mounted (yUpper) props hanging over air (chalkboards, corkboards, wall post-its)
+                        if (yUpper >= 0 && yUpper < data.Height && data.GetBlock(lx, yFirstAir, lz) == 0)
+                        {
+                            byte upId = data.GetBlock(lx, yUpper, lz);
+                            if (upId != 0)
+                            {
+                                VoxelBlockType upDef = reg.GetBlock(upId);
+                                if (upDef != null && upDef.IsCustomMesh)
+                                {
+                                    byte upRot = (byte)(data.GetBlockRotation(lx, yUpper, lz) & 3);
+                                    if (IsPropCompromisedBySpecialRoom(upDef, wx, wz, upRot, seed, checkBackingWallOnMultiBlock: true))
+                                        data.SetBlock(lx, yUpper, lz, 0, 0);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private bool CanStampWallMountedProp(VoxelWorldSettings settings, int wx, int wz, byte blockId, byte rotY, int seed)
+    {
+        int bDx = 0, bDz = 0;
+        switch (rotY & 3)
+        {
+            case 0: bDz = -1; break;
+            case 1: bDx = -1; break;
+            case 2: bDz =  1; break;
+            case 3: bDx =  1; break;
+        }
+
+        var reg = settings != null ? settings.blockRegistry : null;
+        var def = reg != null ? reg.GetBlock(blockId) : null;
+
+        if (def != null && def.multiBlockTemplate != null && def.multiBlockTemplate.cells != null && def.multiBlockTemplate.cells.Count > 1)
+        {
+            Vector3Int selfOff = MicroVoxelMultiBlockTemplate.RotateCellOffsetY(def.multiBlockCellOffset, rotY);
+            int ox = wx - selfOff.x;
+            int oz = wz - selfOff.z;
+            var cells = def.multiBlockTemplate.cells;
+            for (int i = 0; i < cells.Count; i++)
+            {
+                Vector3Int sibOff = MicroVoxelMultiBlockTemplate.RotateCellOffsetY(cells[i].localOffset, rotY);
+                int sx = ox + sibOff.x;
+                int sz = oz + sibOff.z;
+
+                var sibCell = EvaluateCell(sx, sz, seed);
+                if (sibCell.isSolidWall || sibCell.spec.wallHeight != 0 || sibCell.spec.upperPropBlock == 0)
+                    return false;
+
+                var backCell = EvaluateCell(sx + bDx, sz + bDz, seed);
+                if (!backCell.isSolidWall)
+                    return false;
+            }
+            return true;
+        }
+
+        var singleBack = EvaluateCell(wx + bDx, wz + bDz, seed);
+        return singleBack.isSolidWall;
+    }
+
+    private bool IsPropCompromisedBySpecialRoom(
+        VoxelBlockType def, int wx, int wz, byte rotY, int seed, bool checkBackingWallOnMultiBlock)
+    {
+        int bDx = 0, bDz = 0;
+        switch (rotY & 3)
+        {
+            case 0: bDz = -1; break;
+            case 1: bDx = -1; break;
+            case 2: bDz =  1; break;
+            case 3: bDx =  1; break;
+        }
+
+        // 1. Multi-block sibling integrity check
+        if (def.multiBlockTemplate != null && def.multiBlockTemplate.cells != null && def.multiBlockTemplate.cells.Count > 1)
+        {
+            Vector3Int selfOff = MicroVoxelMultiBlockTemplate.RotateCellOffsetY(def.multiBlockCellOffset, rotY);
+            int ox = wx - selfOff.x;
+            int oz = wz - selfOff.z;
+            var cells = def.multiBlockTemplate.cells;
+            for (int ci = 0; ci < cells.Count; ci++)
+            {
+                Vector3Int sibOff = MicroVoxelMultiBlockTemplate.RotateCellOffsetY(cells[ci].localOffset, rotY);
+                int sx = ox + sibOff.x;
+                int sz = oz + sibOff.z;
+                if (TryEvaluateSpecialRoomAt(sx, sz, seed, out _, out _, out _))
+                    return true;
+
+                if (checkBackingWallOnMultiBlock)
+                {
+                    int bwx = sx + bDx, bwz = sz + bDz;
+                    if (TryEvaluateSpecialRoomAt(bwx, bwz, seed, out bool bWall, out _, out _) && !bWall)
+                    {
+                        var origBack = EvaluateCell(bwx, bwz, seed);
+                        if (origBack.isSolidWall || origBack.spec.wallHeight > 0)
+                            return true;
+                    }
+                }
+            }
+            return false;
+        }
+
+        // 2. Single-cell wall-backed prop integrity check (if backing wall was carved to air by a corridor)
+        if (def.supports4WayRotation)
+        {
+            int bwx = wx + bDx, bwz = wz + bDz;
+            if (TryEvaluateSpecialRoomAt(bwx, bwz, seed, out bool bWall, out _, out _) && !bWall)
+            {
+                var origBack = EvaluateCell(bwx, bwz, seed);
+                if (origBack.isSolidWall || origBack.spec.wallHeight > 0)
+                    return true;
+            }
+        }
+
+        return false;
     }
 
     private bool TryEvaluateSpecialRoomAt(int wx, int wz, int seed, out bool isWall, out bool isFloor, out bool isCorridor)

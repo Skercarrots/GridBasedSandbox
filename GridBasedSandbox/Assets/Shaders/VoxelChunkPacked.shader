@@ -32,6 +32,7 @@ Shader "Universal Render Pipeline/Voxel/ChunkPacked"
             #pragma fragment Frag
 
             #include_with_pragmas "Packages/com.unity.render-pipelines.universal/ShaderLibrary/DOTS.hlsl"
+            #pragma multi_compile_local _ _ALPHATEST_ON
             #pragma multi_compile _ _MAIN_LIGHT_SHADOWS _MAIN_LIGHT_SHADOWS_CASCADE
             #pragma multi_compile _ _SHADOWS_SOFT
             #pragma multi_compile _ _ADDITIONAL_LIGHTS_VERTEX _ADDITIONAL_LIGHTS
@@ -143,6 +144,9 @@ Shader "Universal Render Pipeline/Voxel/ChunkPacked"
 
                 half4 texColor = SAMPLE_TEXTURE2D_ARRAY(_TileArray, sampler_TileArray, input.uvAndSlice.xy, input.uvAndSlice.z);
                 half4 albedo = texColor * (half4)_BaseColor * input.color;
+                #if defined(_ALPHATEST_ON)
+                clip(albedo.a - (half)_Cutoff);
+                #endif
 
                 half blockLightScale = saturate(1.0h - (half)_VoxelBlockLightDim);
                 half lightIntensity  = (_VoxelBlockLightIntensity <= 0.001) ? 1.0h : (half)_VoxelBlockLightIntensity;
@@ -206,10 +210,16 @@ Shader "Universal Render Pipeline/Voxel/ChunkPacked"
             #pragma target 4.5
             #pragma vertex ShadowPassVertex
             #pragma fragment ShadowPassFragment
+            #pragma multi_compile_local _ _ALPHATEST_ON
             #include_with_pragmas "Packages/com.unity.render-pipelines.universal/ShaderLibrary/DOTS.hlsl"
 
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Shadows.hlsl"
+
+            #if defined(_ALPHATEST_ON)
+            TEXTURE2D_ARRAY(_TileArray);
+            SAMPLER(sampler_TileArray);
+            #endif
 
             float3 _LightDirection;
             float3 _LightPosition;
@@ -232,27 +242,52 @@ Shader "Universal Render Pipeline/Voxel/ChunkPacked"
             struct Attributes
             {
                 float4 positionOS : POSITION;
+                #if defined(_ALPHATEST_ON)
+                uint   packedMeta : TEXCOORD0;
+                #endif
                 UNITY_VERTEX_INPUT_INSTANCE_ID
             };
 
             struct Varyings
             {
                 float4 positionCS : SV_POSITION;
+                #if defined(_ALPHATEST_ON)
+                float3 uvAndSlice : TEXCOORD0;
+                #endif
+                UNITY_VERTEX_INPUT_INSTANCE_ID
             };
 
             Varyings ShadowPassVertex(Attributes input)
             {
-                Varyings output;
+                Varyings output = (Varyings)0;
                 UNITY_SETUP_INSTANCE_ID(input);
+                UNITY_TRANSFER_INSTANCE_ID(input, output);
                 uint faceDir = min(((uint)(input.positionOS.w + 0.5)) & 7u, 5u);
                 float3 positionWS = TransformObjectToWorld(input.positionOS.xyz);
                 float3 normalWS   = TransformObjectToWorldNormal(kFaceNormals[faceDir]);
                 output.positionCS = TransformWorldToHClip(ApplyShadowBias(positionWS, normalWS, _LightDirection));
+
+                #if defined(_ALPHATEST_ON)
+                float3 posOS = input.positionOS.xyz;
+                float4x4 matM = UNITY_MATRIX_M;
+                float scaleXZ = max(1.0, length(float3(matM[0].x, matM[1].x, matM[2].x)));
+                float scaleY  = max(1.0, length(float3(matM[0].y, matM[1].y, matM[2].y)));
+                float2 tiledUV;
+                if (faceDir < 2u)      tiledUV = float2(posOS.x * scaleXZ, posOS.z * scaleXZ);
+                else if (faceDir < 4u) tiledUV = float2(posOS.x * scaleXZ, posOS.y * scaleY);
+                else                   tiledUV = float2(posOS.z * scaleXZ, posOS.y * scaleY);
+                output.uvAndSlice = float3(tiledUV, (float)(input.packedMeta & 255u));
+                #endif
                 return output;
             }
 
             half4 ShadowPassFragment(Varyings input) : SV_Target
             {
+                UNITY_SETUP_INSTANCE_ID(input);
+                #if defined(_ALPHATEST_ON)
+                half alpha = SAMPLE_TEXTURE2D_ARRAY(_TileArray, sampler_TileArray, input.uvAndSlice.xy, input.uvAndSlice.z).a * (half)_BaseColor.a;
+                clip(alpha - (half)_Cutoff);
+                #endif
                 return 0;
             }
             ENDHLSL
@@ -271,9 +306,15 @@ Shader "Universal Render Pipeline/Voxel/ChunkPacked"
             #pragma target 4.5
             #pragma vertex DepthOnlyVertex
             #pragma fragment DepthOnlyFragment
+            #pragma multi_compile_local _ _ALPHATEST_ON
             #include_with_pragmas "Packages/com.unity.render-pipelines.universal/ShaderLibrary/DOTS.hlsl"
 
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
+
+            #if defined(_ALPHATEST_ON)
+            TEXTURE2D_ARRAY(_TileArray);
+            SAMPLER(sampler_TileArray);
+            #endif
 
             CBUFFER_START(UnityPerMaterial)
                 float4 _BaseColor;
@@ -283,24 +324,50 @@ Shader "Universal Render Pipeline/Voxel/ChunkPacked"
             struct Attributes
             {
                 float4 positionOS : POSITION;
+                #if defined(_ALPHATEST_ON)
+                uint   packedMeta : TEXCOORD0;
+                #endif
                 UNITY_VERTEX_INPUT_INSTANCE_ID
             };
 
             struct Varyings
             {
                 float4 positionCS : SV_POSITION;
+                #if defined(_ALPHATEST_ON)
+                float3 uvAndSlice : TEXCOORD0;
+                #endif
+                UNITY_VERTEX_INPUT_INSTANCE_ID
             };
 
             Varyings DepthOnlyVertex(Attributes input)
             {
-                Varyings output;
+                Varyings output = (Varyings)0;
                 UNITY_SETUP_INSTANCE_ID(input);
+                UNITY_TRANSFER_INSTANCE_ID(input, output);
                 output.positionCS = TransformObjectToHClip(input.positionOS.xyz);
+
+                #if defined(_ALPHATEST_ON)
+                float3 posOS = input.positionOS.xyz;
+                uint faceDir = min(((uint)(input.positionOS.w + 0.5)) & 7u, 5u);
+                float4x4 matM = UNITY_MATRIX_M;
+                float scaleXZ = max(1.0, length(float3(matM[0].x, matM[1].x, matM[2].x)));
+                float scaleY  = max(1.0, length(float3(matM[0].y, matM[1].y, matM[2].y)));
+                float2 tiledUV;
+                if (faceDir < 2u)      tiledUV = float2(posOS.x * scaleXZ, posOS.z * scaleXZ);
+                else if (faceDir < 4u) tiledUV = float2(posOS.x * scaleXZ, posOS.y * scaleY);
+                else                   tiledUV = float2(posOS.z * scaleXZ, posOS.y * scaleY);
+                output.uvAndSlice = float3(tiledUV, (float)(input.packedMeta & 255u));
+                #endif
                 return output;
             }
 
             half4 DepthOnlyFragment(Varyings input) : SV_Target
             {
+                UNITY_SETUP_INSTANCE_ID(input);
+                #if defined(_ALPHATEST_ON)
+                half alpha = SAMPLE_TEXTURE2D_ARRAY(_TileArray, sampler_TileArray, input.uvAndSlice.xy, input.uvAndSlice.z).a * (half)_BaseColor.a;
+                clip(alpha - (half)_Cutoff);
+                #endif
                 return 0;
             }
             ENDHLSL

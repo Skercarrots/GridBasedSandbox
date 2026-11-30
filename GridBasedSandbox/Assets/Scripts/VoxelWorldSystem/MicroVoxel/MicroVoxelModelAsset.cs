@@ -309,6 +309,9 @@ public class MicroVoxelModelAsset : ScriptableObject
     [Header("Palette (Index 0 = Empty, 1..255 = Colors)")]
     public List<Color32> palette = new();
 
+    [Tooltip("Optional per-palette-index self-lit emissive flags (parallel to palette; index 0 reserved). When any entry is true, only those faces render emissive.")]
+    public List<bool> paletteEmissive = new();
+
     [Header("Parts / Hierarchy")]
     public List<MicroVoxelPart> parts = new();
     public int nextPartId = 1;
@@ -350,6 +353,11 @@ public class MicroVoxelModelAsset : ScriptableObject
         {
             palette[0] = new Color32(0, 0, 0, 0);
         }
+
+        if (paletteEmissive == null)
+            paletteEmissive = new List<bool>();
+        if (paletteEmissive.Count > 0)
+            paletteEmissive[0] = false;
 
         if (parts == null)
             parts = new List<MicroVoxelPart>();
@@ -438,6 +446,37 @@ public class MicroVoxelModelAsset : ScriptableObject
         Color32 c = palette[paletteIndex];
         c.a = 255;
         return c;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public bool IsColorEmissive(byte paletteIndex)
+    {
+        return paletteIndex != 0 &&
+               paletteEmissive != null &&
+               paletteIndex < paletteEmissive.Count &&
+               paletteEmissive[paletteIndex];
+    }
+
+    public bool HasAnyEmissivePaletteColors()
+    {
+        if (paletteEmissive == null || paletteEmissive.Count <= 1) return false;
+        int limit = palette != null ? Mathf.Min(paletteEmissive.Count, palette.Count) : paletteEmissive.Count;
+        for (int i = 1; i < limit; i++)
+        {
+            if (paletteEmissive[i]) return true;
+        }
+        return false;
+    }
+
+    public void SetColorEmissive(byte paletteIndex, bool emissive)
+    {
+        if (paletteIndex == 0) return;
+        EnsureValid();
+        if (paletteIndex >= palette.Count) return;
+
+        while (paletteEmissive.Count < palette.Count)
+            paletteEmissive.Add(false);
+        paletteEmissive[paletteIndex] = emissive;
     }
 
     public byte FindOrAddColor(Color32 color)

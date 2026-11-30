@@ -23,6 +23,22 @@ public class PlacedItem : MonoBehaviour
         // (decorative items or "spawn egg" entities) get one via SetItemData().
         if (itemData == null)
             Debug.Log($"PlacedItem on '{gameObject.name}': no ItemData assigned (expected for hand-placed scene objects).");
+
+        // Ensure placed entities using VoxelMicroVoxel.shader pick up Backrooms/voxel block-light cleanly
+        if (GetComponent<MicroVoxelEntityLightSampler>() == null && UsesMicroVoxelShader())
+            gameObject.AddComponent<MicroVoxelEntityLightSampler>();
+    }
+
+    private bool UsesMicroVoxelShader()
+    {
+        var renderers = GetComponentsInChildren<MeshRenderer>(includeInactive: true);
+        for (int i = 0; i < renderers.Length; i++)
+        {
+            var mat = renderers[i] != null ? renderers[i].sharedMaterial : null;
+            if (mat != null && mat.shader != null && mat.shader.name == "Universal Render Pipeline/Voxel/MicroVoxel")
+                return true;
+        }
+        return false;
     }
 
     public void SetItemData(ItemData data)

@@ -6,6 +6,7 @@ Shader "Universal Render Pipeline/Voxel/MicroVoxel"
         [MainColor]   _BaseColor("Base Color", Color) = (1, 1, 1, 1)
         _Cutoff("Alpha Cutoff", Range(0.0, 1.0)) = 0.5
         [Toggle] _IgnoreVoxelGlobals("Ignore World Light Globals (Preview)", Float) = 0.0
+        _EntityBlockLight("Entity Sampled Block Light (RGB)", Color) = (0, 0, 0, 0)
     }
 
     SubShader
@@ -77,6 +78,7 @@ Shader "Universal Render Pipeline/Voxel/MicroVoxel"
                 float4 _BaseColor;
                 float  _Cutoff;
                 float  _IgnoreVoxelGlobals;
+                float4 _EntityBlockLight;
             CBUFFER_END
 
             half ComputeFallbackFaceShade(half3 n)
@@ -146,7 +148,8 @@ Shader "Universal Render Pipeline/Voxel/MicroVoxel"
                 half shadowAtten = lerp((half)mainLight.shadowAttenuation, 1.0h, ignoreGlobals);
                 half3 mainColor  = lerp((half3)mainLight.color, half3(0.95h, 0.94h, 0.90h), ignoreGlobals * step(dot(mainLight.color, mainLight.color), 0.0001));
                 half3 mainContrib = mainColor * (NdotL * shadowAtten * shade * mainLightMask);
-                half3 blockLight  = input.lightInfo.rgb * lightTint * (shade * blockLightScale * lightIntensity);
+                half3 sampledBlockLight = max(input.lightInfo.rgb, (half3)_EntityBlockLight.rgb);
+                half3 blockLight  = sampledBlockLight * lightTint * (shade * blockLightScale * lightIntensity);
 
                 half3 lighting = ambient + mainContrib + blockLight;
 
@@ -195,6 +198,7 @@ Shader "Universal Render Pipeline/Voxel/MicroVoxel"
                 float4 _BaseColor;
                 float  _Cutoff;
                 float  _IgnoreVoxelGlobals;
+                float4 _EntityBlockLight;
             CBUFFER_END
 
             struct Attributes
@@ -248,6 +252,7 @@ Shader "Universal Render Pipeline/Voxel/MicroVoxel"
                 float4 _BaseColor;
                 float  _Cutoff;
                 float  _IgnoreVoxelGlobals;
+                float4 _EntityBlockLight;
             CBUFFER_END
 
             struct Attributes

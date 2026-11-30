@@ -1,0 +1,80 @@
+{
+  "schemaVersion": 1,
+  "assetName": "Backrooms_ExitSign",
+  "displayName": "Backrooms Exit Sign",
+  "resolution": 16,
+  "outputMode": "StaticVoxelBlock",
+  "textureMode": "VertexColors",
+  "enableMicroAO": true,
+  "allowFloating": true,
+  "overwritePolicy": "ifUnmodified",
+  "notes": "Ceiling-mounted double-sided glowing red EXIT sign with canopy mount, twin rods, and crisp pixel EXIT stencil on both +Z and -Z faces.",
+  "block": {
+    "supports4WayRotation": true,
+    "isUnbreakable": false,
+    "isEmissive": true,
+    "lightEmission": 10,
+    "lightColor": "#FF3B30",
+    "devMenu": {
+      "register": true,
+      "category": "Backrooms Props",
+      "defaultAmount": 64
+    }
+  },
+  "palette": {
+    "canopy":        "#B8B4A4",
+    "rod":           "#3A3E45",
+    "housing":       "#DAD6C6",
+    "housing_dark":  "#A8A494",
+    "red_glow":      { "color": "#E82A22", "emissive": true },
+    "letter_bright": { "color": "#FFF4EA", "emissive": true }
+  },
+  "parts": [
+    {
+      "name": "exit_sign",
+      "pivot": "topCenter",
+      "ops": [
+        { "op": "box", "min": [3, 15, 7], "max": [12, 15, 8], "color": "canopy" },
+        { "op": "box", "min": [4, 14, 7], "max": [4, 14, 8], "color": "rod", "mirror": ["x"] },
+
+        { "op": "box", "min": [0, 5, 6], "max": [15, 13, 9], "color": "housing" },
+        { "op": "paintFace", "min": [0, 5, 6], "max": [15, 5, 9], "face": "-Y", "color": "housing_dark" },
+
+        { "op": "paintFace", "min": [1, 6, 9], "max": [14, 12, 9], "face": "+Z", "color": "red_glow" },
+        { "op": "paintFace", "min": [1, 6, 6], "max": [14, 12, 6], "face": "-Z", "color": "red_glow" },
+
+        { "op": "paintFace", "min": [13, 7, 9], "max": [13, 11, 9], "face": "+Z", "color": "letter_bright" },
+        { "op": "paintFace", "min": [12, 11, 9],"max": [12, 11, 9], "face": "+Z", "color": "letter_bright" },
+        { "op": "paintFace", "min": [12, 9, 9], "max": [12, 9, 9],  "face": "+Z", "color": "letter_bright" },
+        { "op": "paintFace", "min": [12, 7, 9], "max": [12, 7, 9],  "face": "+Z", "color": "letter_bright" },
+
+        { "op": "paintFace", "min": [10, 10, 9],"max": [10, 11, 9], "face": "+Z", "color": "letter_bright" },
+        { "op": "paintFace", "min": [8, 10, 9], "max": [8, 11, 9],  "face": "+Z", "color": "letter_bright" },
+        { "op": "paintFace", "min": [9, 9, 9],  "max": [9, 9, 9],   "face": "+Z", "color": "letter_bright" },
+        { "op": "paintFace", "min": [10, 7, 9], "max": [10, 8, 9],  "face": "+Z", "color": "letter_bright" },
+        { "op": "paintFace", "min": [8, 7, 9],  "max": [8, 8, 9],   "face": "+Z", "color": "letter_bright" },
+
+        { "op": "paintFace", "min": [6, 7, 9],  "max": [6, 11, 9],  "face": "+Z", "color": "letter_bright" },
+
+        { "op": "paintFace", "min": [2, 11, 9], "max": [4, 11, 9],  "face": "+Z", "color": "letter_bright" },
+        { "op": "paintFace", "min": [3, 7, 9],  "max": [3, 10, 9],  "face": "+Z", "color": "letter_bright" },
+
+        { "op": "paintFace", "min": [2, 7, 6],  "max": [2, 11, 6],  "face": "-Z", "color": "letter_bright" },
+        { "op": "paintFace", "min": [3, 11, 6], "max": [3, 11, 6],  "face": "-Z", "color": "letter_bright" },
+        { "op": "paintFace", "min": [3, 9, 6],  "max": [3, 9, 6],   "face": "-Z", "color": "letter_bright" },
+        { "op": "paintFace", "min": [3, 7, 6],  "max": [3, 7, 6],   "face": "-Z", "color": "letter_bright" },
+
+        { "op": "paintFace", "min": [5, 10, 6], "max": [5, 11, 6],  "face": "-Z", "color": "letter_bright" },
+        { "op": "paintFace", "min": [7, 10, 6], "max": [7, 11, 6],  "face": "-Z", "color": "letter_bright" },
+        { "op": "paintFace", "min": [6, 9, 6],  "max": [6, 9, 6],   "face": "-Z", "color": "letter_bright" },
+        { "op": "paintFace", "min": [5, 7, 6],  "max": [5, 8, 6],   "face": "-Z", "color": "letter_bright" },
+        { "op": "paintFace", "min": [7, 7, 6],  "max": [7, 8, 6],   "face": "-Z", "color": "letter_bright" },
+
+        { "op": "paintFace", "min": [9, 7, 6],  "max": [9, 11, 6],  "face": "-Z", "color": "letter_bright" },
+
+        { "op": "paintFace", "min": [11, 11, 6],"max": [13, 11, 6], "face": "-Z", "color": "letter_bright" },
+        { "op": "paintFace", "min": [12, 7, 6], "max": [12, 10, 6], "face": "-Z", "color": "letter_bright" }
+      ]
+    }
+  ]
+}

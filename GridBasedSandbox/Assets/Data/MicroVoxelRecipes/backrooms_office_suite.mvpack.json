@@ -1,0 +1,206 @@
+{
+  "schemaVersion": 1,
+  "packId": "backrooms_office_suite",
+  "notes": "Late-90s / early-2000s Backrooms Corporate Office Furniture & Clutter Suite (Phase 3 multi-cell desk + selective emission CRT/lamp + acoustic cubicle dividers + desk clutter + potted plants).",
+  "recipes": [
+    "Backrooms_CubicleDivider.mvrecipe.json",
+    "Backrooms_OfficeDesk.mvrecipe.json",
+    "Backrooms_RetroPC.mvrecipe.json",
+    "Backrooms_DeskLamp.mvrecipe.json",
+    "Backrooms_PaperStackAndTray.mvrecipe.json",
+    "Backrooms_PottedOfficePlant.mvrecipe.json",
+    "Backrooms_ChalkboardNotes.mvrecipe.json",
+    "Backrooms_ChalkboardFrantic.mvrecipe.json",
+    "Backrooms_CorkboardPostIts.mvrecipe.json",
+    "Backrooms_WallPostIts.mvrecipe.json",
+    "Backrooms_ScatteredPapers.mvrecipe.json",
+    "Backrooms_SinglePaperSheet.mvrecipe.json",
+    "Backrooms_TwoLoosePapers.mvrecipe.json",
+    "Backrooms_CrumpledPapers.mvrecipe.json",
+    "Backrooms_DroppedBinderStack.mvrecipe.json"
+  ],
+  "worldGen": {
+    "backroomsZoneProps": [
+      {
+        "zoneAsset": "Assets/ScriptableObjects/Voxel World/Backrooms/Zones/Zone_OfficeCubicles.asset",
+        "rules": [
+          {
+            "ruleName": "Office Corner Potted Plant",
+            "block": "Backrooms_PottedOfficePlant",
+            "anchor": "WallCorner",
+            "probability": 0.34,
+            "cellStride": 6,
+            "faceAwayFromWall": true,
+            "randomRotationY": false,
+            "requireOpenWalkway": true
+          }
+        ]
+      },
+      {
+        "zoneAsset": "Assets/ScriptableObjects/Voxel World/Backrooms/Zones/Zone_StandardLobby.asset",
+        "rules": [
+          {
+            "ruleName": "Lobby Corner Potted Plant",
+            "block": "Backrooms_PottedOfficePlant",
+            "anchor": "WallCorner",
+            "probability": 0.45,
+            "cellStride": 4,
+            "faceAwayFromWall": true,
+            "randomRotationY": false,
+            "requireOpenWalkway": true
+          },
+          {
+            "ruleName": "Lobby Wall Potted Plant",
+            "block": "Backrooms_PottedOfficePlant",
+            "anchor": "AgainstWall",
+            "probability": 0.14,
+            "cellStride": 8,
+            "faceAwayFromWall": true,
+            "randomRotationY": false,
+            "requireOpenWalkway": true
+          },
+          {
+            "ruleName": "Lobby Wall Reception Desk",
+            "block": "Backrooms_OfficeDesk",
+            "anchor": "AgainstWall",
+            "probability": 0.08,
+            "cellStride": 9,
+            "faceAwayFromWall": true,
+            "randomRotationY": false,
+            "requireOpenWalkway": true
+          },
+          {
+            "ruleName": "Lobby Single Paper Sheet",
+            "block": "Backrooms_SinglePaperSheet",
+            "anchor": "OpenFloor",
+            "probability": 0.11,
+            "cellStride": 6,
+            "faceAwayFromWall": false,
+            "randomRotationY": true,
+            "requireOpenWalkway": true
+          },
+          {
+            "ruleName": "Lobby Crumpled Papers",
+            "block": "Backrooms_CrumpledPapers",
+            "anchor": "OpenFloor",
+            "probability": 0.06,
+            "cellStride": 8,
+            "faceAwayFromWall": false,
+            "randomRotationY": true,
+            "requireOpenWalkway": true
+          },
+          {
+            "ruleName": "Lobby Two Loose Papers",
+            "block": "Backrooms_TwoLoosePapers",
+            "anchor": "OpenFloor",
+            "probability": 0.05,
+            "cellStride": 8,
+            "faceAwayFromWall": false,
+            "randomRotationY": true,
+            "requireOpenWalkway": true
+          },
+          {
+            "ruleName": "Lobby Scattered Papers (Rare)",
+            "block": "Backrooms_ScatteredPapers",
+            "anchor": "OpenFloor",
+            "probability": 0.02,
+            "cellStride": 12,
+            "faceAwayFromWall": false,
+            "randomRotationY": true,
+            "requireOpenWalkway": true
+          }
+        ]
+      },
+      {
+        "zoneAsset": "Assets/ScriptableObjects/Voxel World/Backrooms/Zones/Zone_DecayedWing.asset",
+        "rules": [
+          {
+            "ruleName": "Decayed Single Paper Sheet",
+            "block": "Backrooms_SinglePaperSheet",
+            "anchor": "OpenFloor",
+            "probability": 0.16,
+            "cellStride": 5,
+            "faceAwayFromWall": false,
+            "randomRotationY": true,
+            "requireOpenWalkway": true
+          },
+          {
+            "ruleName": "Decayed Crumpled Papers",
+            "block": "Backrooms_CrumpledPapers",
+            "anchor": "OpenFloor",
+            "probability": 0.10,
+            "cellStride": 7,
+            "faceAwayFromWall": false,
+            "randomRotationY": true,
+            "requireOpenWalkway": true
+          },
+          {
+            "ruleName": "Decayed Two Loose Papers",
+            "block": "Backrooms_TwoLoosePapers",
+            "anchor": "OpenFloor",
+            "probability": 0.08,
+            "cellStride": 7,
+            "faceAwayFromWall": false,
+            "randomRotationY": true,
+            "requireOpenWalkway": true
+          },
+          {
+            "ruleName": "Decayed Scattered Papers",
+            "block": "Backrooms_ScatteredPapers",
+            "anchor": "OpenFloor",
+            "probability": 0.04,
+            "cellStride": 10,
+            "faceAwayFromWall": false,
+            "randomRotationY": true,
+            "requireOpenWalkway": true
+          },
+          {
+            "ruleName": "Decayed Dropped Report Stack",
+            "block": "Backrooms_DroppedBinderStack",
+            "anchor": "OpenFloor",
+            "probability": 0.03,
+            "cellStride": 11,
+            "faceAwayFromWall": false,
+            "randomRotationY": true,
+            "requireOpenWalkway": true
+          }
+        ]
+      },
+      {
+        "zoneAsset": "Assets/ScriptableObjects/Voxel World/Backrooms/Zones/Zone_OpenMegaHalls.asset",
+        "rules": [
+          {
+            "ruleName": "Mega-Hall Corner Potted Plant",
+            "block": "Backrooms_PottedOfficePlant",
+            "anchor": "WallCorner",
+            "probability": 0.22,
+            "cellStride": 8,
+            "faceAwayFromWall": true,
+            "randomRotationY": false,
+            "requireOpenWalkway": true
+          },
+          {
+            "ruleName": "Mega-Hall Lone Reception Desk",
+            "block": "Backrooms_OfficeDesk",
+            "anchor": "OpenFloor",
+            "probability": 0.05,
+            "cellStride": 11,
+            "faceAwayFromWall": false,
+            "randomRotationY": true,
+            "requireOpenWalkway": true
+          },
+          {
+            "ruleName": "Mega-Hall Lone Paper Sheet",
+            "block": "Backrooms_SinglePaperSheet",
+            "anchor": "OpenFloor",
+            "probability": 0.06,
+            "cellStride": 9,
+            "faceAwayFromWall": false,
+            "randomRotationY": true,
+            "requireOpenWalkway": true
+          }
+        ]
+      }
+    ]
+  }
+}

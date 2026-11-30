@@ -21,6 +21,7 @@ public sealed class MicroVoxelBlockTemplate
     public byte                      BaseFaceOcclusionMask;
     public bool                      Supports4WayRotation;
     public bool                      IsEmissive;
+    public bool                      HasSelectiveEmissive;
 }
 
 public sealed class MicroVoxelWorldBlockCache
@@ -68,7 +69,8 @@ public sealed class MicroVoxelWorldBlockCache
                 ColliderBoxes         = boxes,
                 BaseFaceOcclusionMask = compiled.CombinedFaceOcclusionMask,
                 Supports4WayRotation  = def.supports4WayRotation,
-                IsEmissive            = def.isEmissive
+                IsEmissive            = def.isEmissive,
+                HasSelectiveEmissive  = compiled.Parts[0].HasSelectiveEmissiveFaces
             };
             HasAnyCustomBlocks = true;
         }
@@ -220,9 +222,9 @@ public sealed class MicroVoxelWorldBlockCache
                     if (DoesNeighborOcclude(paddedBlocks, paddedRotations, hasRotations, blockMeta, px - 1, py, pz, 4)) neighborFullMask |= 1 << 4;
                     if (DoesNeighborOcclude(paddedBlocks, paddedRotations, hasRotations, blockMeta, px + 1, py, pz, 5)) neighborFullMask |= 1 << 5;
 
-                    // Sample RGB block light at this cell (and adjacent air fallback if solid cell is 0)
+                    // Sample RGB block light at this cell (needed for non-emissive blocks AND selective-emissive housings!)
                     float lr = 0f, lg = 0f, lb = 0f;
-                    if (hasBlockLight && !tpl.IsEmissive)
+                    if (hasBlockLight && (!tpl.IsEmissive || tpl.HasSelectiveEmissive))
                     {
                         SampleBlockLightRGB(paddedLightR, paddedLightG, paddedLightB, px, py, pz, out lr, out lg, out lb);
                     }
@@ -262,7 +264,8 @@ public sealed class MicroVoxelWorldBlockCache
         if (vd == null || vd.QuadCount == 0) return;
 
         int quadCount = vd.QuadCount;
-        bool emissive = tpl.IsEmissive;
+        bool wholeBlockEmissive = tpl.IsEmissive && !tpl.HasSelectiveEmissive;
+        bool selectiveEmissive  = tpl.HasSelectiveEmissive;
 
         for (int q = 0; q < quadCount; q++)
         {
@@ -290,10 +293,12 @@ public sealed class MicroVoxelWorldBlockCache
                 outColors.Add(vd.Colors[srcV + c]);
                 outUVs.Add(vd.UVs[srcV + c]);
 
-                if (emissive)
+                float srcAlpha = vd.LightUVs[srcV + c].w;
+                bool vertSelfLit = wholeBlockEmissive || (selectiveEmissive && srcAlpha > 1.5f);
+                if (vertSelfLit)
                     outLightUVs.Add(new Vector4(1f, 1f, 1f, 2.0f));
                 else
-                    outLightUVs.Add(new Vector4(lr, lg, lb, vd.LightUVs[srcV + c].w));
+                    outLightUVs.Add(new Vector4(lr, lg, lb, srcAlpha));
             }
 
             int srcIdx = q * 6;
@@ -351,7 +356,7 @@ public sealed class MicroVoxelWorldBlockCache
         if (nbId == 0) return false;
 
         BurstBlockMeta nbMeta = blockMeta[nbId];
-        if (!nbMeta.Exists || !nbMeta.IsSolid || nbMeta.IsTransparent) return false;
+        if (!nbMeta.Exists || !nbMeta.IsSolid || nbMeta.IsTransparent || nbMeta.IsCutout) return false;
         if (!nbMeta.IsCustomMesh) return true;
 
         byte mask = nbMeta.FaceOcclusionMask;

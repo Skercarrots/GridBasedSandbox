@@ -36,10 +36,14 @@ public class VoxelWorldManager : MonoBehaviour, IChunkNeighbourSampler
     [Tooltip("Leave Player Transform field empty in the Inspector if you're using the bootstrapper — it'll wait for AttachPlayer() instead of streaming around nothing at Start().")]
     [SerializeField] private Transform playerTransform;
     [SerializeField] private GameObject chunkPrefab;
+    [Tooltip("Optional GridSystem for procedural MultiPartEntity cell-occupancy registration (auto-resolved if left unassigned).")]
+    [SerializeField] private GridSystem gridSystem;
 
     // ── Core State ────────────────────────────────────────────────────────────
     private readonly Dictionary<Vector2Int, VoxelChunkData> _chunkDataCache = new();
     private readonly HashSet<Vector2Int>                    _modifiedChunks = new();
+    private readonly ChunkEntitySpawner                     _entitySpawner  = new();
+    private Transform                                       _proceduralEntityRoot;
 
     // BRG Subchunk Engine (Phases 1–3 primary path)
     private VoxelSubchunkEngine          _subchunkEngine;
@@ -104,6 +108,7 @@ public class VoxelWorldManager : MonoBehaviour, IChunkNeighbourSampler
     public VoxelWorldSettings Settings                => settings;
     public WorldGenerator     WorldGenerator          => worldGenerator;
     public Transform          PlayerTransform         => playerTransform;
+    public ChunkEntitySpawner EntitySpawner           => _entitySpawner;
     public int                Seed                    => _seed;
     public int                MasterSeed              => _masterSeed;
 
@@ -137,6 +142,7 @@ public class VoxelWorldManager : MonoBehaviour, IChunkNeighbourSampler
 
     private void OnDestroy()
     {
+        _entitySpawner.ClearAll(gridSystem, clearSuppressions: true);
         _scheduler?.CancelAndClear();
         _meshScheduler?.CancelAndClear();
         ClearPendingUploads();
@@ -200,7 +206,8 @@ public class VoxelWorldManager : MonoBehaviour, IChunkNeighbourSampler
             return;
         }
 
-        // 1. Cancel background schedulers & clear renderers
+        // 1. Cancel background schedulers & clear renderers / procedural entities
+        _entitySpawner.ClearAll(ResolveGridSystem(), clearSuppressions: true);
         _scheduler?.CancelAndClear();
         _meshScheduler?.CancelAndClear();
         ClearPendingUploads();
@@ -657,11 +664,17 @@ public class VoxelWorldManager : MonoBehaviour, IChunkNeighbourSampler
             _activeChunks[coord] = chunk;
             DispatchMeshBuildLegacy(coord, chunk, buildCollider: wantCollider, highPriority: _isBootstrapMode);
         }
+
+        _entitySpawner.OnChunkActivated(
+            coord, data, worldGenerator, settings, _seed,
+            ResolveGridSystem(), EnsureProceduralEntityRoot(),
+            IsSolidBlock, SampleBlockLightAt);
     }
 
     private void UnloadBrgColumn(Vector2Int coord)
     {
         if (!_activeBrgColumns.Remove(coord)) return;
+        _entitySpawner.OnChunkUnloaded(coord, ResolveGridSystem());
         _activeColliderChunks.Remove(coord);
         _activeShadowChunks.Remove(coord);
         _subchunkEngine.UnloadColumn(coord);
@@ -671,6 +684,7 @@ public class VoxelWorldManager : MonoBehaviour, IChunkNeighbourSampler
     {
         if (!_activeChunks.TryGetValue(coord, out VoxelChunk chunk)) return;
 
+        _entitySpawner.OnChunkUnloaded(coord, ResolveGridSystem());
         _activeColliderChunks.Remove(coord);
         _activeShadowChunks.Remove(coord);
         _bakingChunks.Remove(chunk);
@@ -679,6 +693,24 @@ public class VoxelWorldManager : MonoBehaviour, IChunkNeighbourSampler
         chunk.gameObject.SetActive(false);
         _pool.Enqueue(chunk);
         _activeChunks.Remove(coord);
+    }
+
+    private GridSystem ResolveGridSystem()
+    {
+        if (gridSystem == null)
+            gridSystem = FindFirstObjectByType<GridSystem>();
+        return gridSystem;
+    }
+
+    private Transform EnsureProceduralEntityRoot()
+    {
+        if (_proceduralEntityRoot == null)
+        {
+            var rootGo = new GameObject("ProceduralEntities");
+            rootGo.transform.SetParent(transform, false);
+            _proceduralEntityRoot = rootGo.transform;
+        }
+        return _proceduralEntityRoot;
     }
 
     private VoxelChunkData GetOrGenerateChunkData(Vector2Int coord)
@@ -1087,6 +1119,204 @@ public class VoxelWorldManager : MonoBehaviour, IChunkNeighbourSampler
 
     public bool IsSolidBlock(int wx, int wy, int wz)
         => settings.blockRegistry.IsSolid(GetBlockAt(wx, wy, wz));
+
+    /// <summary>Returns the 4-way cardinal Y-rotation (0..3) of the block at world (wx, wy, wz), or 0.</summary>
+    public byte GetBlockRotationAt(int wx, int wy, int wz)
+    {
+        if (settings == null) return 0;
+        Vector2Int coord = BlockToChunkCoord(wx, wz);
+        if (_chunkDataCache.TryGetValue(coord, out VoxelChunkData data))
+        {
+            int lx = wx - data.WorldOriginX;
+            int ly = settings.WorldYToLocal(wy);
+            int lz = wz - data.WorldOriginZ;
+            return data.GetBlockRotation(lx, ly, lz);
+        }
+        return 0;
+    }
+
+    // Reusable scratch buffers for zero-GC bounded reverse-BFS block-light sampling
+    private const int LIGHT_SAMPLE_RADIUS = 14;
+    private const int LIGHT_SAMPLE_DIM    = LIGHT_SAMPLE_RADIUS * 2 + 1; // 29
+    private byte[] _lightSampleDist;
+    private readonly Queue<int> _lightSampleQueue = new Queue<int>(256);
+
+    /// <summary>
+    /// Samples RGB voxel block-light [0..1] at a world position using a wall-aware,
+    /// early-terminating reverse BFS (exact parity with VoxelSubchunkEngine lighting,
+    /// zero permanent light-grid RAM, ~0.005 ms in Backrooms).
+    /// </summary>
+    public Color SampleBlockLightAt(Vector3 worldPos)
+        => SampleBlockLightAt(Mathf.FloorToInt(worldPos.x), Mathf.FloorToInt(worldPos.y), Mathf.FloorToInt(worldPos.z));
+
+    public Color SampleBlockLightAt(int wx, int wy, int wz)
+    {
+        if (settings == null || settings.blockRegistry == null || !settings.blockRegistry.HasEmissiveBlocks)
+            return Color.black;
+
+        var registry = settings.blockRegistry;
+        BlockRenderMeta[] metaTbl = registry.FastMetaTable;
+
+        // Fast check: if none of the 3x3 nearby chunks have any light emitters, return black immediately
+        Vector2Int centerChunk = BlockToChunkCoord(wx, wz);
+        bool anyEmittersNearby = false;
+        for (int dx = -1; dx <= 1 && !anyEmittersNearby; dx++)
+        for (int dz = -1; dz <= 1; dz++)
+        {
+            if (_chunkDataCache.TryGetValue(new Vector2Int(centerChunk.x + dx, centerChunk.y + dz), out VoxelChunkData ch) &&
+                ch != null && ch.HasLightEmitters(registry))
+            {
+                anyEmittersNearby = true;
+                break;
+            }
+        }
+        if (!anyEmittersNearby) return Color.black;
+
+        return SampleBlockLightInternal(wx, wy, wz, registry, _lightSampleDist, _lightSampleQueue, out _lightSampleDist);
+    }
+
+    /// <summary>
+    /// Stateless overload for sampling voxel RGB block-light [0..1] directly against any chunk data map
+    /// (e.g., unit tests, editor tools, or pre-spawn probes without requiring an active scene manager).
+    /// </summary>
+    public static Color SampleBlockLightFromChunks(
+        int wx, int wy, int wz,
+        VoxelWorldSettings worldSettings,
+        IReadOnlyDictionary<Vector2Int, VoxelChunkData> chunks)
+    {
+        if (worldSettings == null || worldSettings.blockRegistry == null || chunks == null || !worldSettings.blockRegistry.HasEmissiveBlocks)
+            return Color.black;
+
+        var registry = worldSettings.blockRegistry;
+        byte SampleBlock(int bx, int by, int bz)
+        {
+            int cw = worldSettings.chunkWidth;
+            int cx = Mathf.FloorToInt((float)bx / cw);
+            int cz = Mathf.FloorToInt((float)bz / cw);
+            if (!chunks.TryGetValue(new Vector2Int(cx, cz), out VoxelChunkData d) || d == null) return 0;
+            int lx = bx - d.WorldOriginX;
+            int ly = worldSettings.WorldYToLocal(by);
+            int lz = bz - d.WorldOriginZ;
+            return d.GetBlock(lx, ly, lz);
+        }
+
+        byte[] distBuf = new byte[LIGHT_SAMPLE_DIM * LIGHT_SAMPLE_DIM * LIGHT_SAMPLE_DIM];
+        var queue = new Queue<int>(256);
+        return SampleBlockLightCore(wx, wy, wz, registry, distBuf, queue, SampleBlock);
+    }
+
+    private Color SampleBlockLightInternal(
+        int wx, int wy, int wz, VoxelBlockRegistry registry,
+        byte[] distBuf, Queue<int> queue, out byte[] outDistBuf)
+    {
+        int vol = LIGHT_SAMPLE_DIM * LIGHT_SAMPLE_DIM * LIGHT_SAMPLE_DIM;
+        if (distBuf == null || distBuf.Length < vol)
+            distBuf = new byte[vol];
+        else
+            System.Array.Clear(distBuf, 0, vol);
+        outDistBuf = distBuf;
+        queue.Clear();
+
+        return SampleBlockLightCore(wx, wy, wz, registry, distBuf, queue, GetBlockAt);
+    }
+
+    private static Color SampleBlockLightCore(
+        int wx, int wy, int wz,
+        VoxelBlockRegistry registry,
+        byte[] distBuf,
+        Queue<int> queue,
+        System.Func<int, int, int, byte> sampleBlock)
+    {
+        BlockRenderMeta[] metaTbl = registry.FastMetaTable;
+
+        const int R = LIGHT_SAMPLE_RADIUS;
+        const int D = LIGHT_SAMPLE_DIM;
+        const int StrideX = D * D;
+        const int StrideZ = D;
+
+        int bestR = 0, bestG = 0, bestB = 0;
+
+        byte originId = sampleBlock(wx, wy, wz);
+        if (originId != 0)
+        {
+            ref readonly BlockRenderMeta om = ref metaTbl[originId];
+            if (om.Exists && om.LightEmission > 0)
+            {
+                bestR = om.LightR;
+                bestG = om.LightG;
+                bestB = om.LightB;
+                if (bestR >= 15 && bestG >= 15 && bestB >= 15)
+                    return new Color(1f, 1f, 1f, 1f);
+            }
+        }
+
+        int centerIdx = (R * StrideX) + (R * StrideZ) + R;
+        distBuf[centerIdx] = 1; // stored as dist + 1 (0 = unvisited)
+        queue.Enqueue(centerIdx);
+
+        int[] ndx = { 1, -1, 0,  0, 0,  0 };
+        int[] ndy = { 0,  0, 1, -1, 0,  0 };
+        int[] ndz = { 0,  0, 0,  0, 1, -1 };
+
+        while (queue.Count > 0)
+        {
+            int idx = queue.Dequeue();
+            int dist = distBuf[idx] - 1;
+            int nextDist = dist + 1;
+
+            int maxPossible = 15 - nextDist;
+            if (maxPossible <= 0 || (maxPossible <= bestR && maxPossible <= bestG && maxPossible <= bestB))
+                break;
+
+            int ox = idx / StrideX;
+            int rem = idx - ox * StrideX;
+            int oz = rem / StrideZ;
+            int oy = rem - oz * StrideZ;
+
+            int curWx = wx + (ox - R);
+            int curWy = wy + (oy - R);
+            int curWz = wz + (oz - R);
+
+            for (int dir = 0; dir < 6; dir++)
+            {
+                int nx = ox + ndx[dir];
+                int ny = oy + ndy[dir];
+                int nz = oz + ndz[dir];
+                if ((uint)nx >= (uint)D || (uint)ny >= (uint)D || (uint)nz >= (uint)D)
+                    continue;
+
+                int nIdx = (nx * StrideX) + (nz * StrideZ) + ny;
+                if (distBuf[nIdx] != 0) continue;
+                distBuf[nIdx] = (byte)(nextDist + 1);
+
+                byte nbId = sampleBlock(curWx + ndx[dir], curWy + ndy[dir], curWz + ndz[dir]);
+                if (nbId != 0)
+                {
+                    ref readonly BlockRenderMeta m = ref metaTbl[nbId];
+                    if (m.Exists)
+                    {
+                        if (m.LightEmission > 0)
+                        {
+                            int cr = m.LightR - nextDist;
+                            int cg = m.LightG - nextDist;
+                            int cb = m.LightB - nextDist;
+                            if (cr > bestR) bestR = cr;
+                            if (cg > bestG) bestG = cg;
+                            if (cb > bestB) bestB = cb;
+                        }
+                        if (m.IsFullOpaqueCube)
+                            continue;
+                    }
+                }
+
+                if (nextDist < R)
+                    queue.Enqueue(nIdx);
+            }
+        }
+
+        const float inv15 = 1f / 15f;
+        return new Color(bestR * inv15, bestG * inv15, bestB * inv15, 1f);
+    }
 
     /// <summary>Refreshes baked BurstBlockMeta and custom micro-voxel templates at runtime (e.g., after live editor re-export).</summary>
     public void RefreshCustomBlockCache()

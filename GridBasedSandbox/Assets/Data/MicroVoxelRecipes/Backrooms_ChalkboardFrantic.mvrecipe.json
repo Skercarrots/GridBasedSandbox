@@ -1,0 +1,88 @@
+{
+  "schemaVersion": 1,
+  "assetName": "Backrooms_ChalkboardFrantic",
+  "displayName": "Backrooms Chalkboard (Scribbles)",
+  "resolution": 16,
+  "gridSize": [2, 1, 1],
+  "anchorCell": [0, 0, 0],
+  "outputMode": "StaticVoxelBlock",
+  "textureMode": "VertexColors",
+  "enableMicroAO": true,
+  "allowFloating": true,
+  "overwritePolicy": "ifUnmodified",
+  "notes": "Rare eerie wall-mounted chalkboard facing +Z with worn dark aluminum frame, frantic chalk spirals, tally marks, crossed-out X mark, and erratic arrows in white, pale yellow, and faded red chalk.",
+  "block": {
+    "supports4WayRotation": true,
+    "isUnbreakable": false,
+    "isEmissive": false,
+    "lightEmission": 0,
+    "devMenu": {
+      "register": true,
+      "category": "Backrooms Props",
+      "defaultAmount": 64
+    }
+  },
+  "palette": {
+    "frame_metal":  "#3E434B",
+    "frame_dark":   "#2B2F36",
+    "slate_dark":   "#1A1F21",
+    "slate_smudge": "#2E3538",
+    "chalk_white":  "#DDDCD2",
+    "chalk_faint":  "#8B9394",
+    "chalk_yellow": "#E0C86B",
+    "chalk_red":    "#C85246"
+  },
+  "parts": [
+    {
+      "name": "chalkboard_frantic",
+      "ops": [
+        { "op": "box", "min": [0, 1, 0], "max": [31, 15, 0], "color": "slate_dark" },
+        { "op": "box", "min": [0, 1, 0], "max": [31, 1, 1],  "color": "frame_metal" },
+        { "op": "box", "min": [0, 15, 0],"max": [31, 15, 1], "color": "frame_metal" },
+        { "op": "box", "min": [0, 1, 0], "max": [0, 15, 1],  "color": "frame_metal", "mirror": ["x"] },
+        { "op": "box", "min": [3, 1, 2], "max": [28, 1, 2],  "color": "frame_dark" },
+        { "op": "voxels", "coords": [[9, 2, 2], [20, 2, 2]], "color": "chalk_red" },
+
+        { "op": "dither", "min": [1, 2, 0], "max": [30, 14, 0], "target": "slate_dark", "alt": "slate_smudge", "chance": 0.26, "seed": 711 },
+
+        { "op": "paintFace", "min": [3, 10, 0], "max": [3, 13, 0], "face": "+Z", "color": "chalk_white" },
+        { "op": "paintFace", "min": [5, 10, 0], "max": [5, 13, 0], "face": "+Z", "color": "chalk_white" },
+        { "op": "paintFace", "min": [7, 10, 0], "max": [7, 13, 0], "face": "+Z", "color": "chalk_white" },
+        { "op": "paintFace", "min": [9, 10, 0], "max": [9, 13, 0], "face": "+Z", "color": "chalk_white" },
+        { "op": "paintFace", "min": [3, 11, 0], "max": [4, 11, 0], "face": "+Z", "color": "chalk_red" },
+        { "op": "paintFace", "min": [5, 12, 0], "max": [7, 12, 0], "face": "+Z", "color": "chalk_red" },
+        { "op": "paintFace", "min": [8, 13, 0], "max": [9, 13, 0], "face": "+Z", "color": "chalk_red" },
+
+        { "op": "paintFace", "min": [3, 5, 0],  "max": [9, 5, 0],  "face": "+Z", "color": "chalk_faint" },
+        { "op": "paintFace", "min": [4, 7, 0],  "max": [8, 7, 0],  "face": "+Z", "color": "chalk_yellow" },
+        { "op": "paintFace", "min": [4, 3, 0],  "max": [10, 3, 0], "face": "+Z", "color": "chalk_white" },
+
+        { "op": "paintFace", "min": [13, 12, 0],"max": [19, 12, 0],"face": "+Z", "color": "chalk_white" },
+        { "op": "paintFace", "min": [19, 6, 0], "max": [19, 12, 0],"face": "+Z", "color": "chalk_white" },
+        { "op": "paintFace", "min": [13, 6, 0], "max": [19, 6, 0], "face": "+Z", "color": "chalk_white" },
+        { "op": "paintFace", "min": [13, 6, 0], "max": [13, 10, 0],"face": "+Z", "color": "chalk_white" },
+        { "op": "paintFace", "min": [15, 10, 0],"max": [17, 10, 0],"face": "+Z", "color": "chalk_yellow" },
+        { "op": "paintFace", "min": [17, 8, 0], "max": [17, 10, 0],"face": "+Z", "color": "chalk_yellow" },
+        { "op": "paintFace", "min": [15, 8, 0], "max": [16, 8, 0], "face": "+Z", "color": "chalk_red" },
+
+        { "op": "paintFace", "min": [12, 3, 0], "max": [20, 3, 0], "face": "+Z", "color": "chalk_faint" },
+        { "op": "paintFace", "min": [15, 4, 0], "max": [15, 5, 0], "face": "+Z", "color": "chalk_yellow" },
+
+        { "op": "paintFace", "min": [23, 12, 0],"max": [23, 12, 0],"face": "+Z", "color": "chalk_red" },
+        { "op": "paintFace", "min": [24, 11, 0],"max": [24, 11, 0],"face": "+Z", "color": "chalk_red" },
+        { "op": "paintFace", "min": [25, 10, 0],"max": [26, 10, 0],"face": "+Z", "color": "chalk_red" },
+        { "op": "paintFace", "min": [27, 9, 0], "max": [27, 9, 0], "face": "+Z", "color": "chalk_red" },
+        { "op": "paintFace", "min": [28, 8, 0], "max": [28, 8, 0], "face": "+Z", "color": "chalk_red" },
+        { "op": "paintFace", "min": [28, 12, 0],"max": [28, 12, 0],"face": "+Z", "color": "chalk_red" },
+        { "op": "paintFace", "min": [27, 11, 0],"max": [27, 11, 0],"face": "+Z", "color": "chalk_red" },
+        { "op": "paintFace", "min": [24, 9, 0], "max": [24, 9, 0], "face": "+Z", "color": "chalk_red" },
+        { "op": "paintFace", "min": [23, 8, 0], "max": [23, 8, 0], "face": "+Z", "color": "chalk_red" },
+
+        { "op": "paintFace", "min": [22, 5, 0], "max": [29, 5, 0], "face": "+Z", "color": "chalk_white" },
+        { "op": "paintFace", "min": [28, 6, 0], "max": [28, 6, 0], "face": "+Z", "color": "chalk_white" },
+        { "op": "paintFace", "min": [28, 4, 0], "max": [28, 4, 0], "face": "+Z", "color": "chalk_white" },
+        { "op": "paintFace", "min": [23, 3, 0], "max": [27, 3, 0], "face": "+Z", "color": "chalk_yellow" }
+      ]
+    }
+  ]
+}

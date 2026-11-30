@@ -1,0 +1,66 @@
+{
+  "schemaVersion": 1,
+  "assetName": "Backrooms_DroppedBinderStack",
+  "displayName": "Backrooms Dropped Report Stack",
+  "resolution": 32,
+  "outputMode": "StaticVoxelBlock",
+  "textureMode": "VertexColors",
+  "enableMicroAO": true,
+  "overwritePolicy": "ifUnmodified",
+  "notes": "Resolution-32 slim corporate navy binder sleeve with spilled cream report sheets fanning onto the carpet, a sleek 5-voxel ballpoint pen with metal tip, and one small pink sticky note.",
+  "block": {
+    "supports4WayRotation": true,
+    "isUnbreakable": false,
+    "isEmissive": false,
+    "lightEmission": 0,
+    "devMenu": {
+      "register": true,
+      "category": "Backrooms Props",
+      "defaultAmount": 64
+    }
+  },
+  "palette": {
+    "binder_blue": "#435567",
+    "binder_dark": "#2F3D4B",
+    "binder_tag":  "#DCD5BC",
+    "paper_light": "#EAE2C9",
+    "paper_aged":  "#D7CDA9",
+    "paper_text":  "#787264",
+    "text_faint":  "#A39B87",
+    "pen_body":    "#2A4A78",
+    "pen_metal":   "#C8CAC4",
+    "postit_pink": "#DD9385",
+    "postit_ink":  "#6E504B"
+  },
+  "parts": [
+    {
+      "name": "dropped_stack",
+      "pivot": "bottomCenter",
+      "ops": [
+        { "op": "box", "min": [4, 0, 14], "max": [14, 0, 26], "color": "binder_blue" },
+        { "op": "box", "min": [4, 0, 14], "max": [5, 2, 26],  "color": "binder_dark" },
+        { "op": "voxels", "coords": [[4, 1, 18], [4, 1, 19], [4, 1, 20], [4, 1, 21]], "color": "binder_tag" },
+        { "op": "box", "min": [6, 1, 15], "max": [13, 1, 25], "color": "paper_light" },
+        { "op": "paintFace", "min": [7, 1, 23], "max": [11, 1, 23], "face": "+Y", "color": "paper_text" },
+        { "op": "paintFace", "min": [7, 1, 21], "max": [12, 1, 21], "face": "+Y", "color": "text_faint" },
+        { "op": "paintFace", "min": [7, 1, 19], "max": [11, 1, 19], "face": "+Y", "color": "paper_text" },
+        { "op": "paintFace", "min": [7, 1, 17], "max": [10, 1, 17], "face": "+Y", "color": "text_faint" },
+
+        { "op": "box", "min": [15, 0, 8], "max": [23, 0, 17], "color": "paper_aged" },
+        { "op": "paintFace", "min": [16, 0, 15], "max": [21, 0, 15], "face": "+Y", "color": "paper_text" },
+        { "op": "paintFace", "min": [16, 0, 13], "max": [22, 0, 13], "face": "+Y", "color": "text_faint" },
+        { "op": "paintFace", "min": [16, 0, 11], "max": [20, 0, 11], "face": "+Y", "color": "paper_text" },
+
+        { "op": "box", "min": [6, 0, 3], "max": [15, 0, 10], "color": "paper_light" },
+        { "op": "paintFace", "min": [8, 0, 8], "max": [13, 0, 8], "face": "+Y", "color": "paper_text" },
+        { "op": "paintFace", "min": [8, 0, 6], "max": [12, 0, 6], "face": "+Y", "color": "text_faint" },
+
+        { "op": "box", "min": [21, 0, 21], "max": [25, 0, 21], "color": "pen_body" },
+        { "op": "voxels", "coords": [[26, 0, 21], [22, 0, 21]], "color": "pen_metal" },
+
+        { "op": "box", "min": [18, 0, 24], "max": [20, 0, 26], "color": "postit_pink" },
+        { "op": "paintFace", "min": [18, 0, 25], "max": [19, 0, 25], "face": "+Y", "color": "postit_ink" }
+      ]
+    }
+  ]
+}

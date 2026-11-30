@@ -1,0 +1,51 @@
+{
+  "schemaVersion": 1,
+  "assetName": "Backrooms_SinglePaperSheet",
+  "displayName": "Backrooms Single Paper Sheet",
+  "resolution": 32,
+  "outputMode": "StaticVoxelBlock",
+  "textureMode": "VertexColors",
+  "enableMicroAO": true,
+  "overwritePolicy": "ifUnmodified",
+  "notes": "Resolution-32 true-scale US Letter/A4 yellowed office sheet (22x31cm, 3.1cm thin) with crisp 1-voxel margins, varied typed text rows, red header stamp, dog-eared corner, and signature mark.",
+  "block": {
+    "supports4WayRotation": true,
+    "isUnbreakable": false,
+    "isEmissive": false,
+    "lightEmission": 0,
+    "devMenu": {
+      "register": true,
+      "category": "Backrooms Props",
+      "defaultAmount": 64
+    }
+  },
+  "palette": {
+    "paper_light": "#EAE2C9",
+    "paper_aged":  "#DDD3B4",
+    "paper_fold":  "#C8BC98",
+    "paper_text":  "#7A7466",
+    "text_faint":  "#A69E8A",
+    "ink_red":     "#A8463E"
+  },
+  "parts": [
+    {
+      "name": "single_sheet",
+      "pivot": "bottomCenter",
+      "ops": [
+        { "op": "box", "min": [11, 0, 9], "max": [18, 0, 19], "color": "paper_light" },
+        { "op": "box", "min": [11, 0, 9], "max": [18, 0, 9],  "color": "paper_aged" },
+        { "op": "box", "min": [18, 0, 9], "max": [18, 0, 18], "color": "paper_aged" },
+
+        { "op": "voxels", "coords": [[18, 0, 19], [17, 0, 19], [18, 0, 18]], "color": "paper_fold" },
+        { "op": "paintFace", "min": [17, 0, 18], "max": [17, 0, 18], "face": "+Y", "color": "paper_aged" },
+
+        { "op": "paintFace", "min": [12, 0, 17], "max": [15, 0, 17], "face": "+Y", "color": "ink_red" },
+        { "op": "paintFace", "min": [12, 0, 15], "max": [16, 0, 15], "face": "+Y", "color": "paper_text" },
+        { "op": "paintFace", "min": [12, 0, 14], "max": [15, 0, 14], "face": "+Y", "color": "text_faint" },
+        { "op": "paintFace", "min": [12, 0, 12], "max": [16, 0, 12], "face": "+Y", "color": "paper_text" },
+        { "op": "paintFace", "min": [12, 0, 11], "max": [14, 0, 11], "face": "+Y", "color": "text_faint" },
+        { "op": "paintFace", "min": [15, 0, 10], "max": [16, 0, 10], "face": "+Y", "color": "paper_text" }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,59 @@
+{
+  "schemaVersion": 1,
+  "assetName": "Backrooms_TwoLoosePapers",
+  "displayName": "Backrooms Two Loose Papers",
+  "resolution": 32,
+  "outputMode": "StaticVoxelBlock",
+  "textureMode": "VertexColors",
+  "enableMicroAO": true,
+  "overwritePolicy": "ifUnmodified",
+  "notes": "Resolution-32 pair of true-scale orthogonally dropped office pages—an aged memo with a delicate curved coffee ring stain and a cleaner cream letter sheet—plus one thin 3x3 pale-blue sticky note.",
+  "block": {
+    "supports4WayRotation": true,
+    "isUnbreakable": false,
+    "isEmissive": false,
+    "lightEmission": 0,
+    "devMenu": {
+      "register": true,
+      "category": "Backrooms Props",
+      "defaultAmount": 64
+    }
+  },
+  "palette": {
+    "paper_light":  "#EAE2C9",
+    "paper_aged":   "#D8CEA9",
+    "paper_edge":   "#C8BC96",
+    "paper_text":   "#787264",
+    "text_faint":   "#A29A86",
+    "coffee_dark":  "#9F7D52",
+    "coffee_light": "#BEA279",
+    "ink_red":      "#A6473F",
+    "postit_blue":  "#8BB3C4",
+    "postit_ink":   "#556F7C"
+  },
+  "parts": [
+    {
+      "name": "two_loose_papers",
+      "pivot": "bottomCenter",
+      "ops": [
+        { "op": "box", "min": [5, 0, 5], "max": [12, 0, 15], "color": "paper_aged" },
+        { "op": "box", "min": [5, 0, 5], "max": [12, 0, 5],  "color": "paper_edge" },
+        { "op": "paintFace", "min": [6, 0, 13], "max": [10, 0, 13], "face": "+Y", "color": "paper_text" },
+        { "op": "paintFace", "min": [6, 0, 11], "max": [11, 0, 11], "face": "+Y", "color": "text_faint" },
+        { "op": "paintFace", "min": [6, 0, 9],  "max": [9, 0, 9],   "face": "+Y", "color": "paper_text" },
+        { "op": "paintFace", "min": [6, 0, 7],  "max": [8, 0, 7],   "face": "+Y", "color": "text_faint" },
+        { "op": "voxels", "coords": [[9, 0, 7], [10, 0, 7], [11, 0, 8], [10, 0, 9]], "color": "coffee_dark" },
+        { "op": "voxels", "coords": [[11, 0, 7], [9, 0, 8]], "color": "coffee_light" },
+
+        { "op": "box", "min": [14, 0, 15], "max": [24, 0, 22], "color": "paper_light" },
+        { "op": "box", "min": [24, 0, 15], "max": [24, 0, 22], "color": "paper_aged" },
+        { "op": "paintFace", "min": [16, 0, 20], "max": [21, 0, 20], "face": "+Y", "color": "ink_red" },
+        { "op": "paintFace", "min": [16, 0, 18], "max": [22, 0, 18], "face": "+Y", "color": "paper_text" },
+        { "op": "paintFace", "min": [16, 0, 17], "max": [20, 0, 17], "face": "+Y", "color": "text_faint" },
+
+        { "op": "box", "min": [21, 0, 7], "max": [23, 0, 9], "color": "postit_blue" },
+        { "op": "paintFace", "min": [21, 0, 8], "max": [22, 0, 8], "face": "+Y", "color": "postit_ink" }
+      ]
+    }
+  ]
+}

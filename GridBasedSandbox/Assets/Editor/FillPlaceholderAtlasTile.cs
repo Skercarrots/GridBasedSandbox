@@ -50,22 +50,29 @@ public static class FillPlaceholderAtlasTile
         int atlasWidth  = texture.width;
         int atlasHeight = texture.height;
 
-        // Assume 4 tiles per row/col (matching VoxelWorldSettings.atlasSize default)
-        int atlasTileCount = 4;
+        // Detect atlas grid size from Overworld WorldSettings (supports both 4x4 and 8x8 atlases)
+        int atlasTileCount = 8;
+        var owSettings = AssetDatabase.LoadAssetAtPath<VoxelWorldSettings>(
+            "Assets/ScriptableObjects/Voxel World/World Settings/WorldSettings.asset");
+        if (owSettings != null && owSettings.atlasSize >= 1)
+            atlasTileCount = owSettings.atlasSize;
+        else if (atlasWidth < 128)
+            atlasTileCount = 4;
+
         int tileW = atlasWidth / atlasTileCount;
         int tileH = atlasHeight / atlasTileCount;
 
-        // The atlas uses top-left origin for tile rows, but Texture2D uses bottom-left.
-        // Tile (3,3) in atlas space (col=3, row=3 from top) → pixel Y starts at bottom.
-        int pixelX = TileCol * tileW;
-        int pixelY = atlasHeight - (TileRow + 1) * tileH; // flip Y
-
-        // Fill with white
+        // Fill both legacy (3,3) and canonical bottom-right (atlasTileCount-1, atlasTileCount-1) with pure white
         Color white = Color.white;
-        for (int x = pixelX; x < pixelX + tileW; x++)
-        for (int y = pixelY; y < pixelY + tileH; y++)
+        var slots = new[] { new Vector2Int(TileCol, TileRow), new Vector2Int(atlasTileCount - 1, atlasTileCount - 1) };
+        foreach (var slot in slots)
         {
-            texture.SetPixel(x, y, white);
+            if (slot.x >= atlasTileCount || slot.y >= atlasTileCount) continue;
+            int pixelX = slot.x * tileW;
+            int pixelY = atlasHeight - (slot.y + 1) * tileH; // flip Y
+            for (int x = pixelX; x < pixelX + tileW; x++)
+            for (int y = pixelY; y < pixelY + tileH; y++)
+                texture.SetPixel(x, y, white);
         }
 
         texture.Apply();

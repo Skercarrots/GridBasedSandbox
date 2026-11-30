@@ -27,6 +27,8 @@ public sealed class MicroVoxelCompiledMeshData
     public int           SolidVoxelCount;
     public int           QuadCount;
     public byte          FaceOcclusionMask;
+    /// <summary>True when at least one palette color on the source model was flagged emissive (selective per-face self-lit).</summary>
+    public bool          HasSelectiveEmissiveFaces;
 
     public List<Vector3> Positions = new(256);
     public List<Vector3> Normals   = new(256);
@@ -108,6 +110,7 @@ public static class MicroVoxelMeshCompiler
     {
         public bool Valid;
         public byte ColorIndex;
+        public bool IsEmissive;
         public byte AoPacked;  // ao0 | (ao1<<2) | (ao2<<4) | (ao3<<6)
         public bool CanMergeU;
         public bool CanMergeV;
@@ -135,7 +138,7 @@ public static class MicroVoxelMeshCompiler
             : null;
 
         var data = CompileGrid(
-            grid, faceOverrides, model.resolution, model.palette,
+            grid, faceOverrides, model.resolution, model.palette, model.paletteEmissive,
             model.textureMode, model.enableMicroAO, originOffset,
             partName: model.name, partId: 0, parentPartId: -1, pivotModelUnits: Vector3.zero,
             targetMeshIndex: 0, bakedQuads: bakedQuads);
@@ -189,7 +192,7 @@ public static class MicroVoxelMeshCompiler
             Vector3 originOffset = ComputeOriginOffset(originMode, part.pivot, res);
 
             var data = CompileGrid(
-                part.voxels, overrides, res, model.palette,
+                part.voxels, overrides, res, model.palette, model.paletteEmissive,
                 model.textureMode, model.enableMicroAO, originOffset,
                 partName: part.partName,
                 partId: part.partId,
@@ -233,6 +236,7 @@ public static class MicroVoxelMeshCompiler
         Dictionary<int, byte> faceOverrides,
         int res,
         List<Color32> palette,
+        List<bool> paletteEmissive,
         MicroVoxelTextureMode textureMode,
         bool enableMicroAO,
         Vector3 originOffset,
@@ -243,13 +247,15 @@ public static class MicroVoxelMeshCompiler
         int targetMeshIndex,
         List<MicroVoxelBakedQuadRect> bakedQuads)
     {
+        bool hasAnyEmissivePalette = HasAnyEmissive(paletteEmissive, palette != null ? palette.Count : 0);
         var output = new MicroVoxelCompiledMeshData
         {
-            PartName          = partName,
-            PartId            = partId,
-            ParentPartId      = parentPartId,
-            PivotInModelUnits = pivotModelUnits,
-            FaceOcclusionMask = MicroVoxelModelAsset.ComputeFaceOcclusionMask(grid, res)
+            PartName                  = partName,
+            PartId                    = partId,
+            ParentPartId              = parentPartId,
+            PivotInModelUnits         = pivotModelUnits,
+            FaceOcclusionMask         = MicroVoxelModelAsset.ComputeFaceOcclusionMask(grid, res),
+            HasSelectiveEmissiveFaces = hasAnyEmissivePalette
         };
 
         int solidCount = 0;
@@ -297,9 +303,10 @@ public static class MicroVoxelMeshCompiler
                             continue;
 
                         byte faceColor = ResolveFaceColor(baseCol, vx, vy, vz, face, res, faceOverrides);
+                        bool isEmissiveFace = hasAnyEmissivePalette && IsColorEmissive(paletteEmissive, faceColor);
 
                         int ao0, ao1, ao2, ao3;
-                        if (enableMicroAO)
+                        if (enableMicroAO && !isEmissiveFace)
                         {
                             ao0 = ComputeCornerAO(grid, res, face, 0, nx, ny, nz);
                             ao1 = ComputeCornerAO(grid, res, face, 1, nx, ny, nz);
@@ -317,6 +324,7 @@ public static class MicroVoxelMeshCompiler
                         {
                             Valid      = true,
                             ColorIndex = faceColor,
+                            IsEmissive = isEmissiveFace,
                             AoPacked   = (byte)(ao0 | (ao1 << 2) | (ao2 << 4) | (ao3 << 6)),
                             CanMergeU  = canU,
                             CanMergeV  = canV
@@ -460,10 +468,21 @@ public static class MicroVoxelMeshCompiler
         output.UVs.Add(new Vector2(1f, 1f));
         output.UVs.Add(new Vector2(1f, 0f));
 
-        output.LightUVs.Add(new Vector4(0f, 0f, 0f, faceShade * MicroAoCurve[ao0]));
-        output.LightUVs.Add(new Vector4(0f, 0f, 0f, faceShade * MicroAoCurve[ao1]));
-        output.LightUVs.Add(new Vector4(0f, 0f, 0f, faceShade * MicroAoCurve[ao2]));
-        output.LightUVs.Add(new Vector4(0f, 0f, 0f, faceShade * MicroAoCurve[ao3]));
+        if (cell.IsEmissive)
+        {
+            // LightUVs.a = 2.0 (> 1.5) triggers self-lit emissive path in VoxelMicroVoxel.shader
+            output.LightUVs.Add(new Vector4(1f, 1f, 1f, 2.0f));
+            output.LightUVs.Add(new Vector4(1f, 1f, 1f, 2.0f));
+            output.LightUVs.Add(new Vector4(1f, 1f, 1f, 2.0f));
+            output.LightUVs.Add(new Vector4(1f, 1f, 1f, 2.0f));
+        }
+        else
+        {
+            output.LightUVs.Add(new Vector4(0f, 0f, 0f, faceShade * MicroAoCurve[ao0]));
+            output.LightUVs.Add(new Vector4(0f, 0f, 0f, faceShade * MicroAoCurve[ao1]));
+            output.LightUVs.Add(new Vector4(0f, 0f, 0f, faceShade * MicroAoCurve[ao2]));
+            output.LightUVs.Add(new Vector4(0f, 0f, 0f, faceShade * MicroAoCurve[ao3]));
+        }
 
         // Flip diagonal when needed to eliminate AO interpolation creases
         if (ao0 + ao2 < ao1 + ao3)
@@ -608,7 +627,7 @@ public static class MicroVoxelMeshCompiler
     private static bool CellsCanMerge(in SliceCell a, in SliceCell b, bool bakedTexMode)
     {
         if (!b.Valid) return false;
-        if (a.AoPacked != b.AoPacked || a.CanMergeU != b.CanMergeU || a.CanMergeV != b.CanMergeV)
+        if (a.IsEmissive != b.IsEmissive || a.AoPacked != b.AoPacked || a.CanMergeU != b.CanMergeU || a.CanMergeV != b.CanMergeV)
             return false;
         return bakedTexMode || a.ColorIndex == b.ColorIndex;
     }
@@ -693,6 +712,20 @@ public static class MicroVoxelMeshCompiler
         }
         return baseColor;
     }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static bool HasAnyEmissive(List<bool> paletteEmissive, int paletteCount)
+    {
+        if (paletteEmissive == null || paletteEmissive.Count <= 1) return false;
+        int limit = paletteCount > 0 ? Mathf.Min(paletteEmissive.Count, paletteCount) : paletteEmissive.Count;
+        for (int i = 1; i < limit; i++)
+            if (paletteEmissive[i]) return true;
+        return false;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static bool IsColorEmissive(List<bool> paletteEmissive, byte idx)
+        => idx != 0 && paletteEmissive != null && idx < paletteEmissive.Count && paletteEmissive[idx];
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static Color32 ResolvePaletteColor(List<Color32> palette, byte idx)

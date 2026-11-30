@@ -1,0 +1,27 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: f5fe6d70c05e1de4fb4853a42b6bddbf, type: 3}
+  m_Name: Backrooms_ChalkboardNotes_MultiBlock
+  m_EditorClassIdentifier: Assembly-CSharp::MicroVoxelMultiBlockTemplate
+  assemblyName: Backrooms Chalkboard (Notes)
+  gridSize: {x: 2, y: 1, z: 1}
+  anchorOffset: {x: 0, y: 0, z: 0}
+  supports4WayRotation: 1
+  cells:
+  - localOffset: {x: 0, y: 0, z: 0}
+    blockType: {fileID: 11400000, guid: 86d8461a4bfc6ee4ca3a04efac1520a6, type: 2}
+    blockId: 76
+  - localOffset: {x: 1, y: 0, z: 0}
+    blockType: {fileID: 11400000, guid: f091471b1bef2db479410dbdef2982ab, type: 2}
+    blockId: 77
+  linkedStructureTemplate: {fileID: 11400000, guid: fbd1135fefc74384395708d9eb6dc189, type: 2}
+  linkedItemData: {fileID: 11400000, guid: eb23357e93a48244e9cd1fc7aba39960, type: 2}

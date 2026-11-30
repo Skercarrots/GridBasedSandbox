@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using UnityEditor;
 using UnityEngine;
+using UnityEngine.Rendering;
 
 // ─────────────────────────────────────────────────────────────────────────────
 //  MicroVoxelEntityExporter — One-click Multi-Part Entity Prefab + Material +
@@ -10,6 +11,33 @@ using UnityEngine;
 //  (+ optional MicroVoxelPartRig / ScriptRunner / RobotInteraction / DevMenu
 //  Palette) exporter for MicroVoxelModelAsset.
 // ─────────────────────────────────────────────────────────────────────────────
+
+public struct MicroVoxelEntityExportOptions
+{
+    public string DisplayName;
+    public bool   RegisterInDevMenuPalette;
+    public string DevMenuCategory;
+    public int    DevMenuDefaultAmount;
+    public bool   RecordUndo;
+    public bool   DeferAssetDatabaseSave;
+    public bool   UseSoftwareThumbnail;
+    public string QaContactSheetPath;
+
+    public static MicroVoxelEntityExportOptions DefaultGui(bool registerInDevMenuPalette = true)
+    {
+        return new MicroVoxelEntityExportOptions
+        {
+            DisplayName              = null,
+            RegisterInDevMenuPalette = registerInDevMenuPalette,
+            DevMenuCategory          = "Entities",
+            DevMenuDefaultAmount     = 1,
+            RecordUndo               = true,
+            DeferAssetDatabaseSave   = false,
+            UseSoftwareThumbnail     = false,
+            QaContactSheetPath       = null
+        };
+    }
+}
 
 public struct MicroVoxelEntityExportReport
 {
@@ -25,6 +53,7 @@ public struct MicroVoxelEntityExportReport
     public int        TotalBoxColliders;
     public string     PrefabPath;
     public string     ItemDataPath;
+    public string     QaContactSheetPath;
 }
 
 public static class MicroVoxelEntityExporter
@@ -37,6 +66,13 @@ public static class MicroVoxelEntityExporter
     public static MicroVoxelEntityExportReport ExportEntity(
         MicroVoxelModelAsset model,
         bool registerInDevMenuPalette = true)
+    {
+        return ExportEntity(model, MicroVoxelEntityExportOptions.DefaultGui(registerInDevMenuPalette));
+    }
+
+    public static MicroVoxelEntityExportReport ExportEntity(
+        MicroVoxelModelAsset model,
+        in MicroVoxelEntityExportOptions options)
     {
         var report = new MicroVoxelEntityExportReport();
         if (model == null)
@@ -52,8 +88,9 @@ public static class MicroVoxelEntityExporter
             return report;
         }
 
-        string safeName = SanitizeAssetName(model.name);
-        string genDir   = $"{GeneratedRootDir}/{safeName}";
+        string safeName    = SanitizeAssetName(model.name);
+        string displayName = string.IsNullOrWhiteSpace(options.DisplayName) ? safeName : options.DisplayName.Trim();
+        string genDir      = $"{GeneratedRootDir}/{safeName}";
         EnsureFolder(PrefabOutputDir);
         EnsureFolder(ItemDataOutputDir);
         EnsureFolder(genDir);
@@ -91,17 +128,22 @@ public static class MicroVoxelEntityExporter
 
         // 4. Save or update per-part Mesh assets (preserving GUIDs across re-exports via CopySerialized)
         var partMeshesById = new Dictionary<int, Mesh>(compiled.Parts.Count);
+        var activePartMeshPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         for (int i = 0; i < compiled.Parts.Count; i++)
         {
             var partData = compiled.Parts[i];
             if (partData.VertexCount == 0) continue;
 
             string meshPath = $"{genDir}/{safeName}_Part_{partData.PartId}.asset";
+            activePartMeshPaths.Add(meshPath);
             Mesh tempMesh = partData.BuildUnityMesh($"{safeName}_{partData.PartName}");
             Mesh savedMesh = SaveOrUpdateMeshAsset(tempMesh, meshPath);
             UnityEngine.Object.DestroyImmediate(tempMesh);
             partMeshesById[partData.PartId] = savedMesh;
         }
+
+        // Remove stale orphaned per-part meshes from deleted/rebuilt parts
+        CleanupOrphanPartMeshes(genDir, safeName, activePartMeshPaths);
 
         // 5. Build temporary prefab hierarchy aligned to SimpleObjectPlacer (bottom-center: X/Z [-0.5..0.5], Y [0..1])
         int res = model.resolution;
@@ -113,8 +155,9 @@ public static class MicroVoxelEntityExporter
 
         try
         {
-            // Ensure PlacedItem is present (SimpleObjectPlacer now guards against duplicates)
+            // Ensure PlacedItem & voxel block-light sampler are present so entities blend into Backrooms lighting
             rootGo.AddComponent<PlacedItem>();
+            rootGo.AddComponent<MicroVoxelEntityLightSampler>();
 
             var goByPartId  = new Dictionary<int, GameObject>(model.parts.Count);
             var partById    = new Dictionary<int, MicroVoxelPart>(model.parts.Count);
@@ -207,19 +250,27 @@ public static class MicroVoxelEntityExporter
 
             GameObject savedPrefab = PrefabUtility.SaveAsPrefabAsset(rootGo, prefabPath);
 
-            // 7. Render crisp 128×128 thumbnail Sprite via PreviewRenderUtility
+            // 7. Render crisp 128×128 thumbnail Sprite (CPU fallback when headless/batchmode/-nographics)
             string iconPath = $"{genDir}/{safeName}_Icon.png";
-            Sprite iconSprite = RenderAndSaveThumbnailSprite(model, savedAtlas, iconPath);
+            bool useSoftware = options.UseSoftwareThumbnail || Application.isBatchMode || SystemInfo.graphicsDeviceType == GraphicsDeviceType.Null;
+            Sprite iconSprite = RenderAndSaveThumbnailSprite(model, savedAtlas, iconPath, useSoftware);
+
+            if (!string.IsNullOrEmpty(options.QaContactSheetPath))
+            {
+                if (MicroVoxelSoftwareThumbnailer.RenderAndSaveQaContactSheet(model, options.QaContactSheetPath))
+                    report.QaContactSheetPath = options.QaContactSheetPath;
+            }
 
             // 8. Create or update ItemData asset (isEntity = true, isPlaceable = true)
             string itemPath = (model.linkedItemData != null && !string.IsNullOrEmpty(AssetDatabase.GetAssetPath(model.linkedItemData)))
                 ? AssetDatabase.GetAssetPath(model.linkedItemData)
                 : $"{ItemDataOutputDir}/{safeName}.asset";
 
-            ItemData itemData = CreateOrUpdateEntityItemData(itemPath, safeName, savedPrefab, iconSprite);
+            ItemData itemData = CreateOrUpdateEntityItemData(itemPath, safeName, displayName, savedPrefab, iconSprite, !string.IsNullOrWhiteSpace(options.DisplayName));
 
             // 9. Update linked references on the source MicroVoxelModelAsset
-            Undo.RecordObject(model, "Update Micro-Voxel Entity Export Links");
+            if (options.RecordUndo)
+                Undo.RecordObject(model, "Update Micro-Voxel Entity Export Links");
             model.outputMode     = MicroVoxelOutputMode.MultiPartEntity;
             model.linkedPrefab   = savedPrefab;
             model.linkedItemData = itemData;
@@ -228,11 +279,18 @@ public static class MicroVoxelEntityExporter
             EditorUtility.SetDirty(model);
 
             // 10. Optional: Register/Update in DevMenuItemPalette so it's spawnable via F1/F4 Dev Menu!
-            if (registerInDevMenuPalette)
-                RegisterInDevMenuPalette(itemData, safeName, iconSprite);
+            if (options.RegisterInDevMenuPalette)
+            {
+                string cat = string.IsNullOrWhiteSpace(options.DevMenuCategory) ? "Entities" : options.DevMenuCategory.Trim();
+                int amt = options.DevMenuDefaultAmount > 0 ? Mathf.Clamp(options.DevMenuDefaultAmount, 1, 64) : 1;
+                RegisterInDevMenuPalette(itemData, displayName, iconSprite, cat, amt, options.RecordUndo);
+            }
 
-            AssetDatabase.SaveAssets();
-            AssetDatabase.Refresh();
+            if (!options.DeferAssetDatabaseSave)
+            {
+                AssetDatabase.SaveAssets();
+                AssetDatabase.Refresh();
+            }
 
             report.Success           = true;
             report.Prefab            = savedPrefab;
@@ -319,35 +377,52 @@ public static class MicroVoxelEntityExporter
         return created;
     }
 
-    private static ItemData CreateOrUpdateEntityItemData(string itemPath, string displayName, GameObject prefab, Sprite icon)
+    private static void CleanupOrphanPartMeshes(string genDir, string safeName, HashSet<string> activePaths)
+    {
+        if (!Directory.Exists(genDir)) return;
+        string prefix = $"{safeName}_Part_";
+        string[] files = Directory.GetFiles(genDir, $"{prefix}*.asset");
+        for (int i = 0; i < files.Length; i++)
+        {
+            string assetPath = files[i].Replace('\\', '/');
+            if (!activePaths.Contains(assetPath))
+                AssetDatabase.DeleteAsset(assetPath);
+        }
+    }
+
+    private static ItemData CreateOrUpdateEntityItemData(
+        string itemPath, string safeName, string displayName, GameObject prefab, Sprite icon, bool overwriteDisplayName)
     {
         ItemData item = AssetDatabase.LoadAssetAtPath<ItemData>(itemPath);
         if (item == null)
         {
             item = ScriptableObject.CreateInstance<ItemData>();
-            item.id             = $"mv_entity_{displayName.ToLowerInvariant()}";
+            item.id             = $"mv_entity_{safeName.ToLowerInvariant()}";
             item.itemName       = displayName;
             item.maxStackAmount = 16;
             AssetDatabase.CreateAsset(item, itemPath);
         }
 
-        item.itemPrefab  = prefab;
-        item.isPlaceable = true;
-        item.isEntity    = true;
+        item.itemPrefab   = prefab;
+        item.isPlaceable  = true;
+        item.isEntity     = true;
         item.voxelBlockId = 0;
         if (icon != null) item.icon = icon;
-        if (string.IsNullOrWhiteSpace(item.itemName)) item.itemName = displayName;
+        if (overwriteDisplayName || string.IsNullOrWhiteSpace(item.itemName))
+            item.itemName = displayName;
 
         EditorUtility.SetDirty(item);
         return item;
     }
 
-    private static void RegisterInDevMenuPalette(ItemData itemData, string displayName, Sprite icon)
+    private static void RegisterInDevMenuPalette(
+        ItemData itemData, string displayName, Sprite icon, string category, int defaultAmount, bool recordUndo)
     {
         var palette = AssetDatabase.LoadAssetAtPath<DevMenuItemPalette>(DevMenuPalettePath);
         if (palette == null || itemData == null) return;
 
-        Undo.RecordObject(palette, "Register Micro-Voxel Entity in Dev Menu Palette");
+        if (recordUndo)
+            Undo.RecordObject(palette, "Register Micro-Voxel Entity in Dev Menu Palette");
 
         DevMenuItemEntry existing = null;
         for (int i = 0; i < palette.items.Count; i++)
@@ -367,8 +442,8 @@ public static class MicroVoxelEntityExporter
                 voxelBlockId  = 0,
                 isEntity      = true,
                 itemData      = itemData,
-                category      = "Entities",
-                defaultAmount = 1,
+                category      = category,
+                defaultAmount = defaultAmount,
                 customIcon    = icon,
                 isEnabled     = true
             };
@@ -376,18 +451,25 @@ public static class MicroVoxelEntityExporter
         }
         else
         {
-            existing.displayName = displayName;
-            existing.isEntity    = true;
-            existing.customIcon  = icon;
-            existing.isEnabled   = true;
+            existing.displayName   = displayName;
+            existing.isEntity      = true;
+            existing.category      = category;
+            existing.defaultAmount = defaultAmount;
+            existing.customIcon    = icon;
+            existing.isEnabled     = true;
         }
 
         EditorUtility.SetDirty(palette);
     }
 
     /// <summary>Renders an isometric 128×128 thumbnail of the model and saves it as a Sprite asset.</summary>
-    public static Sprite RenderAndSaveThumbnailSprite(MicroVoxelModelAsset model, Texture2D optionalAtlas, string pngAssetPath)
+    public static Sprite RenderAndSaveThumbnailSprite(
+        MicroVoxelModelAsset model, Texture2D optionalAtlas, string pngAssetPath, bool forceSoftware = false)
     {
+        if (forceSoftware || Application.isBatchMode || SystemInfo.graphicsDeviceType == GraphicsDeviceType.Null)
+        {
+            return MicroVoxelSoftwareThumbnailer.RenderAndSaveIconSprite(model, pngAssetPath, size: 128);
+        }
         const int size = 128;
         MicroVoxelCompiledModel compiled = MicroVoxelMeshCompiler.CompileCombined(
             model, MicroVoxelOriginMode.BlockCornerZeroToOne, visibleOnly: false);

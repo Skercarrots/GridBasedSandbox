@@ -47,6 +47,8 @@ public class MicroVoxelPartRig : MonoBehaviour, IScriptableDevice
     private void Awake()
     {
         RebuildLookup();
+        if (GetComponent<MicroVoxelEntityLightSampler>() == null)
+            gameObject.AddComponent<MicroVoxelEntityLightSampler>();
     }
 
     private void OnEnable()

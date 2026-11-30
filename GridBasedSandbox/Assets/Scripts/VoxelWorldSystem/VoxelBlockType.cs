@@ -29,8 +29,11 @@ public class VoxelBlockType : ScriptableObject
     [Tooltip("Air and other invisible types skip mesh generation entirely.")]
     public bool isSolid = true;
 
-    [Tooltip("Transparent blocks (glass, water) still cull neighbours.")]
+    [Tooltip("Transparent fluid blocks (water). Routes to the lowered translucent water pass and swimming physics.")]
     public bool isTransparent = false;
+
+    [Tooltip("Alpha-tested cutout solid block (e.g. foliage/leaves). Solid for collision & placement, never routed to the water pass, never occludes adjacent terrain faces, and renders with alpha clipping.")]
+    public bool isCutout = false;
 
     [Tooltip("If true, this block cannot be broken by the player or robots (e.g. Bedrock).")]
     public bool isUnbreakable = false;
@@ -46,13 +49,20 @@ public class VoxelBlockType : ScriptableObject
     [Tooltip("6-bit mask of outer faces (+Y,-Y,+Z,-Z,-X,+X) that are 100% solid and can cull neighboring cube faces. Auto-computed on export.")]
     public byte faceOcclusionMask = 0x3F;
 
+    [Header("Multi-Block Assembly Link (Optional)")]
+    [Tooltip("When assigned, placing or breaking this block places/breaks the full synchronized multi-cell assembly.")]
+    public MicroVoxelMultiBlockTemplate multiBlockTemplate;
+
+    [Tooltip("This sub-block's cell offset inside multiBlockTemplate (unrotated rotY=0 space).")]
+    public Vector3Int multiBlockCellOffset = Vector3Int.zero;
+
     /// <summary>True if this block renders via the custom micro-voxel subchunk pipeline.</summary>
     public bool IsCustomMesh => microVoxelModel != null;
 
-    /// <summary>Resolved 6-bit outer-face occlusion mask (0x3F for standard solid cubes, auto-baked mask for custom models, 0 for air/transparent).</summary>
+    /// <summary>Resolved 6-bit outer-face occlusion mask (0x3F for standard solid opaque cubes, auto-baked mask for custom models, 0 for air/transparent/cutout).</summary>
     public byte ResolvedFaceOcclusionMask => IsCustomMesh
         ? faceOcclusionMask
-        : ((isSolid && !isTransparent) ? (byte)0x3F : (byte)0);
+        : ((isSolid && !isTransparent && !isCutout) ? (byte)0x3F : (byte)0);
 
     // ── Lighting ──────────────────────────────────────────────────────────────
     [Header("Lighting")]

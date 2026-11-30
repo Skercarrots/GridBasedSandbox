@@ -32,6 +32,7 @@ public struct SubchunkMeshSummary
     public float3 BoundsMax;
     public int    SolidIndexCount;
     public int    WaterIndexCount;
+    public int    CutoutIndexCount;
     public int    VertexCount;
     public int    ColVertexCount;
     public int    ColIndexCount;
@@ -67,6 +68,7 @@ public unsafe struct BurstBinaryGreedyMeshJob : IJob
     public NativeList<VoxelPackedVertex> OutVertices;
     public NativeList<int>               OutSolidIndices;
     public NativeList<int>               OutWaterIndices;
+    public NativeList<int>               OutCutoutIndices;
     public NativeList<float3>            OutColVertices;
     public NativeList<int>               OutColIndices;
     public NativeReference<SubchunkMeshSummary> OutSummary;
@@ -76,7 +78,7 @@ public unsafe struct BurstBinaryGreedyMeshJob : IJob
         public ulong Key;          // 0 = empty / already merged
         public byte  BlockId;
         public byte  AoPacked;     // ao0 | (ao1<<2) | (ao2<<4) | (ao3<<6)
-        public byte  Flags;        // bit0 = isWater, bit1 = isWaterSurface, bit2 = isEmissive, bit3 = canMergeU, bit4 = canMergeV
+        public byte  Flags;        // bit0 = isWater, bit1 = isWaterSurface, bit2 = isEmissive, bit3 = canMergeU, bit4 = canMergeV, bit5 = isCutout
         public byte  TileSlice;
         public uint  Light0;       // r | (g<<4) | (b<<8)
         public uint  Light1;
@@ -89,19 +91,21 @@ public unsafe struct BurstBinaryGreedyMeshJob : IJob
         OutVertices.Clear();
         OutSolidIndices.Clear();
         OutWaterIndices.Clear();
+        OutCutoutIndices.Clear();
         if (BuildCollider)
         {
             OutColVertices.Clear();
             OutColIndices.Clear();
         }
 
-        // 1. Build 3 axis-aligned opaque bitmasks (18 bits each) + track water/opaque counts
+        // 1. Build 3 axis-aligned opaque bitmasks (18 bits each) + track water/cutout/opaque counts
         uint* maskY = stackalloc uint[PADDED * PADDED]; // indexed [x * 18 + z], bit y
         uint* maskX = stackalloc uint[PADDED * PADDED]; // indexed [y * 18 + z], bit x
         uint* maskZ = stackalloc uint[PADDED * PADDED]; // indexed [x * 18 + y], bit z
 
-        // Also track water & custom micro-voxel occupancy for fast zero-overhead skipping
+        // Also track water, cutout foliage & custom micro-voxel occupancy for fast zero-overhead skipping
         bool hasAnyWater = false;
+        bool hasAnyCutout = false;
         bool hasCustomBlocks = false;
         int interiorOpaqueCount = 0;
 
@@ -143,11 +147,22 @@ public unsafe struct BurstBinaryGreedyMeshJob : IJob
 
                     if (meta.IsSolid && visibleInDebug)
                     {
-                        colBitsY |= (1u << y);
-                        maskX[y * PADDED + z] |= (1u << x);
-                        maskZ[x * PADDED + y] |= (1u << z);
-                        if (xzIn && y >= 1 && y <= SIZE)
-                            interiorOpaqueCount++;
+                        if (meta.IsCutout)
+                        {
+                            // Cutout foliage (leaves) MUST NOT enter opaque occlusion bitmasks:
+                            // adjacent terrain/logs keep their faces exposed (zero X-ray holes!),
+                            // and cave visibility sightlines pass freely through tree canopies.
+                            if (xzIn && y >= 1 && y <= SIZE)
+                                hasAnyCutout = true;
+                        }
+                        else
+                        {
+                            colBitsY |= (1u << y);
+                            maskX[y * PADDED + z] |= (1u << x);
+                            maskZ[x * PADDED + y] |= (1u << z);
+                            if (xzIn && y >= 1 && y <= SIZE)
+                                interiorOpaqueCount++;
+                        }
                     }
                     else if (meta.IsTransparent && visibleInDebug && xzIn && y >= 1 && y <= SIZE)
                     {
@@ -172,12 +187,12 @@ public unsafe struct BurstBinaryGreedyMeshJob : IJob
 
         // 2. Binary face extraction + 2D Greedy Merge for all 6 faces
         //    Face 0: +Y, Face 1: -Y, Face 2: +Z, Face 3: -Z, Face 4: -X, Face 5: +X
-        MeshYDirection(0, maskY, hasAnyWater, sliceCells, colSlice, ref bMin, ref bMax);
-        MeshYDirection(1, maskY, hasAnyWater, sliceCells, colSlice, ref bMin, ref bMax);
-        MeshZDirection(2, maskZ, hasAnyWater, sliceCells, colSlice, ref bMin, ref bMax);
-        MeshZDirection(3, maskZ, hasAnyWater, sliceCells, colSlice, ref bMin, ref bMax);
-        MeshXDirection(4, maskX, hasAnyWater, sliceCells, colSlice, ref bMin, ref bMax);
-        MeshXDirection(5, maskX, hasAnyWater, sliceCells, colSlice, ref bMin, ref bMax);
+        MeshYDirection(0, maskY, hasAnyWater, hasAnyCutout, sliceCells, colSlice, ref bMin, ref bMax);
+        MeshYDirection(1, maskY, hasAnyWater, hasAnyCutout, sliceCells, colSlice, ref bMin, ref bMax);
+        MeshZDirection(2, maskZ, hasAnyWater, hasAnyCutout, sliceCells, colSlice, ref bMin, ref bMax);
+        MeshZDirection(3, maskZ, hasAnyWater, hasAnyCutout, sliceCells, colSlice, ref bMin, ref bMax);
+        MeshXDirection(4, maskX, hasAnyWater, hasAnyCutout, sliceCells, colSlice, ref bMin, ref bMax);
+        MeshXDirection(5, maskX, hasAnyWater, hasAnyCutout, sliceCells, colSlice, ref bMin, ref bMax);
 
         bool hasGeo = OutVertices.Length > 0;
         if (!hasGeo)
@@ -192,6 +207,7 @@ public unsafe struct BurstBinaryGreedyMeshJob : IJob
             BoundsMax        = bMax,
             SolidIndexCount  = OutSolidIndices.Length,
             WaterIndexCount  = OutWaterIndices.Length,
+            CutoutIndexCount = OutCutoutIndices.Length,
             VertexCount      = OutVertices.Length,
             ColVertexCount   = BuildCollider ? OutColVertices.Length : 0,
             ColIndexCount    = BuildCollider ? OutColIndices.Length : 0,
@@ -204,7 +220,7 @@ public unsafe struct BurstBinaryGreedyMeshJob : IJob
 
     // ── Face Extraction + Greedy Sweeps per Axis ─────────────────────────────
 
-    private void MeshYDirection(int face, uint* maskY, bool hasAnyWater, CellFaceData* slice, byte* colSlice, ref float3 bMin, ref float3 bMax)
+    private void MeshYDirection(int face, uint* maskY, bool hasAnyWater, bool hasAnyCutout, CellFaceData* slice, byte* colSlice, ref float3 bMin, ref float3 bMax)
     {
         bool pos = (face == 0); // +Y vs -Y
         int dy = pos ? 1 : -1;
@@ -231,7 +247,7 @@ public unsafe struct BurstBinaryGreedyMeshJob : IJob
 
         for (int ly = 0; ly < SIZE; ly++)
         {
-            if (sliceHasSolid[ly] == 0 && !hasAnyWater) continue;
+            if (sliceHasSolid[ly] == 0 && !hasAnyWater && !hasAnyCutout) continue;
 
             int py = ly + 1;
             int anyInSlice = 0;
@@ -264,7 +280,7 @@ public unsafe struct BurstBinaryGreedyMeshJob : IJob
                     PopulateCell(face, px, py, pz, px, py + dy, pz, id, meta, isWater, isWaterSurface, out slice[cellIdx]);
                     anyInSlice = 1;
 
-                    if (colSlice != null && meta.IsSolid)
+                    if (colSlice != null && meta.IsSolid && !IsFullSolidForCollider(nb))
                     {
                         colSlice[cellIdx] = 1;
                         anyColInSlice = 1;
@@ -279,7 +295,7 @@ public unsafe struct BurstBinaryGreedyMeshJob : IJob
         }
     }
 
-    private void MeshZDirection(int face, uint* maskZ, bool hasAnyWater, CellFaceData* slice, byte* colSlice, ref float3 bMin, ref float3 bMax)
+    private void MeshZDirection(int face, uint* maskZ, bool hasAnyWater, bool hasAnyCutout, CellFaceData* slice, byte* colSlice, ref float3 bMin, ref float3 bMax)
     {
         bool pos = (face == 2); // +Z vs -Z
         int dz = pos ? 1 : -1;
@@ -305,7 +321,7 @@ public unsafe struct BurstBinaryGreedyMeshJob : IJob
 
         for (int lz = 0; lz < SIZE; lz++)
         {
-            if (sliceHasSolid[lz] == 0 && !hasAnyWater) continue;
+            if (sliceHasSolid[lz] == 0 && !hasAnyWater && !hasAnyCutout) continue;
 
             int pz = lz + 1;
             int anyInSlice = 0;
@@ -338,7 +354,7 @@ public unsafe struct BurstBinaryGreedyMeshJob : IJob
                     PopulateCell(face, px, py, pz, px, py, pz + dz, id, meta, isWater, isWaterSurface, out slice[cellIdx]);
                     anyInSlice = 1;
 
-                    if (colSlice != null && meta.IsSolid)
+                    if (colSlice != null && meta.IsSolid && !IsFullSolidForCollider(nb))
                     {
                         colSlice[cellIdx] = 1;
                         anyColInSlice = 1;
@@ -353,7 +369,7 @@ public unsafe struct BurstBinaryGreedyMeshJob : IJob
         }
     }
 
-    private void MeshXDirection(int face, uint* maskX, bool hasAnyWater, CellFaceData* slice, byte* colSlice, ref float3 bMin, ref float3 bMax)
+    private void MeshXDirection(int face, uint* maskX, bool hasAnyWater, bool hasAnyCutout, CellFaceData* slice, byte* colSlice, ref float3 bMin, ref float3 bMax)
     {
         bool pos = (face == 5); // +X vs -X
         int dx = pos ? 1 : -1;
@@ -379,7 +395,7 @@ public unsafe struct BurstBinaryGreedyMeshJob : IJob
 
         for (int lx = 0; lx < SIZE; lx++)
         {
-            if (sliceHasSolid[lx] == 0 && !hasAnyWater) continue;
+            if (sliceHasSolid[lx] == 0 && !hasAnyWater && !hasAnyCutout) continue;
 
             int px = lx + 1;
             int anyInSlice = 0;
@@ -412,7 +428,7 @@ public unsafe struct BurstBinaryGreedyMeshJob : IJob
                     PopulateCell(face, px, py, pz, px + dx, py, pz, id, meta, isWater, isWaterSurface, out slice[cellIdx]);
                     anyInSlice = 1;
 
-                    if (colSlice != null && meta.IsSolid)
+                    if (colSlice != null && meta.IsSolid && !IsFullSolidForCollider(nb))
                     {
                         colSlice[cellIdx] = 1;
                         anyColInSlice = 1;
@@ -457,14 +473,15 @@ public unsafe struct BurstBinaryGreedyMeshJob : IJob
         if (isWater && isWaterSurface && face >= 2)
             canMergeV = false; // side face of lowered water surface cannot merge vertically
 
+        bool isCutout = !isWater && meta.IsCutout;
         byte aoPacked = (byte)(ao0 | (ao1 << 2) | (ao2 << 4) | (ao3 << 6));
-        byte flags = (byte)((isWater ? 1 : 0) | (isWaterSurface ? 2 : 0) | (isEmissive ? 4 : 0) | (canMergeU ? 8 : 0) | (canMergeV ? 16 : 0));
+        byte flags = (byte)((isWater ? 1 : 0) | (isWaterSurface ? 2 : 0) | (isEmissive ? 4 : 0) | (canMergeU ? 8 : 0) | (canMergeV ? 16 : 0) | (isCutout ? 32 : 0));
 
         // Unique merge key combining blockId, AO, flags, and light (nonzero = occupied)
         ulong key = 1UL
                   | ((ulong)id << 1)
                   | ((ulong)aoPacked << 9)
-                  | ((ulong)(flags & 7) << 17);
+                  | ((ulong)(flags & 39) << 17);
 
         if (HasBlockLight && !isEmissive)
         {
@@ -684,6 +701,7 @@ public unsafe struct BurstBinaryGreedyMeshJob : IJob
         bool isWater        = (cell.Flags & 1) != 0;
         bool isWaterSurface = (cell.Flags & 2) != 0;
         bool isEmissive     = (cell.Flags & 4) != 0;
+        bool isCutout       = (cell.Flags & 32) != 0;
 
         Color32 color = BlockMeta[cell.BlockId].VertexColor;
         byte tile = cell.TileSlice;
@@ -712,6 +730,27 @@ public unsafe struct BurstBinaryGreedyMeshJob : IJob
             OutWaterIndices.Add(baseV);
             OutWaterIndices.Add(baseV + 2);
             OutWaterIndices.Add(baseV + 3);
+        }
+        else if (isCutout)
+        {
+            if (!isEmissive && (ao0 + ao2 < ao1 + ao3))
+            {
+                OutCutoutIndices.Add(baseV + 1);
+                OutCutoutIndices.Add(baseV + 2);
+                OutCutoutIndices.Add(baseV + 3);
+                OutCutoutIndices.Add(baseV + 1);
+                OutCutoutIndices.Add(baseV + 3);
+                OutCutoutIndices.Add(baseV);
+            }
+            else
+            {
+                OutCutoutIndices.Add(baseV);
+                OutCutoutIndices.Add(baseV + 1);
+                OutCutoutIndices.Add(baseV + 2);
+                OutCutoutIndices.Add(baseV);
+                OutCutoutIndices.Add(baseV + 2);
+                OutCutoutIndices.Add(baseV + 3);
+            }
         }
         else if (!isEmissive && (ao0 + ao2 < ao1 + ao3))
         {
@@ -967,7 +1006,7 @@ public unsafe struct BurstBinaryGreedyMeshJob : IJob
     {
         if (nbId == 0) return false;
         BurstBlockMeta nbMeta = BlockMeta[nbId];
-        if (!nbMeta.Exists || !nbMeta.IsSolid || nbMeta.IsTransparent) return false;
+        if (!nbMeta.Exists || !nbMeta.IsSolid || nbMeta.IsTransparent || nbMeta.IsCutout) return false;
         if (DebugOresOnly && !IsDebugOre(nbId)) return false;
         if (!nbMeta.IsCustomMesh) return true;
 
@@ -976,6 +1015,16 @@ public unsafe struct BurstBinaryGreedyMeshJob : IJob
         if (HasRotations && mask != 0x3F)
             mask = BurstBlockMeta.RotateOcclusionMaskY(mask, SamplePaddedRot(nx, ny, nz));
         return (mask & (1 << (myFace ^ 1))) != 0;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private bool IsFullSolidForCollider(byte nbId)
+    {
+        if (nbId == 0) return false;
+        BurstBlockMeta nbMeta = BlockMeta[nbId];
+        if (!nbMeta.Exists || !nbMeta.IsSolid || nbMeta.IsTransparent || nbMeta.IsCustomMesh) return false;
+        if (DebugOresOnly && !IsDebugOre(nbId)) return false;
+        return true;
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -1017,12 +1066,14 @@ public static class VoxelMeshDataUploader
         NativeArray<VoxelPackedVertex>      vertices,
         NativeArray<int>                    solidIndices,
         NativeArray<int>                    waterIndices,
+        NativeArray<int>                    cutoutIndices,
         in Bounds                           bounds)
     {
-        int vertCount  = vertices.Length;
-        int solidCount = solidIndices.Length;
-        int waterCount = waterIndices.Length;
-        int totalIdx   = solidCount + waterCount;
+        int vertCount   = vertices.Length;
+        int solidCount  = solidIndices.Length;
+        int waterCount  = waterIndices.Length;
+        int cutoutCount = cutoutIndices.IsCreated ? cutoutIndices.Length : 0;
+        int totalIdx    = solidCount + waterCount + cutoutCount;
 
         if (vertCount == 0 || totalIdx == 0)
         {
@@ -1039,23 +1090,33 @@ public static class VoxelMeshDataUploader
         bool use32 = vertCount > 65000;
         meshData.SetIndexBufferParams(totalIdx, use32 ? IndexFormat.UInt32 : IndexFormat.UInt16);
 
+        int cutoutOffset = solidCount + waterCount;
         if (use32)
         {
             NativeArray<int> dstIdx = meshData.GetIndexData<int>();
-            if (solidCount > 0) NativeArray<int>.Copy(solidIndices, 0, dstIdx, 0, solidCount);
-            if (waterCount > 0) NativeArray<int>.Copy(waterIndices, 0, dstIdx, solidCount, waterCount);
+            if (solidCount > 0)  NativeArray<int>.Copy(solidIndices,  0, dstIdx, 0,            solidCount);
+            if (waterCount > 0)  NativeArray<int>.Copy(waterIndices,  0, dstIdx, solidCount,   waterCount);
+            if (cutoutCount > 0) NativeArray<int>.Copy(cutoutIndices, 0, dstIdx, cutoutOffset, cutoutCount);
         }
         else
         {
             NativeArray<ushort> dstIdx = meshData.GetIndexData<ushort>();
-            for (int i = 0; i < solidCount; i++) dstIdx[i] = (ushort)solidIndices[i];
-            for (int i = 0; i < waterCount; i++) dstIdx[solidCount + i] = (ushort)waterIndices[i];
+            for (int i = 0; i < solidCount; i++)  dstIdx[i]                = (ushort)solidIndices[i];
+            for (int i = 0; i < waterCount; i++)  dstIdx[solidCount + i]   = (ushort)waterIndices[i];
+            for (int i = 0; i < cutoutCount; i++) dstIdx[cutoutOffset + i] = (ushort)cutoutIndices[i];
         }
 
-        if (waterCount > 0)
+        if (cutoutCount > 0)
+        {
+            meshData.subMeshCount = 3;
+            meshData.SetSubMesh(0, new SubMeshDescriptor(0,            solidCount,  MeshTopology.Triangles) { bounds = bounds }, FastUploadFlags);
+            meshData.SetSubMesh(1, new SubMeshDescriptor(solidCount,   waterCount,  MeshTopology.Triangles) { bounds = bounds }, FastUploadFlags);
+            meshData.SetSubMesh(2, new SubMeshDescriptor(cutoutOffset, cutoutCount, MeshTopology.Triangles) { bounds = bounds }, FastUploadFlags);
+        }
+        else if (waterCount > 0)
         {
             meshData.subMeshCount = 2;
-            meshData.SetSubMesh(0, new SubMeshDescriptor(0, solidCount, MeshTopology.Triangles) { bounds = bounds }, FastUploadFlags);
+            meshData.SetSubMesh(0, new SubMeshDescriptor(0,          solidCount, MeshTopology.Triangles) { bounds = bounds }, FastUploadFlags);
             meshData.SetSubMesh(1, new SubMeshDescriptor(solidCount, waterCount, MeshTopology.Triangles) { bounds = bounds }, FastUploadFlags);
         }
         else

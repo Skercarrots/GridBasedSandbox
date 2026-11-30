@@ -223,6 +223,7 @@ public class StructureEditorWindow : EditorWindow
         EditorGUILayout.Space(4);
         EditorGUILayout.LabelField("Root Flare", EditorStyles.boldLabel);
         _selectedRecipe.rootFlareRadius = EditorGUILayout.IntSlider("Root Flare Radius", _selectedRecipe.rootFlareRadius, 0, 3);
+        _selectedRecipe.rootFlareChance = EditorGUILayout.Slider("Root Flare Chance", _selectedRecipe.rootFlareChance, 0f, 1f);
 
         // Canopy
         EditorGUILayout.Space(4);
@@ -231,7 +232,11 @@ public class StructureEditorWindow : EditorWindow
         _selectedRecipe.canopyRadiusX = EditorGUILayout.IntSlider("Radius X", _selectedRecipe.canopyRadiusX, 1, 8);
         _selectedRecipe.canopyRadiusY = EditorGUILayout.IntSlider("Radius Y", _selectedRecipe.canopyRadiusY, 1, 8);
         _selectedRecipe.canopyRadiusZ = EditorGUILayout.IntSlider("Radius Z", _selectedRecipe.canopyRadiusZ, 1, 8);
+        _selectedRecipe.canopyVerticalOffset = EditorGUILayout.IntSlider("Vertical Offset", _selectedRecipe.canopyVerticalOffset, -3, 3);
+        _selectedRecipe.canopyIrregularity = EditorGUILayout.Slider("Canopy Irregularity", _selectedRecipe.canopyIrregularity, 0f, 0.85f);
         _selectedRecipe.leafDensityErosion = EditorGUILayout.Slider("Leaf Erosion", _selectedRecipe.leafDensityErosion, 0f, 0.5f);
+        _selectedRecipe.hangingLeafChance = EditorGUILayout.Slider("Hanging Leaf Chance", _selectedRecipe.hangingLeafChance, 0f, 0.6f);
+        _selectedRecipe.minCanopyClearanceY = EditorGUILayout.IntSlider("Min Clearance Y", _selectedRecipe.minCanopyClearanceY, 1, 6);
 
         // Blocks
         EditorGUILayout.Space(4);

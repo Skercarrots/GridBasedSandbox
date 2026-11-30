@@ -13,19 +13,24 @@ MonoBehaviour:
   m_Name: Tree_Birch
   m_EditorClassIdentifier: Assembly-CSharp::TreeRecipe
   trunkMinHeight: 6
-  trunkMaxHeight: 8
+  trunkMaxHeight: 10
   trunkThickness: 1
   trunkTaper: 0
-  trunkLean: 0
-  branchCount: 1
-  branchAngle: 35
+  trunkLean: 0.05
+  branchCount: 2
+  branchAngle: 52
   branchLength: 2
   branchDepth: 0
   rootFlareRadius: 0
+  rootFlareChance: 0
   canopyShape: 0
   canopyRadiusX: 2
   canopyRadiusY: 4
   canopyRadiusZ: 2
-  leafDensityErosion: 0.1
-  logBlock: {fileID: 11400000, guid: b2b64cafb311f524abd8379d68d988a7, type: 2}
-  leafBlock: {fileID: 11400000, guid: e12c314f7d2e9e04cb245f844e3f5bfe, type: 2}
+  canopyVerticalOffset: 0
+  canopyIrregularity: 0.32
+  leafDensityErosion: 0.18
+  hangingLeafChance: 0.14
+  minCanopyClearanceY: 3
+  logBlock: {fileID: 11400000, guid: c1d2e3f4a5b647c89d0e1f2a3b4c5d18, type: 2}
+  leafBlock: {fileID: 11400000, guid: c1d2e3f4a5b647c89d0e1f2a3b4c5d19, type: 2}

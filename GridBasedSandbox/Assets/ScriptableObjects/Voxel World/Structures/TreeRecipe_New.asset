@@ -12,20 +12,25 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 93a4b5c6d7e8f90a1b2c3d4e5f607182, type: 3}
   m_Name: TreeRecipe_New
   m_EditorClassIdentifier: Assembly-CSharp::TreeRecipe
-  trunkMinHeight: 6
-  trunkMaxHeight: 9
+  trunkMinHeight: 5
+  trunkMaxHeight: 8
   trunkThickness: 1
   trunkTaper: 0
-  trunkLean: 0.223
-  branchCount: 0
-  branchAngle: 15
-  branchLength: 4
-  branchDepth: 1
-  rootFlareRadius: 0
+  trunkLean: 0.08
+  branchCount: 3
+  branchAngle: 42
+  branchLength: 2
+  branchDepth: 0
+  rootFlareRadius: 1
+  rootFlareChance: 0.55
   canopyShape: 0
-  canopyRadiusX: 4
-  canopyRadiusY: 4
-  canopyRadiusZ: 4
-  leafDensityErosion: 0.5
+  canopyRadiusX: 3
+  canopyRadiusY: 3
+  canopyRadiusZ: 3
+  canopyVerticalOffset: 0
+  canopyIrregularity: 0.36
+  leafDensityErosion: 0.18
+  hangingLeafChance: 0.15
+  minCanopyClearanceY: 2
   logBlock: {fileID: 11400000, guid: b2b64cafb311f524abd8379d68d988a7, type: 2}
   leafBlock: {fileID: 11400000, guid: e12c314f7d2e9e04cb245f844e3f5bfe, type: 2}

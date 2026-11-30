@@ -34,6 +34,15 @@ public struct BackroomsColumnSpec
     /// <summary>Custom block override for this column (0 = use zone wallpaper).</summary>
     public byte customWallBlock;
 
+    /// <summary>Optional 4-way cardinal Y-rotation (0..3) applied to <see cref="customWallBlock"/>.</summary>
+    public byte customWallRotation;
+
+    /// <summary>Optional second-layer prop placed at y = yFirstAir + 1 (e.g. CRT PC, lamp, paper tray on top of a desk).</summary>
+    public byte upperPropBlock;
+
+    /// <summary>Optional 4-way cardinal Y-rotation (0..3) applied to <see cref="upperPropBlock"/>.</summary>
+    public byte upperPropRotation;
+
     /// <summary>Custom floor block override for y=1 when dry (0 = use zone floor/carpet).</summary>
     public byte customFloorBlock;
 
@@ -46,7 +55,16 @@ public struct BackroomsColumnSpec
     /// <summary>True if this column is part of an arterial or branch corridor rather than a room interior.</summary>
     public bool isCorridor;
 
+    /// <summary>
+    /// If true, suppresses random zone floor prop scatter rules (OpenFloor / AgainstWall / WallCorner)
+    /// on this column while still allowing ceiling props (e.g. ExitSign) so intentionally empty or
+    /// minimalist office suites stay authentically sparse.
+    /// </summary>
+    public bool suppressZoneFloorProps;
+
     public static BackroomsColumnSpec Open => default;
+
+    public static BackroomsColumnSpec OpenNoFloorProps => new BackroomsColumnSpec { suppressZoneFloorProps = true };
 
     public static BackroomsColumnSpec Corridor => new BackroomsColumnSpec { isCorridor = true };
 
@@ -57,6 +75,38 @@ public struct BackroomsColumnSpec
         wallHeight = FullHeight,
         wallBottomOffset = doorHeight,
         isCorridor = true
+    };
+
+    /// <summary>
+    /// Floor-standing furniture / acoustic divider block at yFirstAir with explicit 4-way rotation
+    /// and optional tabletop clutter block resting flush at yFirstAir + 1.
+    /// </summary>
+    public static BackroomsColumnSpec Furniture(
+        byte blockId,
+        byte rotY,
+        byte upperBlockId = 0,
+        byte upperRotY = 0,
+        bool suppressFloorProps = false) => new BackroomsColumnSpec
+    {
+        wallHeight             = 1,
+        wallIsHalf             = true,
+        customWallBlock        = blockId,
+        customWallRotation     = (byte)(rotY & 3),
+        upperPropBlock         = upperBlockId,
+        upperPropRotation      = (byte)(upperRotY & 3),
+        suppressZoneFloorProps = suppressFloorProps
+    };
+
+    /// <summary>
+    /// Eye-level wall-mounted prop placed at y = yFirstAir + 1 (e.g. chalkboard, corkboard, wall post-its)
+    /// with clear walkable floor underneath (wallHeight = 0). Suppresses floor scatter under the board.
+    /// </summary>
+    public static BackroomsColumnSpec WallMounted(byte blockId, byte rotY, bool suppressFloorProps = true) => new BackroomsColumnSpec
+    {
+        wallHeight             = 0,
+        upperPropBlock         = blockId,
+        upperPropRotation      = (byte)(rotY & 3),
+        suppressZoneFloorProps = suppressFloorProps
     };
 }
 

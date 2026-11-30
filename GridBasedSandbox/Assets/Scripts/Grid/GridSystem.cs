@@ -14,8 +14,20 @@ public class GridCell
     }
 
     public void Clear()
-    {    
-        GameObject.Destroy(OccupyingObject);
+    {
+        if (OccupyingObject != null)
+        {
+            if (Application.isPlaying)
+                GameObject.Destroy(OccupyingObject);
+            else
+                GameObject.DestroyImmediate(OccupyingObject);
+        }
+        OccupyingObject = null;
+        IsOccupied = false;
+    }
+
+    public void ReleaseWithoutDestroy()
+    {
         OccupyingObject = null;
         IsOccupied = false;
     }
@@ -118,6 +130,19 @@ public class GridSystem : MonoBehaviour
         if (gridMap.TryGetValue(gridPos, out GridCell cell))
         {
             cell.Clear();
+        }
+    }
+
+    /// <summary>
+    /// Releases occupancy of the cell at <paramref name="gridPos"/> without destroying the GameObject.
+    /// If <paramref name="expectedObj"/> is non-null, only clears if that exact object occupies the cell.
+    /// </summary>
+    public void ReleaseCellWithoutDestroy(Vector3Int gridPos, GameObject expectedObj = null)
+    {
+        if (gridMap.TryGetValue(gridPos, out GridCell cell))
+        {
+            if (expectedObj == null || cell.OccupyingObject == expectedObj)
+                cell.ReleaseWithoutDestroy();
         }
     }
 

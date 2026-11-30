@@ -173,3 +173,163 @@ MonoBehaviour:
     defaultAmount: 64
     customIcon: {fileID: 21300000, guid: b6b19e1f006f76542966d68ed29d749f, type: 3}
     isEnabled: 1
+  - displayName: Backrooms Office Chair
+    voxelBlockId: 64
+    isEntity: 0
+    itemData: {fileID: 11400000, guid: 76ad0bd658c157645a374ced1842a2ae, type: 2}
+    category: Backrooms Props
+    defaultAmount: 64
+    customIcon: {fileID: 21300000, guid: 09afd3450c1f2824186bfbf12d3f5221, type: 3}
+    isEnabled: 1
+  - displayName: Backrooms Filing Cabinet
+    voxelBlockId: 65
+    isEntity: 0
+    itemData: {fileID: 11400000, guid: 1b9d6714469ba9c4cade8ab1efa923a2, type: 2}
+    category: Backrooms Props
+    defaultAmount: 64
+    customIcon: {fileID: 21300000, guid: e6510e9fdb43a1f428119998948d6d13, type: 3}
+    isEnabled: 1
+  - displayName: Backrooms Water Cooler
+    voxelBlockId: 66
+    isEntity: 0
+    itemData: {fileID: 11400000, guid: 9e47435679c65e948b1f32a30f5bf923, type: 2}
+    category: Backrooms Props
+    defaultAmount: 64
+    customIcon: {fileID: 21300000, guid: 6dc65251b70754649b07af3739f36a08, type: 3}
+    isEnabled: 1
+  - displayName: Backrooms Exit Sign
+    voxelBlockId: 67
+    isEntity: 0
+    itemData: {fileID: 11400000, guid: 873506c8354d0cf4f97f7d2a5f82f2f1, type: 2}
+    category: Backrooms Props
+    defaultAmount: 64
+    customIcon: {fileID: 21300000, guid: 9892aff53049e3f42ba6f7315c5c1efe, type: 3}
+    isEnabled: 1
+  - displayName: Backrooms Cardboard Box
+    voxelBlockId: 68
+    isEntity: 0
+    itemData: {fileID: 11400000, guid: b46a1eb4adacd97468db6c2dfc4d21e9, type: 2}
+    category: Backrooms Props
+    defaultAmount: 64
+    customIcon: {fileID: 21300000, guid: 5c4c8b298a8b26e4ead28d2381585251, type: 3}
+    isEnabled: 1
+  - displayName: Backrooms Cubicle Divider
+    voxelBlockId: 69
+    isEntity: 0
+    itemData: {fileID: 11400000, guid: dfbbf307603117c4db0d6b10b7c7c4a6, type: 2}
+    category: Backrooms Props
+    defaultAmount: 64
+    customIcon: {fileID: 21300000, guid: 5991235d5923aea4d909fb7e347a40da, type: 3}
+    isEnabled: 1
+  - displayName: Backrooms Office Desk
+    voxelBlockId: 70
+    isEntity: 0
+    itemData: {fileID: 11400000, guid: f83177a1f8fb0f740bd39cef77bc3588, type: 2}
+    category: Backrooms Props
+    defaultAmount: 64
+    customIcon: {fileID: 21300000, guid: 42e94c1e613d609419518f116ebfd2bf, type: 3}
+    isEnabled: 1
+  - displayName: Backrooms Retro CRT PC
+    voxelBlockId: 72
+    isEntity: 0
+    itemData: {fileID: 11400000, guid: 09f7ae06c6a9bbf4e9970ae0dc486bee, type: 2}
+    category: Backrooms Props
+    defaultAmount: 64
+    customIcon: {fileID: 21300000, guid: 4f1d0abe82e393e46abad498d8476d2b, type: 3}
+    isEnabled: 1
+  - displayName: Backrooms Desk Lamp
+    voxelBlockId: 73
+    isEntity: 0
+    itemData: {fileID: 11400000, guid: d2a7be3035c0f6b44972dcc6db0a4d9e, type: 2}
+    category: Backrooms Props
+    defaultAmount: 64
+    customIcon: {fileID: 21300000, guid: 2c50e2d80a9e56a46b99df01a2645a6f, type: 3}
+    isEnabled: 1
+  - displayName: Backrooms Paper Stack & Tray
+    voxelBlockId: 74
+    isEntity: 0
+    itemData: {fileID: 11400000, guid: 649f7a0f96085f24387d3fd4c4713805, type: 2}
+    category: Backrooms Props
+    defaultAmount: 64
+    customIcon: {fileID: 21300000, guid: 852dda435728942408b00dac179a7273, type: 3}
+    isEnabled: 1
+  - displayName: Backrooms Potted Office Plant
+    voxelBlockId: 75
+    isEntity: 0
+    itemData: {fileID: 11400000, guid: 63d09058bc4ac9c4e8980a2e2e09b66f, type: 2}
+    category: Backrooms Props
+    defaultAmount: 64
+    customIcon: {fileID: 21300000, guid: 843f1fd1e53b2c74d928ddb82c6f0afd, type: 3}
+    isEnabled: 1
+  - displayName: Backrooms Chalkboard (Notes)
+    voxelBlockId: 76
+    isEntity: 0
+    itemData: {fileID: 11400000, guid: eb23357e93a48244e9cd1fc7aba39960, type: 2}
+    category: Backrooms Props
+    defaultAmount: 64
+    customIcon: {fileID: 21300000, guid: 06786ee6349ee08448a895e76b65d5ad, type: 3}
+    isEnabled: 1
+  - displayName: Backrooms Chalkboard (Scribbles)
+    voxelBlockId: 78
+    isEntity: 0
+    itemData: {fileID: 11400000, guid: cff10f3ea08c33145b716e27729b2297, type: 2}
+    category: Backrooms Props
+    defaultAmount: 64
+    customIcon: {fileID: 21300000, guid: 30e03b45095606147a8c5a1b93dfc49e, type: 3}
+    isEnabled: 1
+  - displayName: Backrooms Corkboard (Post-Its)
+    voxelBlockId: 80
+    isEntity: 0
+    itemData: {fileID: 11400000, guid: dc99c00aab13d12419568901a3235289, type: 2}
+    category: Backrooms Props
+    defaultAmount: 64
+    customIcon: {fileID: 21300000, guid: fa91ef7f65915b4489b06fd9d9f302a9, type: 3}
+    isEnabled: 1
+  - displayName: Backrooms Wall Post-Its & Notice
+    voxelBlockId: 82
+    isEntity: 0
+    itemData: {fileID: 11400000, guid: 689b4734f3fc773489de9b7451b24540, type: 2}
+    category: Backrooms Props
+    defaultAmount: 64
+    customIcon: {fileID: 21300000, guid: cb76f685165cdde4eb998544c0774dda, type: 3}
+    isEnabled: 1
+  - displayName: Backrooms Scattered Papers
+    voxelBlockId: 83
+    isEntity: 0
+    itemData: {fileID: 11400000, guid: 8f7ac3f1510f05e4d84a9f8ccdd63cca, type: 2}
+    category: Backrooms Props
+    defaultAmount: 64
+    customIcon: {fileID: 21300000, guid: 9a7c1d2ac027729429b963713de6e563, type: 3}
+    isEnabled: 1
+  - displayName: Backrooms Single Paper Sheet
+    voxelBlockId: 84
+    isEntity: 0
+    itemData: {fileID: 11400000, guid: 28dd04aeaa8440a46a176b08d6534832, type: 2}
+    category: Backrooms Props
+    defaultAmount: 64
+    customIcon: {fileID: 21300000, guid: 6313ff56da5bf3d419c7d936f8f1b77d, type: 3}
+    isEnabled: 1
+  - displayName: Backrooms Two Loose Papers
+    voxelBlockId: 85
+    isEntity: 0
+    itemData: {fileID: 11400000, guid: 0ee21c245aadf624d9a39265b205e983, type: 2}
+    category: Backrooms Props
+    defaultAmount: 64
+    customIcon: {fileID: 21300000, guid: 0e2fcc5e808431f4d9dde2cef4348a6f, type: 3}
+    isEnabled: 1
+  - displayName: Backrooms Crumpled Papers
+    voxelBlockId: 86
+    isEntity: 0
+    itemData: {fileID: 11400000, guid: 6e531b0ff4c029b48a14944d588db191, type: 2}
+    category: Backrooms Props
+    defaultAmount: 64
+    customIcon: {fileID: 21300000, guid: 899f046518e90944fa3cbe0c9a7a070e, type: 3}
+    isEnabled: 1
+  - displayName: Backrooms Dropped Report Stack
+    voxelBlockId: 87
+    isEntity: 0
+    itemData: {fileID: 11400000, guid: acb2ea998de04154695d70c9d99e6503, type: 2}
+    category: Backrooms Props
+    defaultAmount: 64
+    customIcon: {fileID: 21300000, guid: 6215463b5d915934b97885b1873ec80e, type: 3}
+    isEnabled: 1

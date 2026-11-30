@@ -1,0 +1,56 @@
+{
+  "schemaVersion": 1,
+  "assetName": "Backrooms_CubicleDivider",
+  "displayName": "Backrooms Cubicle Divider",
+  "resolution": 16,
+  "outputMode": "StaticVoxelBlock",
+  "textureMode": "VertexColors",
+  "enableMicroAO": true,
+  "overwritePolicy": "ifUnmodified",
+  "notes": "Late-90s fabric-upholstered acoustic cubicle partition panel spanning full 1.0m X width (z=6..9) with anodized dark-aluminum rails, power raceway base, leveling feet, and weathered taupe-ochre fabric weave.",
+  "block": {
+    "supports4WayRotation": true,
+    "isUnbreakable": false,
+    "isEmissive": false,
+    "lightEmission": 0,
+    "devMenu": {
+      "register": true,
+      "category": "Backrooms Props",
+      "defaultAmount": 64
+    }
+  },
+  "palette": {
+    "foot_rubber":  "#1F2126",
+    "trim_dark":    "#353940",
+    "trim_mid":     "#494E57",
+    "trim_hi":      "#5E646F",
+    "outlet":       "#8E8A7E",
+    "fabric_base":  "#9B9279",
+    "fabric_dark":  "#837B64",
+    "fabric_light": "#AFA68D"
+  },
+  "parts": [
+    {
+      "name": "divider",
+      "pivot": "bottomCenter",
+      "ops": [
+        { "op": "box", "min": [1, 0, 6], "max": [2, 0, 9], "color": "foot_rubber", "mirror": ["x"] },
+
+        { "op": "box", "min": [0, 1, 6], "max": [15, 2, 9], "color": "trim_dark" },
+        { "op": "paintFace", "min": [4, 1, 9],  "max": [5, 1, 9],  "face": "+Z", "color": "outlet", "mirror": ["x"] },
+        { "op": "paintFace", "min": [4, 1, 6],  "max": [5, 1, 6],  "face": "-Z", "color": "outlet", "mirror": ["x"] },
+
+        { "op": "box", "min": [1, 3, 6], "max": [14, 14, 9], "color": "fabric_base" },
+        { "op": "dither", "min": [1, 3, 6], "max": [14, 14, 9], "target": "fabric_base", "alt": "fabric_dark",  "chance": 0.24, "seed": 611 },
+        { "op": "dither", "min": [1, 3, 6], "max": [14, 14, 9], "target": "fabric_base", "alt": "fabric_light", "chance": 0.14, "seed": 612 },
+
+        { "op": "box", "min": [0, 1, 6], "max": [0, 15, 9], "color": "trim_mid", "mirror": ["x"] },
+        { "op": "box", "min": [0, 15, 6], "max": [15, 15, 9], "color": "trim_mid" },
+        { "op": "paintFace", "min": [0, 15, 6], "max": [15, 15, 9], "face": "+Y", "color": "trim_hi" },
+
+        { "op": "paintFace", "min": [1, 11, 9], "max": [14, 11, 9], "face": "+Z", "color": "trim_mid" },
+        { "op": "paintFace", "min": [1, 11, 6], "max": [14, 11, 6], "face": "-Z", "color": "trim_mid" }
+      ]
+    }
+  ]
+}

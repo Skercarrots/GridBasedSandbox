@@ -59,6 +59,7 @@ public struct BrgSubchunkRecord
     public byte        LodLevel;        // 0 = LOD0, 1 = LOD1, 2 = LOD2
     public byte        HasSolid;        // submesh 0 exists
     public byte        HasWater;        // submesh 1 exists
+    public byte        HasCutout;       // submesh 2 exists (alpha-tested foliage/leaves)
     public byte        HasCustom;       // secondary custom micro-voxel mesh exists
     public byte        CastShadows;     // 1 = cast shadows in shadow pass
     public byte        CaveVisible;     // 1 = passed BFS cave culling (always 1 for LOD1/LOD2)
@@ -82,9 +83,11 @@ public sealed unsafe class VoxelBatchRenderer : IDisposable
 
     private BatchMaterialID _opaqueMatId;
     private BatchMaterialID _waterMatId;
+    private BatchMaterialID _cutoutMatId;
     private BatchMaterialID _customMatId;
     private bool            _hasOpaqueMat;
     private bool            _hasWaterMat;
+    private bool            _hasCutoutMat;
     private bool            _hasCustomMat;
 
     // CPU-side mirror of GPU transforms + culling metadata
@@ -117,7 +120,7 @@ public sealed unsafe class VoxelBatchRenderer : IDisposable
 
     public NativeArray<BrgSubchunkRecord> Records => _records;
 
-    public VoxelBatchRenderer(Material opaqueMat, Material waterMat, int chunkLayer, Material customMat = null)
+    public VoxelBatchRenderer(Material opaqueMat, Material waterMat, int chunkLayer, Material customMat = null, Material cutoutMat = null)
     {
         _chunkLayer = chunkLayer;
 
@@ -156,15 +159,16 @@ public sealed unsafe class VoxelBatchRenderer : IDisposable
         _batchID = _brg.AddBatch(metadata, _instanceBuffer.bufferHandle);
         metadata.Dispose();
 
-        SetMaterials(opaqueMat, waterMat, customMat);
+        SetMaterials(opaqueMat, waterMat, customMat, cutoutMat);
     }
 
-    public void SetMaterials(Material opaqueMat, Material waterMat, Material customMat = null)
+    public void SetMaterials(Material opaqueMat, Material waterMat, Material customMat = null, Material cutoutMat = null)
     {
         if (_disposed) return;
 
         if (_hasOpaqueMat) { _brg.UnregisterMaterial(_opaqueMatId); _hasOpaqueMat = false; }
         if (_hasWaterMat)  { _brg.UnregisterMaterial(_waterMatId);  _hasWaterMat  = false; }
+        if (_hasCutoutMat) { _brg.UnregisterMaterial(_cutoutMatId); _hasCutoutMat = false; }
         if (_hasCustomMat) { _brg.UnregisterMaterial(_customMatId); _hasCustomMat = false; }
 
         if (opaqueMat != null)
@@ -176,6 +180,11 @@ public sealed unsafe class VoxelBatchRenderer : IDisposable
         {
             _waterMatId  = _brg.RegisterMaterial(waterMat);
             _hasWaterMat = true;
+        }
+        if (cutoutMat != null)
+        {
+            _cutoutMatId  = _brg.RegisterMaterial(cutoutMat);
+            _hasCutoutMat = true;
         }
         if (customMat != null)
         {
@@ -189,9 +198,9 @@ public sealed unsafe class VoxelBatchRenderer : IDisposable
         Mesh mesh, float3 worldOrigin, float3 lodScale,
         in Bounds localBounds, byte lodLevel,
         bool hasSolid, bool hasWater, bool castShadows,
-        Mesh customMesh = null, bool hasCustom = false)
+        Mesh customMesh = null, bool hasCustom = false, bool hasCutout = false)
     {
-        bool regMain   = mesh != null && (hasSolid || hasWater);
+        bool regMain   = mesh != null && (hasSolid || hasWater || hasCutout);
         bool regCustom = hasCustom && customMesh != null;
         if (_disposed || (!regMain && !regCustom)) return -1;
 
@@ -229,6 +238,7 @@ public sealed unsafe class VoxelBatchRenderer : IDisposable
             LodLevel      = lodLevel,
             HasSolid      = regMain && hasSolid ? (byte)1 : (byte)0,
             HasWater      = regMain && hasWater ? (byte)1 : (byte)0,
+            HasCutout     = regMain && hasCutout ? (byte)1 : (byte)0,
             HasCustom     = regCustom ? (byte)1 : (byte)0,
             CastShadows   = castShadows ? (byte)1 : (byte)0,
             CaveVisible   = 1,
@@ -246,14 +256,14 @@ public sealed unsafe class VoxelBatchRenderer : IDisposable
     public void UpdateSubchunk(
         int slot, Mesh newMesh, float3 worldOrigin, float3 lodScale,
         in Bounds localBounds, bool hasSolid, bool hasWater, bool castShadows,
-        Mesh newCustomMesh = null, bool hasCustom = false)
+        Mesh newCustomMesh = null, bool hasCustom = false, bool hasCutout = false)
     {
         if (_disposed || (uint)slot >= (uint)_highWaterMark) return;
 
         BrgSubchunkRecord rec = _records[slot];
         if (rec.Active == 0) return;
 
-        bool regMain   = newMesh != null && (hasSolid || hasWater);
+        bool regMain   = newMesh != null && (hasSolid || hasWater || hasCutout);
         bool regCustom = hasCustom && newCustomMesh != null;
 
         if (_slotMeshes[slot] != null)
@@ -286,6 +296,7 @@ public sealed unsafe class VoxelBatchRenderer : IDisposable
 
         rec.HasSolid      = regMain && hasSolid ? (byte)1 : (byte)0;
         rec.HasWater      = regMain && hasWater ? (byte)1 : (byte)0;
+        rec.HasCutout     = regMain && hasCutout ? (byte)1 : (byte)0;
         rec.HasCustom     = regCustom ? (byte)1 : (byte)0;
         rec.CastShadows   = castShadows ? (byte)1 : (byte)0;
         rec.BoundsCenter  = worldOrigin + (float3)localBounds.center * lodScale;
@@ -379,6 +390,7 @@ public sealed unsafe class VoxelBatchRenderer : IDisposable
 
         if (_hasOpaqueMat) { _brg.UnregisterMaterial(_opaqueMatId); _hasOpaqueMat = false; }
         if (_hasWaterMat)  { _brg.UnregisterMaterial(_waterMatId);  _hasWaterMat  = false; }
+        if (_hasCutoutMat) { _brg.UnregisterMaterial(_cutoutMatId); _hasCutoutMat = false; }
         if (_hasCustomMat) { _brg.UnregisterMaterial(_customMatId); _hasCustomMat = false; }
 
         _brg.RemoveBatch(_batchID);
@@ -424,8 +436,10 @@ public sealed unsafe class VoxelBatchRenderer : IDisposable
             BatchID        = _batchID,
             OpaqueMatId    = _opaqueMatId,
             WaterMatId     = _hasWaterMat ? _waterMatId : _opaqueMatId,
+            CutoutMatId    = _hasCutoutMat ? _cutoutMatId : _opaqueMatId,
             CustomMatId    = _hasCustomMat ? _customMatId : _opaqueMatId,
             HasWaterMat    = _hasWaterMat,
+            HasCutoutMat   = _hasCutoutMat,
             HasCustomMat   = _hasCustomMat,
             IsShadowPass   = isShadowPass,
             UseCaveCulling = _useCaveCulling && isCameraPass,
@@ -448,8 +462,10 @@ public sealed unsafe class VoxelBatchRenderer : IDisposable
         public BatchID         BatchID;
         public BatchMaterialID OpaqueMatId;
         public BatchMaterialID WaterMatId;
+        public BatchMaterialID CutoutMatId;
         public BatchMaterialID CustomMatId;
         public bool            HasWaterMat;
+        public bool            HasCutoutMat;
         public bool            HasCustomMat;
         public bool            IsShadowPass;
         public bool            UseCaveCulling;
@@ -465,9 +481,11 @@ public sealed unsafe class VoxelBatchRenderer : IDisposable
             int planeCount = CullingPlanes.Length;
             int splitCount = CullingSplits.Length;
 
-            // Temporary lists of visible (slotIndex, splitMask) for opaque, custom micro-voxel & water
+            // Temporary lists of visible (slotIndex, splitMask) for opaque, cutout foliage, custom micro-voxel & water
             var opaqueSlots = new NativeList<int>(math.min(count, 2048), Allocator.Temp);
             var opaqueMasks = new NativeList<ushort>(math.min(count, 2048), Allocator.Temp);
+            var cutoutSlots = new NativeList<int>(math.min(count, 512), Allocator.Temp);
+            var cutoutMasks = new NativeList<ushort>(math.min(count, 512), Allocator.Temp);
             var customSlots = new NativeList<int>(math.min(count, 256), Allocator.Temp);
             var customMasks = new NativeList<ushort>(math.min(count, 256), Allocator.Temp);
             var waterSlots  = new NativeList<int>(IsShadowPass ? 1 : math.min(count, 512), Allocator.Temp);
@@ -479,7 +497,7 @@ public sealed unsafe class VoxelBatchRenderer : IDisposable
 
                 if (IsShadowPass)
                 {
-                    if (rec.CastShadows == 0 || (rec.HasSolid == 0 && rec.HasCustom == 0)) continue;
+                    if (rec.CastShadows == 0 || (rec.HasSolid == 0 && rec.HasCutout == 0 && rec.HasCustom == 0)) continue;
                 }
                 else
                 {
@@ -512,6 +530,12 @@ public sealed unsafe class VoxelBatchRenderer : IDisposable
                     opaqueMasks.Add(splitMask);
                 }
 
+                if (HasCutoutMat && rec.HasCutout != 0)
+                {
+                    cutoutSlots.Add(i);
+                    cutoutMasks.Add(splitMask);
+                }
+
                 if (HasCustomMat && rec.HasCustom != 0)
                 {
                     customSlots.Add(i);
@@ -525,9 +549,10 @@ public sealed unsafe class VoxelBatchRenderer : IDisposable
             }
 
             int opaqueCount = opaqueSlots.Length;
+            int cutoutCount = cutoutSlots.Length;
             int customCount = customSlots.Length;
             int waterCount  = waterSlots.Length;
-            int totalCmds   = opaqueCount + customCount + waterCount;
+            int totalCmds   = opaqueCount + cutoutCount + customCount + waterCount;
 
             BatchCullingOutputDrawCommands* outCmds = (BatchCullingOutputDrawCommands*)DrawCommands.GetUnsafePtr();
             if (totalCmds == 0)
@@ -536,7 +561,7 @@ public sealed unsafe class VoxelBatchRenderer : IDisposable
                 return;
             }
 
-            int rangeCount = (opaqueCount > 0 ? 1 : 0) + (customCount > 0 ? 1 : 0) + (waterCount > 0 ? 1 : 0);
+            int rangeCount = (opaqueCount > 0 ? 1 : 0) + (cutoutCount > 0 ? 1 : 0) + (customCount > 0 ? 1 : 0) + (waterCount > 0 ? 1 : 0);
 
             BatchDrawCommand* cmds = (BatchDrawCommand*)UnsafeUtility.Malloc(
                 totalCmds * sizeof(BatchDrawCommand), UnsafeUtility.AlignOf<BatchDrawCommand>(), Allocator.TempJob);
@@ -575,6 +600,46 @@ public sealed unsafe class VoxelBatchRenderer : IDisposable
                     drawCommandsType  = BatchDrawCommandType.Direct,
                     drawCommandsBegin = (uint)begin,
                     drawCommandsCount = (uint)opaqueCount,
+                    filterSettings    = new BatchFilterSettings
+                    {
+                        renderingLayerMask = 1u,
+                        layer              = (byte)ChunkLayer,
+                        motionMode         = MotionVectorGenerationMode.ForceNoMotion,
+                        shadowCastingMode  = IsShadowPass ? ShadowCastingMode.On : ShadowCastingMode.Off,
+                        receiveShadows     = true,
+                        staticShadowCaster = false,
+                        allDepthSorted     = false
+                    }
+                };
+            }
+
+            if (cutoutCount > 0)
+            {
+                int begin = cmdCursor;
+                for (int i = 0; i < cutoutCount; i++)
+                {
+                    int slot = cutoutSlots[i];
+                    visInstances[cmdCursor] = slot;
+                    cmds[cmdCursor] = new BatchDrawCommand
+                    {
+                        visibleOffset       = (uint)cmdCursor,
+                        visibleCount        = 1u,
+                        batchID             = BatchID,
+                        materialID          = CutoutMatId,
+                        meshID              = Records[slot].MeshID,
+                        submeshIndex        = 2,
+                        splitVisibilityMask = cutoutMasks[i],
+                        flags               = BatchDrawCommandFlags.None,
+                        sortingPosition     = 0
+                    };
+                    cmdCursor++;
+                }
+
+                ranges[rangeCursor++] = new BatchDrawRange
+                {
+                    drawCommandsType  = BatchDrawCommandType.Direct,
+                    drawCommandsBegin = (uint)begin,
+                    drawCommandsCount = (uint)cutoutCount,
                     filterSettings    = new BatchFilterSettings
                     {
                         renderingLayerMask = 1u,

@@ -13,6 +13,8 @@ MonoBehaviour:
   m_Name: Zone_StandardLobby
   m_EditorClassIdentifier: Assembly-CSharp::BackroomsZoneProfile
   zoneName: Standard 3x3 Corridor Maze
+  theme: 0
+  isolateWithDoubleWall: 0
   selectionWeight: 2
   layout: {fileID: 11400000, guid: e1d2c3b4a5f60718293a4b5c6d7e0003, type: 2}
   hallSize: 24
@@ -38,3 +40,119 @@ MonoBehaviour:
   customCarpet: {fileID: 0}
   customWallpaper: {fileID: 0}
   customCeiling: {fileID: 0}
+  customLight: {fileID: 0}
+  thresholdFloorBlock: {fileID: 0}
+  propRules:
+  - ruleName: Lobby Office Chair
+    propBlock: {fileID: 11400000, guid: f964193c3c2b9ab4a9bae4b8dbd12940, type: 2}
+    multiBlock: {fileID: 0}
+    anchor: 2
+    probability: 0.1
+    cellStride: 7
+    faceAwayFromWall: 0
+    randomRotationY: 1
+    fixedRotationY: 0
+    requireOpenWalkway: 1
+    managedTag: pack:backrooms_starter_props
+  - ruleName: Lobby Water Cooler
+    propBlock: {fileID: 11400000, guid: a823e23f0977ea84ab93aefe7389072e, type: 2}
+    multiBlock: {fileID: 0}
+    anchor: 1
+    probability: 0.16
+    cellStride: 8
+    faceAwayFromWall: 1
+    randomRotationY: 0
+    fixedRotationY: 0
+    requireOpenWalkway: 1
+    managedTag: pack:backrooms_starter_props
+  - ruleName: Lobby Exit Sign
+    propBlock: {fileID: 11400000, guid: e38ab3a196a7b3b468131935a7f89072, type: 2}
+    multiBlock: {fileID: 0}
+    anchor: 3
+    probability: 0.14
+    cellStride: 7
+    faceAwayFromWall: 0
+    randomRotationY: 1
+    fixedRotationY: 0
+    requireOpenWalkway: 1
+    managedTag: pack:backrooms_starter_props
+  - ruleName: Lobby Corner Potted Plant
+    propBlock: {fileID: 11400000, guid: 3d5a572dd7b5dbc4d8bb0abd38434919, type: 2}
+    multiBlock: {fileID: 0}
+    anchor: 1
+    probability: 0.45
+    cellStride: 4
+    faceAwayFromWall: 1
+    randomRotationY: 0
+    fixedRotationY: 0
+    requireOpenWalkway: 1
+    managedTag: pack:backrooms_office_suite
+  - ruleName: Lobby Wall Potted Plant
+    propBlock: {fileID: 11400000, guid: 3d5a572dd7b5dbc4d8bb0abd38434919, type: 2}
+    multiBlock: {fileID: 0}
+    anchor: 0
+    probability: 0.14
+    cellStride: 8
+    faceAwayFromWall: 1
+    randomRotationY: 0
+    fixedRotationY: 0
+    requireOpenWalkway: 1
+    managedTag: pack:backrooms_office_suite
+  - ruleName: Lobby Wall Reception Desk
+    propBlock: {fileID: 0}
+    multiBlock: {fileID: 11400000, guid: 10e44fe8a06578647a3d75ad031f86d9, type: 2}
+    anchor: 0
+    probability: 0.08
+    cellStride: 9
+    faceAwayFromWall: 1
+    randomRotationY: 0
+    fixedRotationY: 0
+    requireOpenWalkway: 1
+    managedTag: pack:backrooms_office_suite
+  - ruleName: Lobby Single Paper Sheet
+    propBlock: {fileID: 11400000, guid: 470424b808df37d41a1e19191abc050e, type: 2}
+    multiBlock: {fileID: 0}
+    anchor: 2
+    probability: 0.11
+    cellStride: 6
+    faceAwayFromWall: 0
+    randomRotationY: 1
+    fixedRotationY: 0
+    requireOpenWalkway: 1
+    managedTag: pack:backrooms_office_suite
+  - ruleName: Lobby Crumpled Papers
+    propBlock: {fileID: 11400000, guid: fa0ccbede198cfe41aff8b2746b81d3f, type: 2}
+    multiBlock: {fileID: 0}
+    anchor: 2
+    probability: 0.06
+    cellStride: 8
+    faceAwayFromWall: 0
+    randomRotationY: 1
+    fixedRotationY: 0
+    requireOpenWalkway: 1
+    managedTag: pack:backrooms_office_suite
+  - ruleName: Lobby Two Loose Papers
+    propBlock: {fileID: 11400000, guid: 80e93c620df4cb74d90c5592b7352ea3, type: 2}
+    multiBlock: {fileID: 0}
+    anchor: 2
+    probability: 0.05
+    cellStride: 8
+    faceAwayFromWall: 0
+    randomRotationY: 1
+    fixedRotationY: 0
+    requireOpenWalkway: 1
+    managedTag: pack:backrooms_office_suite
+  - ruleName: Lobby Scattered Papers (Rare)
+    propBlock: {fileID: 11400000, guid: 0aec686b7ea0dce4da5a8e2581bf1b0c, type: 2}
+    multiBlock: {fileID: 0}
+    anchor: 2
+    probability: 0.02
+    cellStride: 12
+    faceAwayFromWall: 0
+    randomRotationY: 1
+    fixedRotationY: 0
+    requireOpenWalkway: 1
+    managedTag: pack:backrooms_office_suite
+  entityRules: []
+  temperatureOffset: 0
+  humVolumeMultiplier: 1

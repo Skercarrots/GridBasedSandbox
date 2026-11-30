@@ -14,6 +14,7 @@ public readonly struct BlockRenderMeta
     public readonly bool       Exists;
     public readonly bool       IsSolid;
     public readonly bool       IsTransparent;
+    public readonly bool       IsCutout;
     public readonly bool       IsEmissive;
     public readonly bool       IsCustomMesh;
     public readonly byte       FaceOcclusionMask;
@@ -37,10 +38,11 @@ public readonly struct BlockRenderMeta
         Exists            = true;
         IsSolid           = def.isSolid;
         IsTransparent     = def.isTransparent;
+        IsCutout          = def.isCutout;
         IsEmissive        = def.isEmissive;
         IsCustomMesh      = def.IsCustomMesh;
         FaceOcclusionMask = def.ResolvedFaceOcclusionMask;
-        IsFullOpaqueCube  = def.isSolid && !def.isTransparent && !def.IsCustomMesh;
+        IsFullOpaqueCube  = def.isSolid && !def.isTransparent && !def.isCutout && !def.IsCustomMesh;
         LightEmission     = def.lightEmission;
         LightR        = (byte)Mathf.Clamp(Mathf.RoundToInt(def.lightEmission * def.lightColor.r), 0, 15);
         LightG        = (byte)Mathf.Clamp(Mathf.RoundToInt(def.lightEmission * def.lightColor.g), 0, 15);
@@ -146,7 +148,7 @@ public class VoxelBlockRegistry : ScriptableObject
 
             blocksById[id]       = block;
             isSolid[id]          = id != 0 && block.isSolid;
-            isFullOpaqueCube[id] = id != 0 && block.isSolid && !block.isTransparent && !block.IsCustomMesh;
+            isFullOpaqueCube[id] = id != 0 && block.isSolid && !block.isTransparent && !block.isCutout && !block.IsCustomMesh;
             lightEmission[id]    = block.lightEmission;
             fastMeta[id]         = new BlockRenderMeta(block);
             count++;

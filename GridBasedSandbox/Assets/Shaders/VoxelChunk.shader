@@ -99,6 +99,8 @@ Shader "Universal Render Pipeline/Voxel/Chunk"
 
                 // CRITICAL: Always multiply by vertex color.
                 half4 albedo = texColor * _BaseColor * input.color;
+                if (_Cutoff > 0.001)
+                    clip(albedo.a - (half)_Cutoff);
                 half blockLightScale = saturate(1.0h - (half)_VoxelBlockLightDim);
                 half lightIntensity = (_VoxelBlockLightIntensity <= 0.001) ? 1.0h : (half)_VoxelBlockLightIntensity;
                 half3 lightTint = (_VoxelLightTint.a <= 0.001) ? half3(1.0h, 1.0h, 1.0h) : (half3)_VoxelLightTint.rgb;
@@ -166,6 +168,9 @@ Shader "Universal Render Pipeline/Voxel/Chunk"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Shadows.hlsl"
 
+            TEXTURE2D(_BaseMap);
+            SAMPLER(sampler_BaseMap);
+
             float3 _LightDirection;
             float3 _LightPosition;
 
@@ -179,11 +184,13 @@ Shader "Universal Render Pipeline/Voxel/Chunk"
             {
                 float4 positionOS   : POSITION;
                 float3 normalOS     : NORMAL;
+                float2 uv           : TEXCOORD0;
             };
 
             struct Varyings
             {
                 float4 positionCS   : SV_POSITION;
+                float2 uv           : TEXCOORD0;
             };
 
             Varyings ShadowPassVertex(Attributes input)
@@ -192,11 +199,17 @@ Shader "Universal Render Pipeline/Voxel/Chunk"
                 float3 positionWS = TransformObjectToWorld(input.positionOS.xyz);
                 float3 normalWS = TransformObjectToWorldNormal(input.normalOS);
                 output.positionCS = TransformWorldToHClip(ApplyShadowBias(positionWS, normalWS, _LightDirection));
+                output.uv = TRANSFORM_TEX(input.uv, _BaseMap);
                 return output;
             }
 
             half4 ShadowPassFragment(Varyings input) : SV_Target
             {
+                if (_Cutoff > 0.001)
+                {
+                    half alpha = SAMPLE_TEXTURE2D(_BaseMap, sampler_BaseMap, input.uv).a * (half)_BaseColor.a;
+                    clip(alpha - (half)_Cutoff);
+                }
                 return 0;
             }
             ENDHLSL
@@ -218,6 +231,9 @@ Shader "Universal Render Pipeline/Voxel/Chunk"
 
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
 
+            TEXTURE2D(_BaseMap);
+            SAMPLER(sampler_BaseMap);
+
             CBUFFER_START(UnityPerMaterial)
                 float4 _BaseMap_ST;
                 float4 _BaseColor;
@@ -227,22 +243,30 @@ Shader "Universal Render Pipeline/Voxel/Chunk"
             struct Attributes
             {
                 float4 positionOS   : POSITION;
+                float2 uv           : TEXCOORD0;
             };
 
             struct Varyings
             {
                 float4 positionCS   : SV_POSITION;
+                float2 uv           : TEXCOORD0;
             };
 
             Varyings DepthOnlyVertex(Attributes input)
             {
                 Varyings output;
                 output.positionCS = TransformObjectToHClip(input.positionOS.xyz);
+                output.uv = TRANSFORM_TEX(input.uv, _BaseMap);
                 return output;
             }
 
             half4 DepthOnlyFragment(Varyings input) : SV_Target
             {
+                if (_Cutoff > 0.001)
+                {
+                    half alpha = SAMPLE_TEXTURE2D(_BaseMap, sampler_BaseMap, input.uv).a * (half)_BaseColor.a;
+                    clip(alpha - (half)_Cutoff);
+                }
                 return 0;
             }
             ENDHLSL

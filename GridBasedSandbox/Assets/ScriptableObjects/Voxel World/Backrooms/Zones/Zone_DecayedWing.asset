@@ -13,6 +13,8 @@ MonoBehaviour:
   m_Name: Zone_DecayedWing
   m_EditorClassIdentifier: Assembly-CSharp::BackroomsZoneProfile
   zoneName: Decayed Water-Damaged Wing
+  theme: 0
+  isolateWithDoubleWall: 0
   selectionWeight: 1.1
   layout: {fileID: 11400000, guid: e1d2c3b4a5f60718293a4b5c6d7e0003, type: 2}
   hallSize: 20
@@ -39,5 +41,96 @@ MonoBehaviour:
   customWallpaper: {fileID: 11400000, guid: a1b2c3d4e5f60718293a4b5c6d7e8f01, type: 2}
   customCeiling: {fileID: 0}
   customLight: {fileID: 0}
+  thresholdFloorBlock: {fileID: 0}
+  propRules:
+  - ruleName: Decayed Cardboard Box (Corner)
+    propBlock: {fileID: 11400000, guid: 28c7f62dee2d58f4cb9450a125febdee, type: 2}
+    multiBlock: {fileID: 0}
+    anchor: 1
+    probability: 0.28
+    cellStride: 5
+    faceAwayFromWall: 1
+    randomRotationY: 0
+    fixedRotationY: 0
+    requireOpenWalkway: 1
+    managedTag: pack:backrooms_starter_props
+  - ruleName: Decayed Cardboard Box (Wall)
+    propBlock: {fileID: 11400000, guid: 28c7f62dee2d58f4cb9450a125febdee, type: 2}
+    multiBlock: {fileID: 0}
+    anchor: 0
+    probability: 0.16
+    cellStride: 6
+    faceAwayFromWall: 1
+    randomRotationY: 0
+    fixedRotationY: 0
+    requireOpenWalkway: 1
+    managedTag: pack:backrooms_starter_props
+  - ruleName: Decayed Exit Sign
+    propBlock: {fileID: 11400000, guid: e38ab3a196a7b3b468131935a7f89072, type: 2}
+    multiBlock: {fileID: 0}
+    anchor: 3
+    probability: 0.12
+    cellStride: 8
+    faceAwayFromWall: 0
+    randomRotationY: 1
+    fixedRotationY: 0
+    requireOpenWalkway: 1
+    managedTag: pack:backrooms_starter_props
+  - ruleName: Decayed Single Paper Sheet
+    propBlock: {fileID: 11400000, guid: 470424b808df37d41a1e19191abc050e, type: 2}
+    multiBlock: {fileID: 0}
+    anchor: 2
+    probability: 0.16
+    cellStride: 5
+    faceAwayFromWall: 0
+    randomRotationY: 1
+    fixedRotationY: 0
+    requireOpenWalkway: 1
+    managedTag: pack:backrooms_office_suite
+  - ruleName: Decayed Crumpled Papers
+    propBlock: {fileID: 11400000, guid: fa0ccbede198cfe41aff8b2746b81d3f, type: 2}
+    multiBlock: {fileID: 0}
+    anchor: 2
+    probability: 0.1
+    cellStride: 7
+    faceAwayFromWall: 0
+    randomRotationY: 1
+    fixedRotationY: 0
+    requireOpenWalkway: 1
+    managedTag: pack:backrooms_office_suite
+  - ruleName: Decayed Two Loose Papers
+    propBlock: {fileID: 11400000, guid: 80e93c620df4cb74d90c5592b7352ea3, type: 2}
+    multiBlock: {fileID: 0}
+    anchor: 2
+    probability: 0.08
+    cellStride: 7
+    faceAwayFromWall: 0
+    randomRotationY: 1
+    fixedRotationY: 0
+    requireOpenWalkway: 1
+    managedTag: pack:backrooms_office_suite
+  - ruleName: Decayed Scattered Papers
+    propBlock: {fileID: 11400000, guid: 0aec686b7ea0dce4da5a8e2581bf1b0c, type: 2}
+    multiBlock: {fileID: 0}
+    anchor: 2
+    probability: 0.04
+    cellStride: 10
+    faceAwayFromWall: 0
+    randomRotationY: 1
+    fixedRotationY: 0
+    requireOpenWalkway: 1
+    managedTag: pack:backrooms_office_suite
+  - ruleName: Decayed Dropped Report Stack
+    propBlock: {fileID: 11400000, guid: 8fa5d0ee76e857c40a064156ceb4e0e3, type: 2}
+    multiBlock: {fileID: 0}
+    anchor: 2
+    probability: 0.03
+    cellStride: 11
+    faceAwayFromWall: 0
+    randomRotationY: 1
+    fixedRotationY: 0
+    requireOpenWalkway: 1
+    managedTag: pack:backrooms_office_suite
+  entityRules: []
   temperatureOffset: 0.25
   humVolumeMultiplier: 0.85

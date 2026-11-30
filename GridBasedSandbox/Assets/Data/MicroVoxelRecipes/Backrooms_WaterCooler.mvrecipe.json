@@ -1,0 +1,56 @@
+{
+  "schemaVersion": 1,
+  "assetName": "Backrooms_WaterCooler",
+  "displayName": "Backrooms Water Cooler",
+  "resolution": 16,
+  "outputMode": "StaticVoxelBlock",
+  "textureMode": "VertexColors",
+  "enableMicroAO": true,
+  "overwritePolicy": "ifUnmodified",
+  "notes": "Office white water cooler dispenser facing +Z with recessed drip tray, hot/cold spigots, and pale translucent-blue 5-gallon water jug.",
+  "block": {
+    "supports4WayRotation": true,
+    "isUnbreakable": false,
+    "isEmissive": false,
+    "lightEmission": 0,
+    "devMenu": {
+      "register": true,
+      "category": "Backrooms Props",
+      "defaultAmount": 64
+    }
+  },
+  "palette": {
+    "body_white":  "#DCD9CE",
+    "body_shadow": "#B7B3A6",
+    "dark_trim":   "#2B2F36",
+    "spout_blue":  "#2A76C2",
+    "spout_red":   "#C43D35",
+    "jug_cap":     "#2E5F8A",
+    "jug_water":   "#4C9ABD",
+    "jug_blue":    "#76C2DC",
+    "jug_glint":   "#AEE3F2"
+  },
+  "parts": [
+    {
+      "name": "cooler",
+      "pivot": "bottomCenter",
+      "ops": [
+        { "op": "box", "min": [4, 0, 4], "max": [11, 0, 11], "color": "dark_trim" },
+        { "op": "box", "min": [4, 1, 4], "max": [11, 8, 11], "color": "body_white" },
+        { "op": "dither", "min": [4, 1, 4], "max": [11, 8, 11], "target": "body_white", "alt": "body_shadow", "chance": 0.08, "seed": 303 },
+
+        { "op": "carveBox",  "min": [5, 5, 10], "max": [10, 7, 11] },
+        { "op": "paintFace", "min": [5, 5, 9],  "max": [10, 7, 9], "face": "+Z", "color": "body_shadow" },
+        { "op": "box",       "min": [5, 4, 10], "max": [10, 4, 11], "color": "dark_trim" },
+        { "op": "voxels",    "coords": [[6, 7, 10]], "color": "spout_blue" },
+        { "op": "voxels",    "coords": [[9, 7, 10]], "color": "spout_red" },
+
+        { "op": "cylinder", "axis": "y", "center": [8, 8], "radius": 2.1, "min": 9, "max": 9, "color": "jug_cap" },
+        { "op": "cylinder", "axis": "y", "center": [8, 8], "radius": 3.0, "min": 10, "max": 12, "color": "jug_water" },
+        { "op": "cylinder", "axis": "y", "center": [8, 8], "radius": 3.0, "min": 13, "max": 14, "color": "jug_blue" },
+        { "op": "cylinder", "axis": "y", "center": [8, 8], "radius": 2.2, "min": 15, "max": 15, "color": "jug_glint" },
+        { "op": "voxels",   "coords": [[6,11,10],[6,12,10],[6,13,10],[6,14,10]], "color": "jug_glint" }
+      ]
+    }
+  ]
+}

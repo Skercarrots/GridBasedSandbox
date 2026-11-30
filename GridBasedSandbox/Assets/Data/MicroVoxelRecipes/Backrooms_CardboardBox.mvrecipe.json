@@ -1,0 +1,58 @@
+{
+  "schemaVersion": 1,
+  "assetName": "Backrooms_CardboardBox",
+  "displayName": "Backrooms Cardboard Box",
+  "resolution": 16,
+  "outputMode": "StaticVoxelBlock",
+  "textureMode": "VertexColors",
+  "enableMicroAO": true,
+  "overwritePolicy": "ifUnmodified",
+  "notes": "Stacked damp taped corrugated storage boxes with water-wicked base stains, packing tape seams, shipping labels, and weathered dithering.",
+  "block": {
+    "supports4WayRotation": true,
+    "isUnbreakable": false,
+    "isEmissive": false,
+    "lightEmission": 0,
+    "devMenu": {
+      "register": true,
+      "category": "Backrooms Props",
+      "defaultAmount": 64
+    }
+  },
+  "palette": {
+    "cardboard":       "#A88557",
+    "cardboard_dark":  "#82633D",
+    "cardboard_damp":  "#634A2D",
+    "cardboard_light": "#BC9A6C",
+    "tape":            "#CEC29B",
+    "label":           "#DCD5C4",
+    "ink":             "#2C2B28"
+  },
+  "parts": [
+    {
+      "name": "boxes",
+      "pivot": "bottomCenter",
+      "ops": [
+        { "op": "box", "min": [1, 0, 2], "max": [13, 8, 13], "color": "cardboard" },
+        { "op": "box", "min": [1, 0, 2], "max": [13, 1, 13], "color": "cardboard_damp" },
+        { "op": "dither", "min": [1, 1, 2], "max": [13, 2, 13], "target": "cardboard", "alt": "cardboard_damp", "chance": 0.35, "seed": 501 },
+        { "op": "dither", "min": [1, 2, 2], "max": [13, 8, 13], "target": "cardboard", "alt": "cardboard_dark", "chance": 0.18, "seed": 502 },
+
+        { "op": "paintFace", "min": [6, 8, 2], "max": [8, 8, 13], "face": "+Y", "color": "tape" },
+        { "op": "paintFace", "min": [6, 7, 13],"max": [8, 8, 13], "face": "+Z", "color": "tape" },
+        { "op": "paintFace", "min": [6, 7, 2], "max": [8, 8, 2],  "face": "-Z", "color": "tape" },
+
+        { "op": "paintFace", "min": [9, 4, 13], "max": [12, 6, 13], "face": "+Z", "color": "label" },
+        { "op": "paintFace", "min": [10, 5, 13],"max": [11, 5, 13], "face": "+Z", "color": "ink" },
+
+        { "op": "box", "min": [3, 9, 3], "max": [12, 14, 11], "color": "cardboard_light" },
+        { "op": "dither", "min": [3, 9, 3], "max": [12, 14, 11], "target": "cardboard_light", "alt": "cardboard", "chance": 0.20, "seed": 503 },
+        { "op": "paintFace", "min": [3, 14, 6], "max": [12, 14, 7], "face": "+Y", "color": "tape" },
+        { "op": "paintFace", "min": [12, 13, 6],"max": [12, 14, 7], "face": "+X", "color": "tape" },
+        { "op": "paintFace", "min": [3, 13, 6], "max": [3, 14, 7],  "face": "-X", "color": "tape" },
+        { "op": "paintFace", "min": [4, 10, 11],"max": [7, 12, 11], "face": "+Z", "color": "label" },
+        { "op": "paintFace", "min": [5, 11, 11],"max": [6, 11, 11], "face": "+Z", "color": "ink" }
+      ]
+    }
+  ]
+}

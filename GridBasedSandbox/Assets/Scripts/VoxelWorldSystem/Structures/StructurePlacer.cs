@@ -156,7 +156,7 @@ public static class StructurePlacer
                     if (structure.replaceMode == ReplaceMode.ReplaceAirOnly && existing != 0) continue;
                     if (structure.replaceMode == ReplaceMode.ReplaceSolidOnly && existing == 0) continue;
 
-                    chunkData.SetBlock(lx, ly, lz, b.blockId);
+                    chunkData.SetBlock(lx, ly, lz, b.blockId, b.rotationY);
                 }
             }
         }

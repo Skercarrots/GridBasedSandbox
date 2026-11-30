@@ -13,6 +13,8 @@ MonoBehaviour:
   m_Name: Zone_ClaustrophobicMaze
   m_EditorClassIdentifier: Assembly-CSharp::BackroomsZoneProfile
   zoneName: Dense Office Chambers & Corridors
+  theme: 0
+  isolateWithDoubleWall: 0
   selectionWeight: 1.5
   layout: {fileID: 11400000, guid: e1d2c3b4a5f60718293a4b5c6d7e0003, type: 2}
   hallSize: 18
@@ -38,3 +40,31 @@ MonoBehaviour:
   customCarpet: {fileID: 0}
   customWallpaper: {fileID: 0}
   customCeiling: {fileID: 0}
+  customLight: {fileID: 0}
+  thresholdFloorBlock: {fileID: 0}
+  propRules:
+  - ruleName: Maze Exit Sign
+    propBlock: {fileID: 11400000, guid: e38ab3a196a7b3b468131935a7f89072, type: 2}
+    multiBlock: {fileID: 0}
+    anchor: 3
+    probability: 0.15
+    cellStride: 7
+    faceAwayFromWall: 0
+    randomRotationY: 1
+    fixedRotationY: 0
+    requireOpenWalkway: 1
+    managedTag: pack:backrooms_starter_props
+  - ruleName: Maze Filing Cabinet
+    propBlock: {fileID: 11400000, guid: a08963b90c1fd3548b3cb94596f82e32, type: 2}
+    multiBlock: {fileID: 0}
+    anchor: 0
+    probability: 0.12
+    cellStride: 7
+    faceAwayFromWall: 1
+    randomRotationY: 0
+    fixedRotationY: 0
+    requireOpenWalkway: 1
+    managedTag: pack:backrooms_starter_props
+  entityRules: []
+  temperatureOffset: 0
+  humVolumeMultiplier: 1

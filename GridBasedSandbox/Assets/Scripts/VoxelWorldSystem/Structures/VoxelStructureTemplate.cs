@@ -24,16 +24,21 @@ public struct StructureBlock
     [Tooltip("Block ID to place.")]
     public byte blockId;
 
-    public StructureBlock(Vector3Int offset, byte blockId)
+    [Tooltip("Optional 4-way cardinal Y-rotation (0=+Z, 1=+X, 2=-Z, 3=-X) for directional custom micro-voxel blocks.")]
+    public byte rotationY;
+
+    public StructureBlock(Vector3Int offset, byte blockId, byte rotationY = 0)
     {
-        this.offset = offset;
-        this.blockId = blockId;
+        this.offset    = offset;
+        this.blockId   = blockId;
+        this.rotationY = (byte)(rotationY & 3);
     }
 
-    public StructureBlock(int x, int y, int z, byte blockId)
+    public StructureBlock(int x, int y, int z, byte blockId, byte rotationY = 0)
     {
-        this.offset = new Vector3Int(x, y, z);
-        this.blockId = blockId;
+        this.offset    = new Vector3Int(x, y, z);
+        this.blockId   = blockId;
+        this.rotationY = (byte)(rotationY & 3);
     }
 }
 
@@ -85,8 +90,8 @@ public class StructureData
         for (int i = 0; i < blocks.Length; i++)
         {
             var b = blocks[i];
-            // Clockwise rotation around Y: (x, y, z) -> (z, y, -x)
-            rotated[i] = new StructureBlock(new Vector3Int(b.offset.z, b.offset.y, -b.offset.x), b.blockId);
+            // Clockwise rotation around Y: (x, y, z) -> (z, y, -x), rotY advances +1 mod 4
+            rotated[i] = new StructureBlock(new Vector3Int(b.offset.z, b.offset.y, -b.offset.x), b.blockId, (byte)((b.rotationY + 1) & 3));
         }
 
         // Bounds swapped on X and Z
@@ -104,7 +109,9 @@ public class StructureData
         for (int i = 0; i < blocks.Length; i++)
         {
             var b = blocks[i];
-            mirrored[i] = new StructureBlock(new Vector3Int(-b.offset.x, b.offset.y, b.offset.z), b.blockId);
+            // Mirroring X flips +X(1)<->-X(3) while leaving +Z(0) and -Z(2) unchanged
+            byte mRot = (b.rotationY & 1) != 0 ? (byte)(b.rotationY ^ 2) : b.rotationY;
+            mirrored[i] = new StructureBlock(new Vector3Int(-b.offset.x, b.offset.y, b.offset.z), b.blockId, mRot);
         }
 
         var newAnchor = new Vector3Int(-anchor.x, anchor.y, anchor.z);

@@ -111,6 +111,10 @@ public class BiomeDefinition : ScriptableObject
     [Header("Features (populated in Phase 4)")]
     public List<WorldFeatureEntry> features = new();
 
+    [Header("Procedural Multi-Part Entities (Optional)")]
+    [Tooltip("Deterministic chunk-lifecycle MultiPartEntity prefabs spawned when chunks activate in this biome.")]
+    public List<ProceduralEntitySpawnRule> entityRules = new();
+
     // ── Decoration (legacy hook) ──────────────────────────────────────────────
     [Header("Decoration (legacy)")]
     public GameObject[] decorationPrefabs;

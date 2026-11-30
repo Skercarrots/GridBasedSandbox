@@ -1,0 +1,77 @@
+{
+  "schemaVersion": 1,
+  "assetName": "Backrooms_RetroPC",
+  "displayName": "Backrooms Retro CRT PC",
+  "resolution": 16,
+  "outputMode": "StaticVoxelBlock",
+  "textureMode": "VertexColors",
+  "enableMicroAO": true,
+  "overwritePolicy": "ifUnmodified",
+  "notes": "Chunky late-90s beige CRT workstation facing +Z: horizontal desktop PC case, swivel neck, deep CRT monitor with recessed bezel and selectively emissive green phosphor standby screen, mechanical keyboard, and ball mouse on mousepad.",
+  "block": {
+    "supports4WayRotation": true,
+    "isUnbreakable": false,
+    "isEmissive": true,
+    "lightEmission": 5,
+    "lightColor": "#4AF626",
+    "devMenu": {
+      "register": true,
+      "category": "Backrooms Props",
+      "defaultAmount": 64
+    }
+  },
+  "palette": {
+    "plastic_beige":  "#D4CCB4",
+    "plastic_shadow": "#B9B097",
+    "plastic_dark":   "#8E8671",
+    "bezel_dark":     "#2C3036",
+    "slot_dark":      "#22252A",
+    "keycap_light":   "#E5DEC8",
+    "mousepad":       "#2D4048",
+    "crt_bg":         { "color": "#163B1F", "emissive": true },
+    "crt_glow":       { "color": "#4AF626", "emissive": true },
+    "crt_cyan":       { "color": "#38B6FF", "emissive": true }
+  },
+  "parts": [
+    {
+      "name": "retro_pc",
+      "pivot": "bottomCenter",
+      "ops": [
+        { "op": "box", "min": [2, 0, 1], "max": [13, 2, 9], "color": "plastic_beige" },
+        { "op": "dither", "min": [2, 0, 1], "max": [13, 2, 9], "target": "plastic_beige", "alt": "plastic_shadow", "chance": 0.12, "seed": 631 },
+        { "op": "paintFace", "min": [8, 1, 9], "max": [12, 1, 9], "face": "+Z", "color": "slot_dark" },
+        { "op": "paintFace", "min": [4, 1, 9], "max": [4, 1, 9],  "face": "+Z", "color": "bezel_dark" },
+        { "op": "paintFace", "min": [3, 1, 9], "max": [3, 1, 9],  "face": "+Z", "color": "crt_glow" },
+
+        { "op": "box", "min": [5, 3, 4], "max": [10, 3, 7], "color": "plastic_shadow" },
+
+        { "op": "box", "min": [3, 4, 5], "max": [12, 13, 9], "color": "plastic_beige" },
+        { "op": "box", "min": [4, 5, 2], "max": [11, 12, 4], "color": "plastic_beige" },
+        { "op": "box", "min": [6, 6, 1], "max": [9, 10, 1],  "color": "plastic_shadow" },
+        { "op": "dither", "min": [3, 4, 2], "max": [12, 13, 9], "target": "plastic_beige", "alt": "plastic_shadow", "chance": 0.14, "seed": 632 },
+
+        { "op": "paintFace", "min": [5, 12, 3], "max": [10, 12, 4], "face": "+Y", "color": "plastic_dark" },
+        { "op": "paintFace", "min": [4, 5, 9],  "max": [11, 12, 9], "face": "+Z", "color": "bezel_dark" },
+        { "op": "carveBox",  "min": [4, 6, 9],  "max": [11, 11, 9] },
+
+        { "op": "paintFace", "min": [4, 6, 8], "max": [11, 11, 8], "face": "+Z", "color": "crt_bg" },
+        { "op": "paintFace", "min": [5, 10, 8], "max": [10, 10, 8], "face": "+Z", "color": "crt_cyan" },
+        { "op": "paintFace", "min": [5, 8, 8],  "max": [9, 8, 8],   "face": "+Z", "color": "crt_glow" },
+        { "op": "paintFace", "min": [5, 6, 8],  "max": [7, 6, 8],   "face": "+Z", "color": "crt_glow" },
+        { "op": "paintFace", "min": [9, 6, 8],  "max": [9, 6, 8],   "face": "+Z", "color": "crt_glow" },
+
+        { "op": "paintFace", "min": [11, 4, 9], "max": [11, 4, 9], "face": "+Z", "color": "crt_glow" },
+        { "op": "paintFace", "min": [9, 4, 9],  "max": [10, 4, 9], "face": "+Z", "color": "plastic_dark" },
+
+        { "op": "box", "min": [1, 0, 11], "max": [10, 0, 14], "color": "plastic_beige" },
+        { "op": "box", "min": [1, 1, 11], "max": [10, 1, 12], "color": "plastic_beige" },
+        { "op": "paintFace", "min": [2, 1, 11], "max": [9, 1, 12], "face": "+Y", "color": "keycap_light" },
+        { "op": "paintFace", "min": [2, 0, 13], "max": [9, 0, 13], "face": "+Y", "color": "keycap_light" },
+
+        { "op": "box", "min": [12, 0, 11], "max": [14, 0, 14], "color": "mousepad" },
+        { "op": "box", "min": [13, 1, 12], "max": [13, 1, 13], "color": "plastic_beige" },
+        { "op": "voxels", "coords": [[13, 0, 10]], "color": "slot_dark" }
+      ]
+    }
+  ]
+}

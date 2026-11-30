@@ -14,4 +14,25 @@ MonoBehaviour:
   m_EditorClassIdentifier: Assembly-CSharp::OfficeCubicleLayout
   suiteSize: 16
   doorHeight: 3
-  cubicleProbability: 0.85
+  cubicleProbability: 0.88
+  emptySuiteChance: 0.22
+  minimalSuiteChance: 0.24
+  moderateSuiteChance: 0.32
+  cubicleDividerBlock: {fileID: 11400000, guid: 6f1e29cf76dc81f46a90d41f74878894, type: 2}
+  officeDeskTemplate: {fileID: 11400000, guid: 10e44fe8a06578647a3d75ad031f86d9, type: 2}
+  officeChairBlock: {fileID: 11400000, guid: f964193c3c2b9ab4a9bae4b8dbd12940, type: 2}
+  retroPcBlock: {fileID: 11400000, guid: 5f00570fc7b055c44858db062ab7d75e, type: 2}
+  deskLampBlock: {fileID: 11400000, guid: ba83dbe57832dc34197f9ac432b06e53, type: 2}
+  paperTrayBlock: {fileID: 11400000, guid: 94433bb3d5df88c48a94e7935301eef3, type: 2}
+  filingCabinetBlock: {fileID: 11400000, guid: a08963b90c1fd3548b3cb94596f82e32, type: 2}
+  pottedPlantBlock: {fileID: 11400000, guid: 3d5a572dd7b5dbc4d8bb0abd38434919, type: 2}
+  waterCoolerBlock: {fileID: 11400000, guid: a823e23f0977ea84ab93aefe7389072e, type: 2}
+  chalkboardNotesTemplate: {fileID: 11400000, guid: 57bb9f9202edf984199364666a61f430, type: 2}
+  chalkboardFranticTemplate: {fileID: 11400000, guid: c9d349e528bff5f45b6ef630a86af622, type: 2}
+  corkboardPostItsTemplate: {fileID: 11400000, guid: d4cdd61332ac93b42b34a815d825015f, type: 2}
+  wallPostItsBlock: {fileID: 11400000, guid: 5bedee865c74400469672572d1c721e2, type: 2}
+  scatteredPapersBlock: {fileID: 11400000, guid: 0aec686b7ea0dce4da5a8e2581bf1b0c, type: 2}
+  singlePaperSheetBlock: {fileID: 11400000, guid: 470424b808df37d41a1e19191abc050e, type: 2}
+  twoLoosePapersBlock: {fileID: 11400000, guid: 80e93c620df4cb74d90c5592b7352ea3, type: 2}
+  crumpledPapersBlock: {fileID: 11400000, guid: fa0ccbede198cfe41aff8b2746b81d3f, type: 2}
+  droppedBinderStackBlock: {fileID: 11400000, guid: 8fa5d0ee76e857c40a064156ceb4e0e3, type: 2}

@@ -143,6 +143,41 @@ public sealed class ProceduralPixelCanvas
             SetPixel(dstX + sx, dstY + sy, src.GetPixel(sx, sy));
     }
 
+    /// <summary>
+    /// Alpha-composites <paramref name="src"/> onto a crisp sky-slate checkerboard backdrop.
+    /// Used by preview contact sheets so cutout alpha pixels (A == 0) are immediately visible
+    /// without altering the raw RGBA data baked into block atlases.
+    /// </summary>
+    public void BlitOverCheckerboard(ProceduralPixelCanvas src, int dstX, int dstY, int checkerSize = 6)
+    {
+        int cs = Math.Max(1, checkerSize);
+        var bgA = Rgba32.Rgb(118, 166, 214); // Soft daylight sky tone (shows foliage silhouette clearly)
+        var bgB = Rgba32.Rgb(98, 144, 192);
+
+        for (int sy = 0; sy < src.Height; sy++)
+        for (int sx = 0; sx < src.Width; sx++)
+        {
+            Rgba32 c = src.GetPixel(sx, sy);
+            if (c.A >= 250)
+            {
+                SetPixel(dstX + sx, dstY + sy, new Rgba32(c.R, c.G, c.B, 255));
+                continue;
+            }
+
+            bool even = (((sx / cs) + (sy / cs)) & 1) == 0;
+            Rgba32 bg = even ? bgA : bgB;
+            if (c.A == 0)
+            {
+                SetPixel(dstX + sx, dstY + sy, bg);
+            }
+            else
+            {
+                Rgba32 blended = Rgba32.Lerp(bg, c, c.A / 255f);
+                SetPixel(dstX + sx, dstY + sy, new Rgba32(blended.R, blended.G, blended.B, 255));
+            }
+        }
+    }
+
     public ProceduralPixelCanvas UpscaleNearest(int factor)
     {
         factor = Math.Max(1, factor);
@@ -211,6 +246,8 @@ public sealed class ProceduralPixelCanvas
         ['/'] = new byte[] { 0b00001, 0b00010, 0b00010, 0b00100, 0b01000, 0b01000, 0b10000 },
         ['('] = new byte[] { 0b00010, 0b00100, 0b01000, 0b01000, 0b01000, 0b00100, 0b00010 },
         [')'] = new byte[] { 0b01000, 0b00100, 0b00010, 0b00010, 0b00010, 0b00100, 0b01000 },
+        ['+'] = new byte[] { 0b00000, 0b00100, 0b00100, 0b11111, 0b00100, 0b00100, 0b00000 },
+        ['&'] = new byte[] { 0b01100, 0b10010, 0b10100, 0b01000, 0b10101, 0b10010, 0b01101 },
         [' '] = new byte[] { 0, 0, 0, 0, 0, 0, 0 },
     };
 

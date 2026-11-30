@@ -16,9 +16,11 @@ MonoBehaviour:
   blockName: Leaves
   isSolid: 1
   isTransparent: 0
+  isCutout: 1
   isUnbreakable: 0
-  placeholderColor: {r: 0.2, g: 0.6, b: 0.15, a: 1}
-  defaultTile: {x: 3, y: 3}
+  faceOcclusionMask: 0
+  placeholderColor: {r: 0.27, g: 0.50, b: 0.18, a: 1}
+  defaultTile: {x: 4, y: 0}
   tileTop: {x: -1, y: 0}
   tileBottom: {x: -1, y: 0}
   tileFront: {x: -1, y: 0}

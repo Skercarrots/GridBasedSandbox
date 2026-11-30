@@ -218,6 +218,7 @@ public struct BurstStructureBlock
     public sbyte DY;
     public sbyte DZ;
     public byte  BlockId;
+    public byte  RotationY;
 }
 
 public struct BurstStructureVariant
@@ -663,10 +664,11 @@ public sealed class OverworldBurstBlob : IDisposable
 
                             blkList.Add(new BurstStructureBlock
                             {
-                                DX      = (sbyte)sb.offset.x,
-                                DY      = (sbyte)sb.offset.y,
-                                DZ      = (sbyte)sb.offset.z,
-                                BlockId = sb.blockId
+                                DX        = (sbyte)sb.offset.x,
+                                DY        = (sbyte)sb.offset.y,
+                                DZ        = (sbyte)sb.offset.z,
+                                BlockId   = sb.blockId,
+                                RotationY = (byte)(sb.rotationY & 3)
                             });
                             bCnt++;
                         }

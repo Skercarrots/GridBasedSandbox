@@ -1,0 +1,58 @@
+{
+  "schemaVersion": 1,
+  "assetName": "Backrooms_OfficeChair",
+  "displayName": "Backrooms Office Chair",
+  "resolution": 16,
+  "outputMode": "StaticVoxelBlock",
+  "textureMode": "VertexColors",
+  "enableMicroAO": true,
+  "overwritePolicy": "ifUnmodified",
+  "notes": "1990s muted-beige swivel office chair facing +Z with 4-spoke caster base, gas cylinder, backrest spine, and armrests.",
+  "block": {
+    "supports4WayRotation": true,
+    "isUnbreakable": false,
+    "isEmissive": false,
+    "lightEmission": 0,
+    "devMenu": {
+      "register": true,
+      "category": "Backrooms Props",
+      "defaultAmount": 64
+    }
+  },
+  "palette": {
+    "steel":       "#5C626C",
+    "steel_dark":  "#32363E",
+    "rubber":      "#1E2025",
+    "fabric":      "#B2A276",
+    "fabric_mid":  "#94855E",
+    "fabric_dark": "#6B6044"
+  },
+  "parts": [
+    {
+      "name": "chair",
+      "pivot": "bottomCenter",
+      "ops": [
+        { "op": "box", "min": [7, 0, 7], "max": [8, 1, 8], "color": "steel_dark" },
+        { "op": "box", "min": [3, 1, 7], "max": [12, 1, 8], "color": "steel_dark" },
+        { "op": "box", "min": [7, 1, 3], "max": [8, 1, 12], "color": "steel_dark" },
+        { "op": "voxels", "coords": [[3,0,7],[3,0,8],[12,0,7],[12,0,8],[7,0,3],[8,0,3],[7,0,12],[8,0,12]], "color": "rubber" },
+        { "op": "cylinder", "axis": "y", "center": [8, 8], "radius": 1.15, "min": 2, "max": 5, "color": "steel" },
+        { "op": "box", "min": [6, 5, 6], "max": [9, 5, 9], "color": "steel_dark" },
+
+        { "op": "box", "min": [3, 6, 4], "max": [12, 7, 13], "color": "fabric" },
+        { "op": "carveBox", "min": [3, 6, 13], "max": [3, 6, 13], "mirror": ["x"] },
+
+        { "op": "box", "min": [7, 6, 3], "max": [8, 10, 3], "color": "steel_dark" },
+        { "op": "box", "min": [3, 9, 3], "max": [12, 15, 4], "color": "fabric" },
+        { "op": "carveBox", "min": [3, 15, 3], "max": [3, 15, 4], "mirror": ["x"] },
+        { "op": "paintFace", "min": [3, 9, 3], "max": [12, 15, 3], "face": "-Z", "color": "fabric_dark" },
+
+        { "op": "box", "min": [2, 6, 7], "max": [2, 9, 8], "color": "steel_dark", "mirror": ["x"] },
+        { "op": "box", "min": [2, 10, 5], "max": [3, 10, 11], "color": "rubber", "mirror": ["x"] },
+
+        { "op": "paintFace", "min": [4, 7, 5], "max": [11, 7, 12], "face": "+Y", "color": "fabric_mid" },
+        { "op": "dither", "min": [3, 6, 3], "max": [12, 15, 13], "target": "fabric", "alt": "fabric_mid", "chance": 0.16, "seed": 101 }
+      ]
+    }
+  ]
+}

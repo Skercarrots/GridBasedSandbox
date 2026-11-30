@@ -90,7 +90,134 @@ public class VoxelBlockPlacer : MonoBehaviour
 
         byte id = blockId > 0 ? blockId : defaultBlockId;
         byte rotY = ResolvePlacementRotationY(id);
+
+        VoxelWorldSettings activeSettings = (worldManager != null && worldManager.Settings != null) ? worldManager.Settings : settings;
+        VoxelBlockRegistry registry = activeSettings != null ? activeSettings.blockRegistry : null;
+        VoxelBlockType def = registry != null ? registry.GetBlock(id) : null;
+
+        if (def != null && def.multiBlockTemplate != null && def.multiBlockTemplate.cells != null && def.multiBlockTemplate.cells.Count > 1)
+        {
+            byte mbRot = def.multiBlockTemplate.supports4WayRotation ? rotY : (byte)0;
+            TryPlaceMultiBlock(worldManager, gridSystem, def.multiBlockTemplate, blockPos, mbRot);
+            return;
+        }
+
         worldManager.TrySetBlock(blockPos.x, blockPos.y, blockPos.z, id, rotY);
+    }
+
+    /// <summary>
+    /// Atomically validates clearance for ALL rotated cells of a <see cref="MicroVoxelMultiBlockTemplate"/>
+    /// and places every sub-block synchronized to <paramref name="rotY"/>. Returns true on success.
+    /// </summary>
+    public static bool TryPlaceMultiBlock(
+        VoxelWorldManager world,
+        GridSystem grid,
+        MicroVoxelMultiBlockTemplate template,
+        Vector3Int originPos,
+        byte rotY)
+    {
+        if (world == null) return false;
+        return TryPlaceMultiBlock(
+            world.IsSolidBlock,
+            world.TrySetBlock,
+            grid, template, originPos, rotY);
+    }
+
+    public static bool TryPlaceMultiBlock(
+        System.Func<int, int, int, bool> isSolidBlock,
+        System.Func<int, int, int, byte, byte, bool> trySetBlock,
+        GridSystem grid,
+        MicroVoxelMultiBlockTemplate template,
+        Vector3Int originPos,
+        byte rotY)
+    {
+        if (isSolidBlock == null || trySetBlock == null || template == null || template.cells == null || template.cells.Count == 0)
+            return false;
+
+        byte normRot = template.supports4WayRotation ? (byte)(rotY & 3) : (byte)0;
+
+        // Pass 1: Validate every occupied cell is air and free of grid entities (zero partial placements!)
+        for (int i = 0; i < template.cells.Count; i++)
+        {
+            var entry = template.cells[i];
+            byte cellBlockId = entry.blockType != null ? entry.blockType.blockId : entry.blockId;
+            if (cellBlockId == 0) continue;
+
+            Vector3Int pos = originPos + MicroVoxelMultiBlockTemplate.RotateCellOffsetY(entry.localOffset, normRot);
+            if (isSolidBlock(pos.x, pos.y, pos.z))
+                return false;
+            if (grid != null && grid.IsCellOccupied(pos))
+                return false;
+        }
+
+        // Pass 2: Place all sub-block cells atomically
+        bool placedAny = false;
+        for (int i = 0; i < template.cells.Count; i++)
+        {
+            var entry = template.cells[i];
+            byte cellBlockId = entry.blockType != null ? entry.blockType.blockId : entry.blockId;
+            if (cellBlockId == 0) continue;
+
+            Vector3Int pos = originPos + MicroVoxelMultiBlockTemplate.RotateCellOffsetY(entry.localOffset, normRot);
+            if (trySetBlock(pos.x, pos.y, pos.z, cellBlockId, normRot))
+                placedAny = true;
+        }
+
+        return placedAny;
+    }
+
+    /// <summary>
+    /// Breaks all linked sub-block cells of a placed multi-block assembly given ANY hit sub-block cell.
+    /// </summary>
+    public static bool TryRemoveMultiBlock(
+        VoxelWorldManager world,
+        VoxelBlockRegistry registry,
+        Vector3Int hitPos,
+        VoxelBlockType hitDef,
+        DimensionProfile dimension = null)
+    {
+        if (world == null) return false;
+        return TryRemoveMultiBlock(
+            world.GetBlockAt,
+            world.GetBlockRotationAt,
+            world.TrySetBlock,
+            registry, hitPos, hitDef, dimension);
+    }
+
+    public static bool TryRemoveMultiBlock(
+        System.Func<int, int, int, byte> getBlockAt,
+        System.Func<int, int, int, byte> getBlockRotationAt,
+        System.Func<int, int, int, byte, byte, bool> trySetBlock,
+        VoxelBlockRegistry registry,
+        Vector3Int hitPos,
+        VoxelBlockType hitDef,
+        DimensionProfile dimension = null)
+    {
+        if (getBlockAt == null || getBlockRotationAt == null || trySetBlock == null || hitDef == null || hitDef.multiBlockTemplate == null)
+            return false;
+        if (!IsBlockBreakable(registry, hitDef.blockId, dimension))
+            return false;
+
+        MicroVoxelMultiBlockTemplate tpl = hitDef.multiBlockTemplate;
+        byte rotY = tpl.supports4WayRotation ? (byte)(getBlockRotationAt(hitPos.x, hitPos.y, hitPos.z) & 3) : (byte)0;
+        Vector3Int originPos = hitPos - MicroVoxelMultiBlockTemplate.RotateCellOffsetY(hitDef.multiBlockCellOffset, rotY);
+
+        bool removedAny = false;
+        for (int i = 0; i < tpl.cells.Count; i++)
+        {
+            var entry = tpl.cells[i];
+            byte expectedId = entry.blockType != null ? entry.blockType.blockId : entry.blockId;
+            if (expectedId == 0) continue;
+
+            Vector3Int pos = originPos + MicroVoxelMultiBlockTemplate.RotateCellOffsetY(entry.localOffset, rotY);
+            if (getBlockAt(pos.x, pos.y, pos.z) == expectedId)
+            {
+                if (trySetBlock(pos.x, pos.y, pos.z, 0, 0))
+                    removedAny = true;
+            }
+        }
+
+        return removedAny;
     }
 
     /// <summary>Removes (sets to Air) the block that was directly hit.</summary>
@@ -136,6 +263,13 @@ public class VoxelBlockPlacer : MonoBehaviour
             : (DimensionManager.Instance != null ? DimensionManager.Instance.CurrentDimension : null);
 
         if (!IsBlockBreakable(registry, existingId, activeDimension)) return;
+
+        VoxelBlockType hitDef = registry != null ? registry.GetBlock(existingId) : null;
+        if (hitDef != null && hitDef.multiBlockTemplate != null && hitDef.multiBlockTemplate.cells != null && hitDef.multiBlockTemplate.cells.Count > 1)
+        {
+            TryRemoveMultiBlock(worldManager, registry, blockPos, hitDef, activeDimension);
+            return;
+        }
 
         worldManager.TrySetBlock(blockPos.x, blockPos.y, blockPos.z, 0, 0);
     }

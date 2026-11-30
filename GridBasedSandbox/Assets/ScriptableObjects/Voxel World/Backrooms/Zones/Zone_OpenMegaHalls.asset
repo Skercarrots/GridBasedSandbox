@@ -13,6 +13,8 @@ MonoBehaviour:
   m_Name: Zone_OpenMegaHalls
   m_EditorClassIdentifier: Assembly-CSharp::BackroomsZoneProfile
   zoneName: Colossal Open Mega-Halls
+  theme: 0
+  isolateWithDoubleWall: 0
   selectionWeight: 0.6
   layout: {fileID: 11400000, guid: e1d2c3b4a5f60718293a4b5c6d7e0001, type: 2}
   hallSize: 32
@@ -38,3 +40,42 @@ MonoBehaviour:
   customCarpet: {fileID: 0}
   customWallpaper: {fileID: 0}
   customCeiling: {fileID: 0}
+  customLight: {fileID: 0}
+  thresholdFloorBlock: {fileID: 0}
+  propRules:
+  - ruleName: Mega-Hall Corner Potted Plant
+    propBlock: {fileID: 11400000, guid: 3d5a572dd7b5dbc4d8bb0abd38434919, type: 2}
+    multiBlock: {fileID: 0}
+    anchor: 1
+    probability: 0.22
+    cellStride: 8
+    faceAwayFromWall: 1
+    randomRotationY: 0
+    fixedRotationY: 0
+    requireOpenWalkway: 1
+    managedTag: pack:backrooms_office_suite
+  - ruleName: Mega-Hall Lone Reception Desk
+    propBlock: {fileID: 0}
+    multiBlock: {fileID: 11400000, guid: 10e44fe8a06578647a3d75ad031f86d9, type: 2}
+    anchor: 2
+    probability: 0.05
+    cellStride: 11
+    faceAwayFromWall: 0
+    randomRotationY: 1
+    fixedRotationY: 0
+    requireOpenWalkway: 1
+    managedTag: pack:backrooms_office_suite
+  - ruleName: Mega-Hall Lone Paper Sheet
+    propBlock: {fileID: 11400000, guid: 470424b808df37d41a1e19191abc050e, type: 2}
+    multiBlock: {fileID: 0}
+    anchor: 2
+    probability: 0.06
+    cellStride: 9
+    faceAwayFromWall: 0
+    randomRotationY: 1
+    fixedRotationY: 0
+    requireOpenWalkway: 1
+    managedTag: pack:backrooms_office_suite
+  entityRules: []
+  temperatureOffset: 0
+  humVolumeMultiplier: 1

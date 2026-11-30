@@ -450,7 +450,7 @@ public static class VoxelMeshBuilder
                                 }
 
                                 float lr = 0f, lg = 0f, lb = 0f;
-                                if (hasBlockLight && !tpl.IsEmissive)
+                                if (hasBlockLight && (!tpl.IsEmissive || tpl.HasSelectiveEmissive))
                                 {
                                     int lIdx = ((lx + lightPad) * lightVolZ + (lz + lightPad)) * h + ly;
                                     if ((uint)lIdx < (uint)lightR.Length)
@@ -467,6 +467,8 @@ public static class VoxelMeshBuilder
                                 int maxTile = atlasSize > 1 ? atlasSize - 1 : 0;
                                 Vector2 whiteUV = new Vector2((maxTile + 0.5f) * tileSize, 1f - (maxTile + 0.5f) * tileSize);
                                 MicroVoxelCompiledMeshData vd = tpl.VisualData;
+                                bool wholeEmissive = tpl.IsEmissive && !tpl.HasSelectiveEmissive;
+                                bool selEmissive   = tpl.HasSelectiveEmissive;
                                 for (int q = 0; q < vd.QuadCount; q++)
                                 {
                                     byte of = vd.QuadOuterFace[q];
@@ -480,9 +482,11 @@ public static class VoxelMeshBuilder
                                         normals.Add(MicroVoxelWorldBlockCache.RotateNormalY(vd.Normals[srcV + c], rotY));
                                         colors.Add((Color)vd.Colors[srcV + c]);
                                         uvs.Add(whiteUV);
-                                        lightUVs.Add(tpl.IsEmissive
+                                        float srcA = vd.LightUVs[srcV + c].w;
+                                        bool vertEm = wholeEmissive || (selEmissive && srcA > 1.5f);
+                                        lightUVs.Add(vertEm
                                             ? new Vector4(1f, 1f, 1f, 2f)
-                                            : new Vector4(lr, lg, lb, vd.LightUVs[srcV + c].w));
+                                            : new Vector4(lr, lg, lb, srcA));
                                     }
                                     int srcIdx = q * 6;
                                     for (int k = 0; k < 6; k++)
@@ -674,7 +678,9 @@ public static class VoxelMeshBuilder
                                 uvs.Add(new Vector2(u, vCoord));
                             }
 
-                            if (buildCollider && isSolidBlk)
+                            bool nbFullSolidCol = neighbourId != 0 && metaTbl[neighbourId].Exists
+                                && metaTbl[neighbourId].IsSolid && !metaTbl[neighbourId].IsTransparent && !metaTbl[neighbourId].IsCustomMesh;
+                            if (buildCollider && isSolidBlk && !nbFullSolidCol)
                             {
                                 int baseColVertex = colVertices.Count;
                                 colVertices.Add(blockOrigin + FaceVertices[face, 0]);

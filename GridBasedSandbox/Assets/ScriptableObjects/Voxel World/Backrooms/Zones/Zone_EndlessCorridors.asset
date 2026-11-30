@@ -13,6 +13,8 @@ MonoBehaviour:
   m_Name: Zone_EndlessCorridors
   m_EditorClassIdentifier: Assembly-CSharp::BackroomsZoneProfile
   zoneName: Long 3x3 Labyrinth Hallways
+  theme: 0
+  isolateWithDoubleWall: 0
   selectionWeight: 1.73
   layout: {fileID: 11400000, guid: e1d2c3b4a5f60718293a4b5c6d7e0003, type: 2}
   hallSize: 24
@@ -38,3 +40,20 @@ MonoBehaviour:
   customCarpet: {fileID: 0}
   customWallpaper: {fileID: 0}
   customCeiling: {fileID: 0}
+  customLight: {fileID: 0}
+  thresholdFloorBlock: {fileID: 0}
+  propRules:
+  - ruleName: Corridor Exit Sign
+    propBlock: {fileID: 11400000, guid: e38ab3a196a7b3b468131935a7f89072, type: 2}
+    multiBlock: {fileID: 0}
+    anchor: 3
+    probability: 0.16
+    cellStride: 7
+    faceAwayFromWall: 0
+    randomRotationY: 1
+    fixedRotationY: 0
+    requireOpenWalkway: 1
+    managedTag: pack:backrooms_starter_props
+  entityRules: []
+  temperatureOffset: 0
+  humVolumeMultiplier: 1

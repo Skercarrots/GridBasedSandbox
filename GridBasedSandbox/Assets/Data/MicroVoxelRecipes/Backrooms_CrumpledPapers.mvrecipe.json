@@ -1,0 +1,58 @@
+{
+  "schemaVersion": 1,
+  "assetName": "Backrooms_CrumpledPapers",
+  "displayName": "Backrooms Crumpled Papers",
+  "resolution": 32,
+  "outputMode": "StaticVoxelBlock",
+  "textureMode": "VertexColors",
+  "enableMicroAO": true,
+  "overwritePolicy": "ifUnmodified",
+  "notes": "Resolution-32 organic crumpled paper balls (true 9-12cm faceted wads with crease shading) beside a half-folded/creased memo sheet lying on the Backrooms carpet.",
+  "block": {
+    "supports4WayRotation": true,
+    "isUnbreakable": false,
+    "isEmissive": false,
+    "lightEmission": 0,
+    "devMenu": {
+      "register": true,
+      "category": "Backrooms Props",
+      "defaultAmount": 64
+    }
+  },
+  "palette": {
+    "paper_bright": "#EFE8D2",
+    "paper_light":  "#E2D8BC",
+    "paper_crease": "#C4B896",
+    "paper_shadow": "#A39675",
+    "paper_text":   "#7B7567"
+  },
+  "parts": [
+    {
+      "name": "crumpled_papers",
+      "pivot": "bottomCenter",
+      "ops": [
+        { "op": "box", "min": [7, 0, 11], "max": [9, 0, 13], "color": "paper_shadow" },
+        { "op": "box", "min": [6, 1, 11], "max": [10, 1, 13], "color": "paper_light" },
+        { "op": "box", "min": [7, 1, 10], "max": [9, 1, 14], "color": "paper_crease" },
+        { "op": "box", "min": [7, 2, 11], "max": [9, 2, 13], "color": "paper_bright" },
+        { "op": "voxels", "coords": [[8, 3, 12], [7, 3, 12]], "color": "paper_bright" },
+        { "op": "voxels", "coords": [[6, 1, 11], [10, 1, 13], [9, 2, 11], [7, 2, 13]], "color": "paper_crease" },
+        { "op": "voxels", "coords": [[8, 2, 11]], "color": "paper_shadow" },
+
+        { "op": "box", "min": [21, 0, 21], "max": [22, 0, 22], "color": "paper_shadow" },
+        { "op": "box", "min": [20, 1, 21], "max": [23, 1, 22], "color": "paper_light" },
+        { "op": "voxels", "coords": [[21, 1, 20], [22, 1, 23]], "color": "paper_crease" },
+        { "op": "voxels", "coords": [[21, 2, 21], [22, 2, 22]], "color": "paper_bright" },
+        { "op": "voxels", "coords": [[22, 1, 21]], "color": "paper_crease" },
+
+        { "op": "box", "min": [14, 0, 5], "max": [23, 0, 12], "color": "paper_light" },
+        { "op": "box", "min": [19, 0, 5], "max": [23, 0, 12], "color": "paper_crease" },
+        { "op": "box", "min": [20, 1, 6], "max": [23, 1, 11], "color": "paper_bright" },
+        { "op": "box", "min": [22, 1, 6], "max": [23, 1, 11], "color": "paper_light" },
+        { "op": "paintFace", "min": [15, 0, 10], "max": [18, 0, 10], "face": "+Y", "color": "paper_text" },
+        { "op": "paintFace", "min": [15, 0, 8],  "max": [17, 0, 8],  "face": "+Y", "color": "paper_text" },
+        { "op": "paintFace", "min": [15, 0, 6],  "max": [18, 0, 6],  "face": "+Y", "color": "paper_text" }
+      ]
+    }
+  ]
+}

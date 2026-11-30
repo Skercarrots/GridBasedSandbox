@@ -1,0 +1,70 @@
+{
+  "schemaVersion": 1,
+  "assetName": "Backrooms_WallPostIts",
+  "displayName": "Backrooms Wall Post-Its & Notice",
+  "resolution": 32,
+  "outputMode": "StaticVoxelBlock",
+  "textureMode": "VertexColors",
+  "enableMicroAO": true,
+  "allowFloating": true,
+  "overwritePolicy": "ifUnmodified",
+  "notes": "Resolution-32 paper-thin (3.1cm) eye-level taped yellowed corporate notice sheet and asymmetric cluster of 5 realistic post-it notes with delicate handwriting scribbles, mounted flush against -Z (z=0).",
+  "block": {
+    "supports4WayRotation": true,
+    "isUnbreakable": false,
+    "isEmissive": false,
+    "lightEmission": 0,
+    "devMenu": {
+      "register": true,
+      "category": "Backrooms Props",
+      "defaultAmount": 64
+    }
+  },
+  "palette": {
+    "paper":        "#EAE1C6",
+    "paper_edge":   "#D5C9A8",
+    "paper_text":   "#6B6559",
+    "text_faint":   "#9B9380",
+    "ink_red":      "#A8443C",
+    "tape":         "#C8BC90",
+    "postit_yel":   "#EAE074",
+    "postit_pink":  "#E29A8C",
+    "postit_blue":  "#8BB7C9",
+    "postit_green": "#9BC294",
+    "postit_peach": "#E5B97C",
+    "scribble":     "#585348"
+  },
+  "parts": [
+    {
+      "name": "wall_postits",
+      "pivot": "bottomCenter",
+      "ops": [
+        { "op": "box", "min": [17, 10, 0], "max": [26, 23, 0], "color": "paper" },
+        { "op": "box", "min": [17, 10, 0], "max": [26, 10, 0], "color": "paper_edge" },
+        { "op": "box", "min": [20, 23, 0], "max": [23, 24, 0], "color": "tape" },
+        { "op": "paintFace", "min": [19, 21, 0], "max": [24, 21, 0], "face": "+Z", "color": "ink_red" },
+        { "op": "paintFace", "min": [19, 19, 0], "max": [24, 19, 0], "face": "+Z", "color": "paper_text" },
+        { "op": "paintFace", "min": [19, 17, 0], "max": [23, 17, 0], "face": "+Z", "color": "text_faint" },
+        { "op": "paintFace", "min": [19, 15, 0], "max": [24, 15, 0], "face": "+Z", "color": "paper_text" },
+        { "op": "paintFace", "min": [19, 13, 0], "max": [22, 13, 0], "face": "+Z", "color": "text_faint" },
+
+        { "op": "box", "min": [11, 18, 0], "max": [14, 21, 0], "color": "postit_yel" },
+        { "op": "paintFace", "min": [12, 20, 0], "max": [13, 20, 0], "face": "+Z", "color": "scribble" },
+        { "op": "paintFace", "min": [12, 19, 0], "max": [13, 19, 0], "face": "+Z", "color": "text_faint" },
+
+        { "op": "box", "min": [5, 14, 0], "max": [8, 17, 0], "color": "postit_pink" },
+        { "op": "paintFace", "min": [6, 16, 0], "max": [7, 16, 0], "face": "+Z", "color": "scribble" },
+
+        { "op": "box", "min": [11, 11, 0], "max": [14, 14, 0], "color": "postit_blue" },
+        { "op": "paintFace", "min": [12, 13, 0], "max": [13, 13, 0], "face": "+Z", "color": "scribble" },
+        { "op": "paintFace", "min": [12, 12, 0], "max": [12, 12, 0], "face": "+Z", "color": "scribble" },
+
+        { "op": "box", "min": [7, 6, 0], "max": [10, 9, 0], "color": "postit_peach" },
+        { "op": "paintFace", "min": [8, 8, 0], "max": [9, 8, 0], "face": "+Z", "color": "scribble" },
+
+        { "op": "box", "min": [19, 4, 0], "max": [22, 7, 0], "color": "postit_green" },
+        { "op": "paintFace", "min": [20, 6, 0], "max": [21, 6, 0], "face": "+Z", "color": "scribble" }
+      ]
+    }
+  ]
+}

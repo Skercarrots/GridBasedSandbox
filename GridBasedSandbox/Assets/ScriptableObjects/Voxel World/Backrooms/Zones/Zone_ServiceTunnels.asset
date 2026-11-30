@@ -13,6 +13,8 @@ MonoBehaviour:
   m_Name: Zone_ServiceTunnels
   m_EditorClassIdentifier: Assembly-CSharp::BackroomsZoneProfile
   zoneName: Sub-Level Utility Tunnels
+  theme: 0
+  isolateWithDoubleWall: 0
   selectionWeight: 1.4
   layout: {fileID: 11400000, guid: e1d2c3b4a5f60718293a4b5c6d7e0009, type: 2}
   hallSize: 24
@@ -39,5 +41,41 @@ MonoBehaviour:
   customWallpaper: {fileID: 11400000, guid: a5b6c7d8e9f001122334455667788901, type: 2}
   customCeiling: {fileID: 11400000, guid: a4b5c6d7e8f90a1b2c3d4e5f60718004, type: 2}
   customLight: {fileID: 11400000, guid: a2b3c4d5e6f708192a3b4c5d6e7f8002, type: 2}
+  thresholdFloorBlock: {fileID: 0}
+  propRules:
+  - ruleName: Service Cardboard Box (Corner)
+    propBlock: {fileID: 11400000, guid: 28c7f62dee2d58f4cb9450a125febdee, type: 2}
+    multiBlock: {fileID: 0}
+    anchor: 1
+    probability: 0.3
+    cellStride: 5
+    faceAwayFromWall: 1
+    randomRotationY: 0
+    fixedRotationY: 0
+    requireOpenWalkway: 1
+    managedTag: pack:backrooms_starter_props
+  - ruleName: Service Cardboard Box (Wall)
+    propBlock: {fileID: 11400000, guid: 28c7f62dee2d58f4cb9450a125febdee, type: 2}
+    multiBlock: {fileID: 0}
+    anchor: 0
+    probability: 0.18
+    cellStride: 6
+    faceAwayFromWall: 1
+    randomRotationY: 0
+    fixedRotationY: 0
+    requireOpenWalkway: 1
+    managedTag: pack:backrooms_starter_props
+  - ruleName: Service Exit Sign
+    propBlock: {fileID: 11400000, guid: e38ab3a196a7b3b468131935a7f89072, type: 2}
+    multiBlock: {fileID: 0}
+    anchor: 3
+    probability: 0.12
+    cellStride: 8
+    faceAwayFromWall: 0
+    randomRotationY: 1
+    fixedRotationY: 0
+    requireOpenWalkway: 1
+    managedTag: pack:backrooms_starter_props
+  entityRules: []
   temperatureOffset: -0.25
   humVolumeMultiplier: 1.25

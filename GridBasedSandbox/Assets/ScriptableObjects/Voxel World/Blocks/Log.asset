@@ -16,12 +16,13 @@ MonoBehaviour:
   blockName: Log
   isSolid: 1
   isTransparent: 0
+  isCutout: 0
   isUnbreakable: 0
-  placeholderColor: {r: 0.55, g: 0.35, b: 0.15, a: 1}
-  defaultTile: {x: 3, y: 3}
-  tileTop: {x: -1, y: 0}
-  tileBottom: {x: -1, y: 0}
-  tileFront: {x: -1, y: 0}
-  tileBack: {x: -1, y: 0}
-  tileLeft: {x: -1, y: 0}
-  tileRight: {x: -1, y: 0}
+  placeholderColor: {r: 0.45, g: 0.31, b: 0.19, a: 1}
+  defaultTile: {x: 1, y: 1}
+  tileTop: {x: 3, y: 1}
+  tileBottom: {x: 3, y: 1}
+  tileFront: {x: 1, y: 1}
+  tileBack: {x: 1, y: 1}
+  tileLeft: {x: 1, y: 1}
+  tileRight: {x: 1, y: 1}

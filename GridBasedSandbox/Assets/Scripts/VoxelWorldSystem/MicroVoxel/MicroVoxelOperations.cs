@@ -147,6 +147,386 @@ public static class MicroVoxelOperations
         return changed;
     }
 
+    // ── Geometric CSG Primitives (Code/Recipe Authoring & Future In-Game Tools) ─
+
+    /// <summary>Direction toward which a wedge/ramp rises in Y.</summary>
+    public enum WedgeSlopeDir
+    {
+        PlusZ  = 0,
+        MinusZ = 1,
+        PlusX  = 2,
+        MinusX = 3
+    }
+
+    /// <summary>
+    /// Fills or carves (colorIndex == 0) the 12 wireframe edges of an inclusive box [a..b]
+    /// with edge cross-section <paramref name="thickness"/> (useful for frames, tables, cages, lanterns).
+    /// </summary>
+    public static bool FillFrame(
+        MicroVoxelPart part, int res, Vector3Int a, Vector3Int b, int thickness, byte colorIndex,
+        bool mirrorX, bool mirrorY, bool mirrorZ)
+    {
+        if (part == null) return false;
+        part.EnsureStorage(res);
+
+        int t = Mathf.Max(1, thickness);
+        int minX = Mathf.Clamp(Mathf.Min(a.x, b.x), 0, res - 1);
+        int maxX = Mathf.Clamp(Mathf.Max(a.x, b.x), 0, res - 1);
+        int minY = Mathf.Clamp(Mathf.Min(a.y, b.y), 0, res - 1);
+        int maxY = Mathf.Clamp(Mathf.Max(a.y, b.y), 0, res - 1);
+        int minZ = Mathf.Clamp(Mathf.Min(a.z, b.z), 0, res - 1);
+        int maxZ = Mathf.Clamp(Mathf.Max(a.z, b.z), 0, res - 1);
+
+        var sym = new List<(Vector3Int pos, bool fx, bool fy, bool fz)>(8);
+        bool changed = false;
+
+        for (int x = minX; x <= maxX; x++)
+        {
+            bool onX = (x - minX) < t || (maxX - x) < t;
+            for (int y = minY; y <= maxY; y++)
+            {
+                bool onY = (y - minY) < t || (maxY - y) < t;
+                for (int z = minZ; z <= maxZ; z++)
+                {
+                    bool onZ = (z - minZ) < t || (maxZ - z) < t;
+                    // On an edge iff at least 2 of the 3 axes are within thickness of a boundary face
+                    int edgeHits = (onX ? 1 : 0) + (onY ? 1 : 0) + (onZ ? 1 : 0);
+                    if (edgeHits < 2) continue;
+
+                    CollectSymmetryCoords(new Vector3Int(x, y, z), res, mirrorX, mirrorY, mirrorZ, sym);
+                    for (int i = 0; i < sym.Count; i++)
+                    {
+                        var p = sym[i].pos;
+                        if (part.SetVoxel(p.x, p.y, p.z, res, colorIndex))
+                            changed = true;
+                    }
+                }
+            }
+        }
+
+        return changed;
+    }
+
+    /// <summary>
+    /// Fills or carves an axis-aligned cylinder (axis: 0=X, 1=Y, 2=Z).
+    /// <paramref name="centerPerp"/> is in continuous [0..res] sub-voxel units (e.g. (8, 8) is exact center of 16³):
+    ///   axis=0 (X): centerPerp = (y, z)
+    ///   axis=1 (Y): centerPerp = (x, z)
+    ///   axis=2 (Z): centerPerp = (x, y)
+    /// </summary>
+    public static bool FillCylinder(
+        MicroVoxelPart part, int res, int axis, Vector2 centerPerp, float radius,
+        int axisMin, int axisMax, byte colorIndex, bool hollow,
+        bool mirrorX, bool mirrorY, bool mirrorZ)
+    {
+        if (part == null || radius <= 0f) return false;
+        part.EnsureStorage(res);
+
+        int aMin = Mathf.Clamp(Mathf.Min(axisMin, axisMax), 0, res - 1);
+        int aMax = Mathf.Clamp(Mathf.Max(axisMin, axisMax), 0, res - 1);
+        float rSq = radius * radius;
+        float innerR = Mathf.Max(0f, radius - 1f);
+        float innerRSq = innerR * innerR;
+
+        int uMin = Mathf.Clamp(Mathf.FloorToInt(centerPerp.x - radius), 0, res - 1);
+        int uMax = Mathf.Clamp(Mathf.CeilToInt(centerPerp.x + radius), 0, res - 1);
+        int vMin = Mathf.Clamp(Mathf.FloorToInt(centerPerp.y - radius), 0, res - 1);
+        int vMax = Mathf.Clamp(Mathf.CeilToInt(centerPerp.y + radius), 0, res - 1);
+
+        var sym = new List<(Vector3Int pos, bool fx, bool fy, bool fz)>(8);
+        bool changed = false;
+
+        for (int a = aMin; a <= aMax; a++)
+        for (int u = uMin; u <= uMax; u++)
+        {
+            float du = (u + 0.5f) - centerPerp.x;
+            for (int v = vMin; v <= vMax; v++)
+            {
+                float dv = (v + 0.5f) - centerPerp.y;
+                float dSq = du * du + dv * dv;
+                if (dSq > rSq + 1e-4f) continue;
+                if (hollow && dSq < innerRSq - 1e-4f) continue;
+
+                Vector3Int coord = axis == 0
+                    ? new Vector3Int(a, u, v)
+                    : axis == 1
+                        ? new Vector3Int(u, a, v)
+                        : new Vector3Int(u, v, a);
+
+                CollectSymmetryCoords(coord, res, mirrorX, mirrorY, mirrorZ, sym);
+                for (int i = 0; i < sym.Count; i++)
+                {
+                    var p = sym[i].pos;
+                    if (part.SetVoxel(p.x, p.y, p.z, res, colorIndex))
+                        changed = true;
+                }
+            }
+        }
+
+        return changed;
+    }
+
+    /// <summary>
+    /// Fills or carves a 3D ellipsoid/sphere with continuous center and radii in [0..res] sub-voxel space.
+    /// </summary>
+    public static bool FillEllipsoid(
+        MicroVoxelPart part, int res, Vector3 center, Vector3 radii, byte colorIndex, bool hollow,
+        bool mirrorX, bool mirrorY, bool mirrorZ)
+    {
+        if (part == null || radii.x <= 0f || radii.y <= 0f || radii.z <= 0f) return false;
+        part.EnsureStorage(res);
+
+        int minX = Mathf.Clamp(Mathf.FloorToInt(center.x - radii.x), 0, res - 1);
+        int maxX = Mathf.Clamp(Mathf.CeilToInt(center.x + radii.x), 0, res - 1);
+        int minY = Mathf.Clamp(Mathf.FloorToInt(center.y - radii.y), 0, res - 1);
+        int maxY = Mathf.Clamp(Mathf.CeilToInt(center.y + radii.y), 0, res - 1);
+        int minZ = Mathf.Clamp(Mathf.FloorToInt(center.z - radii.z), 0, res - 1);
+        int maxZ = Mathf.Clamp(Mathf.CeilToInt(center.z + radii.z), 0, res - 1);
+
+        float invRx = 1f / radii.x;
+        float invRy = 1f / radii.y;
+        float invRz = 1f / radii.z;
+
+        bool IsInside(int vx, int vy, int vz)
+        {
+            float nx = ((vx + 0.5f) - center.x) * invRx;
+            float ny = ((vy + 0.5f) - center.y) * invRy;
+            float nz = ((vz + 0.5f) - center.z) * invRz;
+            return nx * nx + ny * ny + nz * nz <= 1.0001f;
+        }
+
+        var sym = new List<(Vector3Int pos, bool fx, bool fy, bool fz)>(8);
+        bool changed = false;
+
+        for (int x = minX; x <= maxX; x++)
+        for (int y = minY; y <= maxY; y++)
+        for (int z = minZ; z <= maxZ; z++)
+        {
+            if (!IsInside(x, y, z)) continue;
+
+            if (hollow &&
+                IsInside(x + 1, y, z) && IsInside(x - 1, y, z) &&
+                IsInside(x, y + 1, z) && IsInside(x, y - 1, z) &&
+                IsInside(x, y, z + 1) && IsInside(x, y, z - 1))
+                continue;
+
+            CollectSymmetryCoords(new Vector3Int(x, y, z), res, mirrorX, mirrorY, mirrorZ, sym);
+            for (int i = 0; i < sym.Count; i++)
+            {
+                var p = sym[i].pos;
+                if (part.SetVoxel(p.x, p.y, p.z, res, colorIndex))
+                    changed = true;
+            }
+        }
+
+        return changed;
+    }
+
+    /// <summary>
+    /// Fills or carves a sloped ramp/wedge inside inclusive [a..b].
+    /// When <paramref name="invertY"/> is false, the wedge sits flat on minY and rises toward <paramref name="slopeDir"/>.
+    /// When <paramref name="invertY"/> is true, it sits flat against maxY (overhang/arch bevel).
+    /// </summary>
+    public static bool FillWedge(
+        MicroVoxelPart part, int res, Vector3Int a, Vector3Int b, WedgeSlopeDir slopeDir,
+        bool invertY, byte colorIndex, bool mirrorX, bool mirrorY, bool mirrorZ)
+    {
+        if (part == null) return false;
+        part.EnsureStorage(res);
+
+        int minX = Mathf.Clamp(Mathf.Min(a.x, b.x), 0, res - 1);
+        int maxX = Mathf.Clamp(Mathf.Max(a.x, b.x), 0, res - 1);
+        int minY = Mathf.Clamp(Mathf.Min(a.y, b.y), 0, res - 1);
+        int maxY = Mathf.Clamp(Mathf.Max(a.y, b.y), 0, res - 1);
+        int minZ = Mathf.Clamp(Mathf.Min(a.z, b.z), 0, res - 1);
+        int maxZ = Mathf.Clamp(Mathf.Max(a.z, b.z), 0, res - 1);
+
+        float spanX = maxX - minX + 1;
+        float spanY = maxY - minY + 1;
+        float spanZ = maxZ - minZ + 1;
+
+        var sym = new List<(Vector3Int pos, bool fx, bool fy, bool fz)>(8);
+        bool changed = false;
+
+        for (int x = minX; x <= maxX; x++)
+        for (int z = minZ; z <= maxZ; z++)
+        {
+            float t = slopeDir switch
+            {
+                WedgeSlopeDir.PlusZ  => ((z - minZ) + 0.5f) / spanZ,
+                WedgeSlopeDir.MinusZ => ((maxZ - z) + 0.5f) / spanZ,
+                WedgeSlopeDir.PlusX  => ((x - minX) + 0.5f) / spanX,
+                _                    => ((maxX - x) + 0.5f) / spanX
+            };
+
+            for (int y = minY; y <= maxY; y++)
+            {
+                float hNorm = invertY
+                    ? ((maxY - y) + 0.5f) / spanY
+                    : ((y - minY) + 0.5f) / spanY;
+
+                if (hNorm > t + 1e-4f) continue;
+
+                CollectSymmetryCoords(new Vector3Int(x, y, z), res, mirrorX, mirrorY, mirrorZ, sym);
+                for (int i = 0; i < sym.Count; i++)
+                {
+                    var p = sym[i].pos;
+                    if (part.SetVoxel(p.x, p.y, p.z, res, colorIndex))
+                        changed = true;
+                }
+            }
+        }
+
+        return changed;
+    }
+
+    /// <summary>
+    /// Draws a 3D line/pipe segment from <paramref name="from"/> to <paramref name="to"/>
+    /// with optional spherical cross-section <paramref name="radius"/> (0 = 1-voxel thin line).
+    /// </summary>
+    public static bool DrawLine(
+        MicroVoxelPart part, int res, Vector3Int from, Vector3Int to, float radius, byte colorIndex,
+        bool mirrorX, bool mirrorY, bool mirrorZ)
+    {
+        if (part == null) return false;
+        part.EnsureStorage(res);
+
+        Vector3 a = new Vector3(from.x, from.y, from.z);
+        Vector3 b = new Vector3(to.x, to.y, to.z);
+        int steps = Mathf.Max(1, Mathf.CeilToInt(Vector3.Distance(a, b) * 2f));
+        int rInt = Mathf.Max(0, Mathf.FloorToInt(radius));
+        float rSq = radius * radius;
+
+        var sym = new List<(Vector3Int pos, bool fx, bool fy, bool fz)>(8);
+        bool changed = false;
+
+        for (int s = 0; s <= steps; s++)
+        {
+            float t = (float)s / steps;
+            Vector3 pt = Vector3.Lerp(a, b, t);
+            int cx = Mathf.RoundToInt(pt.x);
+            int cy = Mathf.RoundToInt(pt.y);
+            int cz = Mathf.RoundToInt(pt.z);
+
+            for (int dx = -rInt; dx <= rInt; dx++)
+            for (int dy = -rInt; dy <= rInt; dy++)
+            for (int dz = -rInt; dz <= rInt; dz++)
+            {
+                if (rInt > 0 && (dx * dx + dy * dy + dz * dz) > rSq + 1e-4f)
+                    continue;
+
+                var c = new Vector3Int(cx + dx, cy + dy, cz + dz);
+                if ((uint)c.x >= (uint)res || (uint)c.y >= (uint)res || (uint)c.z >= (uint)res)
+                    continue;
+
+                CollectSymmetryCoords(c, res, mirrorX, mirrorY, mirrorZ, sym);
+                for (int i = 0; i < sym.Count; i++)
+                {
+                    var p = sym[i].pos;
+                    if (part.SetVoxel(p.x, p.y, p.z, res, colorIndex))
+                        changed = true;
+                }
+            }
+        }
+
+        return changed;
+    }
+
+    /// <summary>
+    /// Paints a specific cardinal face (0=+Y, 1=-Y, 2=+Z, 3=-Z, 4=-X, 5=+X) on all existing
+    /// solid voxels inside inclusive [a..b]. When <paramref name="exposedOnly"/> is true,
+    /// skips faces occluded by an adjacent solid voxel in the same part.
+    /// </summary>
+    public static bool PaintBoxFace(
+        MicroVoxelPart part, int res, Vector3Int a, Vector3Int b, int faceDir, byte colorIndex,
+        bool exposedOnly, bool mirrorX, bool mirrorY, bool mirrorZ)
+    {
+        if (part == null || colorIndex == 0 || (uint)faceDir >= 6u) return false;
+        part.EnsureStorage(res);
+
+        int minX = Mathf.Clamp(Mathf.Min(a.x, b.x), 0, res - 1);
+        int maxX = Mathf.Clamp(Mathf.Max(a.x, b.x), 0, res - 1);
+        int minY = Mathf.Clamp(Mathf.Min(a.y, b.y), 0, res - 1);
+        int maxY = Mathf.Clamp(Mathf.Max(a.y, b.y), 0, res - 1);
+        int minZ = Mathf.Clamp(Mathf.Min(a.z, b.z), 0, res - 1);
+        int maxZ = Mathf.Clamp(Mathf.Max(a.z, b.z), 0, res - 1);
+
+        var sym = new List<(Vector3Int pos, bool fx, bool fy, bool fz)>(8);
+        bool changed = false;
+
+        for (int x = minX; x <= maxX; x++)
+        for (int y = minY; y <= maxY; y++)
+        for (int z = minZ; z <= maxZ; z++)
+        {
+            if (part.GetVoxel(x, y, z, res) == 0) continue;
+
+            CollectSymmetryCoords(new Vector3Int(x, y, z), res, mirrorX, mirrorY, mirrorZ, sym);
+            for (int i = 0; i < sym.Count; i++)
+            {
+                var (p, fx, fy, fz) = sym[i];
+                if (part.GetVoxel(p.x, p.y, p.z, res) == 0) continue;
+
+                int mf = MirrorFaceDir(faceDir, fx, fy, fz);
+                if (exposedOnly)
+                {
+                    Vector3Int nb = p + FaceNormals[mf];
+                    if (part.GetVoxel(nb.x, nb.y, nb.z, res) != 0) continue;
+                }
+
+                if (part.SetFaceColor(p.x, p.y, p.z, mf, res, colorIndex))
+                    changed = true;
+            }
+        }
+
+        return changed;
+    }
+
+    /// <summary>
+    /// Deterministically dithers existing solid voxels inside inclusive [a..b] from
+    /// <paramref name="targetColor"/> (or any solid voxel if 0) to <paramref name="altColor"/>
+    /// with probability <paramref name="chance"/> (0..1) using a pure integer coordinate hash.
+    /// </summary>
+    public static bool DitherColorInBox(
+        MicroVoxelPart part, int res, Vector3Int a, Vector3Int b,
+        byte targetColor, byte altColor, float chance, int seed)
+    {
+        if (part == null || altColor == 0 || chance <= 0f) return false;
+        part.EnsureStorage(res);
+
+        int minX = Mathf.Clamp(Mathf.Min(a.x, b.x), 0, res - 1);
+        int maxX = Mathf.Clamp(Mathf.Max(a.x, b.x), 0, res - 1);
+        int minY = Mathf.Clamp(Mathf.Min(a.y, b.y), 0, res - 1);
+        int maxY = Mathf.Clamp(Mathf.Max(a.y, b.y), 0, res - 1);
+        int minZ = Mathf.Clamp(Mathf.Min(a.z, b.z), 0, res - 1);
+        int maxZ = Mathf.Clamp(Mathf.Max(a.z, b.z), 0, res - 1);
+
+        uint threshold = (uint)(Mathf.Clamp01(chance) * 65535f);
+        bool changed = false;
+
+        for (int x = minX; x <= maxX; x++)
+        for (int y = minY; y <= maxY; y++)
+        for (int z = minZ; z <= maxZ; z++)
+        {
+            byte cur = part.GetVoxel(x, y, z, res);
+            if (cur == 0) continue;
+            if (targetColor != 0 && cur != targetColor) continue;
+
+            unchecked
+            {
+                uint h = (uint)seed * 374761393u + (uint)x * 668265263u + (uint)y * 2147483647u + (uint)z * 1274126177u;
+                h = (h ^ (h >> 13)) * 1274126177u;
+                h ^= h >> 16;
+                if ((h & 0xFFFFu) < threshold)
+                {
+                    if (part.SetVoxel(x, y, z, res, altColor))
+                        changed = true;
+                }
+            }
+        }
+
+        return changed;
+    }
+
     /// <summary>
     /// Paints existing solid voxels (whole voxel or single face) in an N×N×N brush footprint.
     /// </summary>
