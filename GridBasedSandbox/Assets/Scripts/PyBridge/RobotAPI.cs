@@ -20,8 +20,10 @@ public class RobotAPI : BaseDeviceAPI
 
     public int move(int steps = 1)
     {
+        if (steps <= 0) return 0;
+
         int completed = 0;
-        for (int i = 0; i < steps; i++)
+        while (completed < steps)
         {
             ThrowIfCancelled();
 
@@ -30,28 +32,40 @@ public class RobotAPI : BaseDeviceAPI
                 if (!wait_until_grounded(3f)) break;
             }
 
-            bool moved = _runner.EnqueueAndWait<bool>(() => _robot.MoveForward());
-            if (!moved) break;
-            bool success = _runner.EnqueueAndWait<bool>(() => _robot.Motor.LastStepSucceeded);
-            if (!success) break;
-            completed++;
+            int remaining = steps - completed;
+            bool started = _runner.EnqueueAndWait<bool>(() => _robot.MoveForwardSteps(remaining));
+            if (!started) break;
 
-            if (!_robot.Motor.PreserveAirMomentum)
+            var outcome = _runner.EnqueueAndWait(() => (
+                stepsDone: _robot.Motor.LastChainStepsCompleted,
+                succeeded: _robot.Motor.LastStepSucceeded,
+                grounded:  _robot.Motor.IsGrounded));
+
+            if (outcome.stepsDone <= 0) break;
+            completed += outcome.stepsDone;
+
+            // If the chain stopped short because of a solid wall/stall, stop immediately.
+            if (!outcome.succeeded) break;
+
+            if (completed < steps && !_robot.Motor.PreserveAirMomentum && !outcome.grounded)
             {
-                bool stillGrounded = _runner.EnqueueAndWait<bool>(() => _robot.Motor.IsGrounded);
-                if (!stillGrounded)
-                {
-                    if (!wait_until_grounded(3f)) break;
-                }
+                if (!wait_until_grounded(3f)) break;
+                // Continue remaining steps after landing from a 1-block drop
+                continue;
             }
+
+            // If grounded and stopped early, an obstacle blocked the next cell
+            if (completed < steps) break;
         }
         return completed;
     }
 
     public int move_back(int steps = 1)
     {
+        if (steps <= 0) return 0;
+
         int completed = 0;
-        for (int i = 0; i < steps; i++)
+        while (completed < steps)
         {
             ThrowIfCancelled();
 
@@ -60,20 +74,27 @@ public class RobotAPI : BaseDeviceAPI
                 if (!wait_until_grounded(3f)) break;
             }
 
-            bool moved = _runner.EnqueueAndWait<bool>(() => _robot.MoveBack());
-            if (!moved) break;
-            bool success = _runner.EnqueueAndWait<bool>(() => _robot.Motor.LastStepSucceeded);
-            if (!success) break;
-            completed++;
+            int remaining = steps - completed;
+            bool started = _runner.EnqueueAndWait<bool>(() => _robot.MoveBackSteps(remaining));
+            if (!started) break;
 
-            if (!_robot.Motor.PreserveAirMomentum)
+            var outcome = _runner.EnqueueAndWait(() => (
+                stepsDone: _robot.Motor.LastChainStepsCompleted,
+                succeeded: _robot.Motor.LastStepSucceeded,
+                grounded:  _robot.Motor.IsGrounded));
+
+            if (outcome.stepsDone <= 0) break;
+            completed += outcome.stepsDone;
+
+            if (!outcome.succeeded) break;
+
+            if (completed < steps && !_robot.Motor.PreserveAirMomentum && !outcome.grounded)
             {
-                bool stillGrounded = _runner.EnqueueAndWait<bool>(() => _robot.Motor.IsGrounded);
-                if (!stillGrounded)
-                {
-                    if (!wait_until_grounded(3f)) break;
-                }
+                if (!wait_until_grounded(3f)) break;
+                continue;
             }
+
+            if (completed < steps) break;
         }
         return completed;
     }

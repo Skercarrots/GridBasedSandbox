@@ -145,6 +145,13 @@ public class VoxelGridMotor : MonoBehaviour
     private Vector3Int  _stepOriginCell;
     private Vector3Int  _stepTargetCell;
 
+    // Seamless multi-voxel step chaining (eliminates stop-and-go pauses on robot.move(N) in Overworld/Backrooms)
+    private int                                  _chainStepsRemaining;
+    private int                                  _chainStepsCompleted;
+    private Vector3                              _chainDirection;
+    private Func<Vector3Int, bool>               _chainCanAdvance;
+    private Action<Vector3Int, Vector3Int, bool> _onChainStepFinished;
+
     // Deterministic dt-accumulated timers (work identically in Play Mode and headless Physics.Simulate)
     private float _stepElapsed;
     private float _stepDurationLimit;
@@ -174,6 +181,7 @@ public class VoxelGridMotor : MonoBehaviour
     public bool           IsBusy                  => _targetPos.HasValue || _targetRot.HasValue || _isJumping;
     public bool           IsGrounded              => _isGrounded;
     public bool           LastStepSucceeded       { get; private set; } = true;
+    public int            LastChainStepsCompleted => _chainStepsCompleted;
     public bool           PreserveAirMomentum     { get => preserveAirMomentum; set => preserveAirMomentum = value; }
     public float          MoveSpeed               => moveSpeed;
     public float          TurnSpeed               => turnSpeed;
@@ -192,6 +200,8 @@ public class VoxelGridMotor : MonoBehaviour
     public int            TotalChunkSeamsCrossed  { get; private set; }
 
     public event Action<Vector3Int, Vector3Int> OnGridCellChanged;
+    /// <summary>Fired whenever a single movement, turn, or jump finishes (arg = succeeded).</summary>
+    public event Action<bool> OnActionCompleted;
 
     public Vector3 ColliderSize
     {
@@ -349,12 +359,17 @@ public class VoxelGridMotor : MonoBehaviour
 
     // ── Public commands ──────────────────────────────────────────────────
 
-    /// <summary>Starts moving exactly 1 unit in the given world-space direction
-    /// (snapped to the nearest cardinal axis). Returns false if already busy.</summary>
-    public bool StepInDirection(Vector3 direction)
+    /// <summary>Starts moving 1 (or <paramref name="maxSteps"/> chained) unit(s) in the given world-space
+    /// cardinal direction. Chained steps glide continuously without decelerating between adjacent clear voxels.</summary>
+    public bool StepInDirection(
+        Vector3 direction,
+        int maxSteps = 1,
+        Func<Vector3Int, bool> canAdvanceToCell = null,
+        Action<Vector3Int, Vector3Int, bool> onStepUnitFinished = null)
     {
         EnsureInitialized();
         if (IsBusy) return false;
+        if (maxSteps < 1) maxSteps = 1;
 
         Vector3 flat = new Vector3(direction.x, 0f, direction.z);
         if (flat.sqrMagnitude < 0.0001f) return false;
@@ -396,16 +411,21 @@ public class VoxelGridMotor : MonoBehaviour
             ApplySnappedPosition(snappedOrigin);
         }
 
-        _stalledLatch       = false;
-        _recoveredThisStep  = false;
-        _stepOrigin         = snappedOrigin;
-        _stepOriginCell     = originCell;
-        _stepTargetCell     = targetCell;
-        _targetPos          = snappedOrigin + flat;
-        _stepElapsed        = 0f;
-        _stepDurationLimit  = ExpectedTimeout(1f, moveSpeed);
-        LastStepSucceeded   = false;
-        State               = MotorState.Moving;
+        _stalledLatch         = false;
+        _recoveredThisStep    = false;
+        _stepOrigin           = snappedOrigin;
+        _stepOriginCell       = originCell;
+        _stepTargetCell       = targetCell;
+        _targetPos            = snappedOrigin + flat;
+        _stepElapsed          = 0f;
+        _stepDurationLimit    = ExpectedTimeout(1f, moveSpeed);
+        _chainStepsRemaining  = maxSteps - 1;
+        _chainStepsCompleted  = 0;
+        _chainDirection       = flat;
+        _chainCanAdvance      = canAdvanceToCell;
+        _onChainStepFinished  = onStepUnitFinished;
+        LastStepSucceeded     = false;
+        State                 = MotorState.Moving;
         return true;
     }
 
@@ -522,11 +542,14 @@ public class VoxelGridMotor : MonoBehaviour
     {
         EnsureInitialized();
         RestoreTurnColliderSize();
-        _targetPos  = null;
-        _targetRot  = null;
-        _stepOrigin = null;
-        _isJumping  = false;
+        _targetPos           = null;
+        _targetRot           = null;
+        _stepOrigin          = null;
+        _isJumping           = false;
         _wasAirborneInMomentum = false;
+        _chainStepsRemaining = 0;
+        _chainCanAdvance     = null;
+        _onChainStepFinished = null;
         if (_rb != null)
         {
             _rb.linearVelocity  = new Vector3(0f, Mathf.Min(_rb.linearVelocity.y, 0f), 0f);
@@ -586,6 +609,7 @@ public class VoxelGridMotor : MonoBehaviour
                     _rb.linearVelocity  = new Vector3(0f, Mathf.Min(_rb.linearVelocity.y, 0f), 0f);
                     _rb.angularVelocity = Vector3.zero;
                     ApplySnappedPosition(snapped);
+                    OnActionCompleted?.Invoke(LastStepSucceeded);
                 }
             }
         }
@@ -688,67 +712,163 @@ public class VoxelGridMotor : MonoBehaviour
         float   dist     = toTarget.magnitude;
 
         bool timedOut = _stepElapsed > _stepDurationLimit;
+        float curSpeed = _isJumping ? Mathf.Max(moveSpeed, 2.8f) : moveSpeed;
 
-        if (dist <= positionEpsilon || timedOut)
+        // While chaining multiple flat voxels, trigger boundary handoff when within one tick's reach
+        // so the robot glides across consecutive voxels at full speed without braking to 0 between them.
+        bool canChainGlide = _chainStepsRemaining > 0 && !_isJumping && (_isGrounded || preserveAirMomentum);
+        float arrivalThreshold = canChainGlide
+            ? Mathf.Max(positionEpsilon, curSpeed * dt * 0.55f)
+            : positionEpsilon;
+
+        // Also detect overshoot past target plane along _chainDirection during fast chained glides
+        bool passedTarget = canChainGlide && Vector3.Dot(toTarget, _chainDirection) <= 0.001f;
+
+        if (dist <= arrivalThreshold || passedTarget || timedOut)
         {
             if (timedOut)
             {
+                _chainStepsRemaining = 0;
+                _chainCanAdvance     = null;
+                var cb = _onChainStepFinished;
+                _onChainStepFinished = null;
                 HandleStepTimeout();
+                cb?.Invoke(_stepOriginCell, _stepTargetCell, false);
+                _targetPos  = null;
+                _stepOrigin = null;
+                OnActionCompleted?.Invoke(false);
+                return;
+            }
+
+            LastStepSucceeded = true;
+            TotalStepsCompleted++;
+            _chainStepsCompleted++;
+
+            float snapX = SnapToBlockCenter(target.x);
+            float snapZ = SnapToBlockCenter(target.z);
+
+            Vector3Int prevOriginCell = _stepOriginCell;
+            Vector3Int arrivedCell = new Vector3Int(
+                Mathf.FloorToInt(snapX),
+                Mathf.RoundToInt(_rb.position.y),
+                Mathf.FloorToInt(snapZ));
+
+            // Track chunk-seam crossings for telemetry
+            int cw = 16;
+            var w = _sensor != null ? _sensor.World : VoxelWorldManager.Instance;
+            if (w != null && w.Settings != null && w.Settings.chunkWidth > 0) cw = w.Settings.chunkWidth;
+            int oldCx = Mathf.FloorToInt((float)prevOriginCell.x / cw);
+            int oldCz = Mathf.FloorToInt((float)prevOriginCell.z / cw);
+            int newCx = Mathf.FloorToInt((float)arrivedCell.x / cw);
+            int newCz = Mathf.FloorToInt((float)arrivedCell.z / cw);
+            if (oldCx != newCx || oldCz != newCz)
+                TotalChunkSeamsCrossed++;
+
+            if (arrivedCell != prevOriginCell)
+                OnGridCellChanged?.Invoke(prevOriginCell, arrivedCell);
+
+            // Check whether we can seamlessly continue to the next voxel without stopping!
+            if (canChainGlide)
+            {
+                Vector3Int nextCell = arrivedCell + new Vector3Int(
+                    Mathf.RoundToInt(_chainDirection.x), 0, Mathf.RoundToInt(_chainDirection.z));
+
+                // Ensure floor support under arrivedCell (stop cleanly if we walked onto a drop/pit!)
+                bool floorUnderArrived = preserveAirMomentum || _isGrounded;
+                if (floorUnderArrived && !preserveAirMomentum && w != null)
+                {
+                    floorUnderArrived = _sensor != null
+                        ? _sensor.ProbeCell(new Vector3Int(arrivedCell.x, arrivedCell.y - 1, arrivedCell.z), forGroundSupport: true).IsBlocked
+                        : w.IsSolidBlock(arrivedCell.x, arrivedCell.y - 1, arrivedCell.z);
+                }
+
+                bool nextChunkReady = true;
+                if (w != null)
+                {
+                    if (!w.IsChunkLoaded(nextCell.x, nextCell.z))
+                    {
+                        nextChunkReady = false;
+                    }
+                    else
+                    {
+                        w.EnsurePhysicsReadyAt(nextCell.x, nextCell.y - 1, nextCell.z);
+                        w.EnsurePhysicsReadyAt(nextCell.x, nextCell.y, nextCell.z);
+                    }
+                }
+
+                bool nextClear = floorUnderArrived && nextChunkReady &&
+                                 (_chainCanAdvance == null || _chainCanAdvance(nextCell));
+
+                if (nextClear)
+                {
+                    // Notify completed unit step (for trace logger) while keeping full forward velocity!
+                    _onChainStepFinished?.Invoke(prevOriginCell, arrivedCell, true);
+
+                    Vector3 nextOrigin = new Vector3(snapX, _rb.position.y, snapZ);
+                    _stepOrigin          = nextOrigin;
+                    _stepOriginCell      = arrivedCell;
+                    _stepTargetCell      = nextCell;
+                    _targetPos           = nextOrigin + _chainDirection;
+                    _stepElapsed         = 0f;
+                    _stepDurationLimit   = ExpectedTimeout(1f, moveSpeed);
+                    _recoveredThisStep   = false;
+                    _chainStepsRemaining--;
+
+                    // Keep lateral axis centered on grid line while gliding continuously along _chainDirection
+                    Vector3 p = _rb.position;
+                    float alignedX = Mathf.Abs(_chainDirection.x) < 0.5f ? snapX : p.x;
+                    float alignedZ = Mathf.Abs(_chainDirection.z) < 0.5f ? snapZ : p.z;
+                    if (Mathf.Abs(alignedX - p.x) > 0.001f || Mathf.Abs(alignedZ - p.z) > 0.001f)
+                        ApplySnappedPosition(new Vector3(alignedX, p.y, alignedZ));
+
+                    if (enableStepOver && stepHeight > 0.001f && _isGrounded)
+                    {
+                        TryApplyStepOver(_chainDirection, curSpeed * dt);
+                        ApplyChunkSeamFloorGuard();
+                    }
+
+                    _rb.linearVelocity = new Vector3(_chainDirection.x * curSpeed, _rb.linearVelocity.y, _chainDirection.z * curSpeed);
+                    return;
+                }
+            }
+
+            // Final arrival (or chain interrupted by obstacle/ledge): snap cleanly to exact integer cell center
+            if (preserveAirMomentum && !_isGrounded)
+            {
+                _wasAirborneInMomentum = true;
             }
             else
             {
-                LastStepSucceeded = true;
-                TotalStepsCompleted++;
-
-                float snapX = SnapToBlockCenter(target.x);
-                float snapZ = SnapToBlockCenter(target.z);
-
-                if (preserveAirMomentum && !_isGrounded)
-                {
-                    _wasAirborneInMomentum = true;
-                }
-                else
-                {
-                    _rb.linearVelocity  = new Vector3(0f, _rb.linearVelocity.y, 0f);
-                    _rb.angularVelocity = Vector3.zero;
-                }
-
-                ApplySnappedPosition(new Vector3(snapX, _rb.position.y, snapZ));
-
-                Vector3Int arrivedCell = new Vector3Int(
-                    Mathf.FloorToInt(snapX),
-                    Mathf.RoundToInt(_rb.position.y),
-                    Mathf.FloorToInt(snapZ));
-
-                // Track chunk-seam crossings for telemetry
-                int cw = 16;
-                var w = _sensor != null ? _sensor.World : VoxelWorldManager.Instance;
-                if (w != null && w.Settings != null && w.Settings.chunkWidth > 0) cw = w.Settings.chunkWidth;
-                int oldCx = Mathf.FloorToInt((float)_stepOriginCell.x / cw);
-                int oldCz = Mathf.FloorToInt((float)_stepOriginCell.z / cw);
-                int newCx = Mathf.FloorToInt((float)arrivedCell.x / cw);
-                int newCz = Mathf.FloorToInt((float)arrivedCell.z / cw);
-                if (oldCx != newCx || oldCz != newCz)
-                    TotalChunkSeamsCrossed++;
-
-                if (arrivedCell != _stepOriginCell)
-                    OnGridCellChanged?.Invoke(_stepOriginCell, arrivedCell);
+                _rb.linearVelocity  = new Vector3(0f, _rb.linearVelocity.y, 0f);
+                _rb.angularVelocity = Vector3.zero;
             }
 
-            _targetPos  = null;
-            _stepOrigin = null;
+            ApplySnappedPosition(new Vector3(snapX, _rb.position.y, snapZ));
+
+            var doneCb = _onChainStepFinished;
+            _chainStepsRemaining = 0;
+            _chainCanAdvance     = null;
+            _onChainStepFinished = null;
+            _targetPos           = null;
+            _stepOrigin          = null;
+
+            doneCb?.Invoke(prevOriginCell, arrivedCell, true);
+            if (!_isJumping)
+                OnActionCompleted?.Invoke(true);
             return;
         }
 
         Vector3 dir = toTarget / dist;
-        float curSpeed = _isJumping ? Mathf.Max(moveSpeed, 2.8f) : moveSpeed;
-        float speed    = Mathf.Min(curSpeed, dist / Mathf.Max(dt, 0.0001f));
+        // Only decelerate into the final voxel; intermediate chained voxels hold steady moveSpeed
+        float speed = canChainGlide ? curSpeed : Mathf.Min(curSpeed, dist / Mathf.Max(dt, 0.0001f));
 
         // Smooth step-over for low passable floor clutter (paper sheets, crumpled papers, binder stacks)
-        // and chunk-seam mesh lips so a flat-bottom BoxCollider never snags on 1-4 micro-voxel rims.
+        // and chunk-seam mesh lips so a flat-bottom BoxCollider never snags on 1-4 micro-voxel rims
+        // or PhysX Continuous-CCD coplanar floor triangle ghost edges.
         if (enableStepOver && stepHeight > 0.001f && !_isJumping && _isGrounded)
         {
             TryApplyStepOver(dir, speed * dt);
+            TryRecoverCoplanarSeamSnag(dir, speed);
             ApplyChunkSeamFloorGuard();
         }
 
@@ -862,6 +982,49 @@ public class VoxelGridMotor : MonoBehaviour
         _stepOverActiveThisTick = true;
     }
 
+    /// <summary>
+    /// Recovers from PhysX Continuous-CCD "ghost edge" collisions where a flat-bottom BoxCollider
+    /// sliding flush on a coplanar floor MeshCollider snags on an internal triangle seam even though
+    /// the destination voxel cell is completely clear Air.
+    /// </summary>
+    private void TryRecoverCoplanarSeamSnag(Vector3 moveDir, float expectedSpeed)
+    {
+        if (_stepOverActiveThisTick || !(_col is BoxCollider box)) return;
+        if (_stepElapsed < 0.06f) return;
+
+        float forwardSpeed = Vector3.Dot(_rb.linearVelocity, moveDir);
+        if (forwardSpeed >= expectedSpeed * 0.25f) return;
+
+        // Only unstick if the voxel sensor confirms the destination cell is clear (not a real solid wall)
+        if (_sensor != null && _sensor.ProbeCell(_stepTargetCell, forGroundSupport: false).IsBlocked)
+            return;
+
+        // Confirm no physical obstacle occupies the upper body of the target cell
+        int probeMask = groundLayers.value != 0 ? groundLayers.value : ~0;
+        Vector3 targetBodyCenter = new Vector3(_stepTargetCell.x + 0.5f, _stepTargetCell.y + 0.52f, _stepTargetCell.z + 0.5f);
+        if (OverlapBoxNonSelf(targetBodyCenter, new Vector3(0.38f, 0.44f, 0.38f), Quaternion.identity, probeMask, out _))
+            return;
+
+        float localBottomY = box.center.y - box.size.y * 0.5f;
+        float floorY = _stepOriginCell.y;
+        float desiredBottomY = floorY + 0.016f;
+        float worldBottomY = _rb.position.y + localBottomY;
+
+        if (worldBottomY < desiredBottomY)
+        {
+            Vector3 lifted = new Vector3(_rb.position.x, desiredBottomY - localBottomY, _rb.position.z);
+            _rb.position = lifted;
+            transform.position = lifted;
+            if (!Application.isPlaying) Physics.SyncTransforms();
+        }
+
+        Vector3 vel = _rb.linearVelocity;
+        if (vel.y < 0f)
+            _rb.linearVelocity = new Vector3(vel.x, 0f, vel.z);
+
+        _stepOverActiveThisTick = true;
+    }
+
     private void ApplyChunkSeamFloorGuard()
     {
         var world = _sensor != null ? _sensor.World : VoxelWorldManager.Instance;
@@ -932,6 +1095,7 @@ public class VoxelGridMotor : MonoBehaviour
 
         Debug.LogWarning(
             $"[VoxelGridMotor] Step on '{gameObject.name}' timed out — rolling back to ({snapX:F2}, {snapZ:F2}). " +
+            $"rbPos={_rb.position:F3} target={_targetPos} vel={_rb.linearVelocity:F3} grounded={_isGrounded} chainRem={_chainStepsRemaining} " +
             $"Diagnostic: {LastDiagnostic.FormatSummary()}");
 
         ApplySnappedPosition(new Vector3(snapX, _rb.position.y, snapZ));
@@ -959,6 +1123,7 @@ public class VoxelGridMotor : MonoBehaviour
             _rb.angularVelocity = Vector3.zero;
             ApplySnappedPose(snappedPos, target);
             _targetRot = null;
+            OnActionCompleted?.Invoke(true);
             return;
         }
 

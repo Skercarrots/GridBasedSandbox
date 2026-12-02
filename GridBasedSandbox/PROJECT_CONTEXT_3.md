@@ -690,3 +690,52 @@ Inside `Assets/Editor/MicroVoxel/Authoring/` (namespace `MicroVoxelAuthoring` ex
    - Keep custom block IDs in `64..254` (`CustomBlockIdStart = 64`), preserving `0..19` for Overworld and `20..63` for Backrooms.
    - Keep all `UnityEditor` dependencies strictly inside `Assets/Editor/MicroVoxel/` so `Assets/Scripts/VoxelWorldSystem/MicroVoxel/` remains standalone-build and runtime-modeler ready.
    - Preserve `managedTag = "pack:<packId>"` when programmatically binding rules via `MicroVoxelWorldGenBinder` so hand-authored world-gen entries are never overwritten.
+
+---
+
+## 10. Autonomous Verification & Definition-of-Done Protocol
+
+> **Mandatory Rule for All Future AI Sessions & Engineering Changes:** Never declare a task complete until headless compilation, functional verification, and (for visual changes) real GPU-rendered screenshot inspection have all passed with zero unexpected console errors.
+
+### 10.1 Lockfile & Batchmode Invocation Rules (Windows / Unity `6000.3.13f1`)
+- Before launching Unity in `-batchmode`, check whether an interactive Unity Editor holds `Temp/UnityLockfile` (verify active `Unity` processes; if no `Unity` process is running, a stale `Temp/UnityLockfile` may be safely removed, whereas if an interactive Unity Editor is open, ask the user to close it first).
+- Always wait on the primary Unity process handle in PowerShell (`$p = Start-Process ... -PassThru; $p.WaitForExit()`), **never** `Start-Process -Wait`, because Unity's detached licensing/package worker processes can outlive the editor exit and hang job-object waits.
+
+### 10.2 Mandatory Technical Health Gate (`ProjectHealthVerifier`)
+Run **`ProjectHealthVerifier.RunAllHeadless`** after **any** C#, prefab, ScriptableObject, or scene change:
+```powershell
+$unity = "C:\Program Files\Unity\Hub\Editor\6000.3.13f1\Editor\Unity.exe"
+$proj  = "c:\Users\Usuario\WorkSpace\GridBasedSandbox\GridBasedSandbox"
+$p = Start-Process -FilePath $unity -ArgumentList "-batchmode -nographics -projectPath `"$proj`" -executeMethod ProjectHealthVerifier.RunAllHeadless -logFile `"$proj\Logs\ProjectHealth\unity_health.log`"" -PassThru
+$p.WaitForExit()
+```
+- **Editor Menu:** `GridBasedSandbox > Verify All (Master Health Suite)`
+- **Outputs:** `Logs/ProjectHealth/health_report.md` and `Logs/ProjectHealth/health_report.json`
+- **Definition of Done:**
+  1. Exit code `0` and `allPassed: true`.
+  2. Zero C# compiler errors (`error CS`) and zero unexpected `LogType.Error` / `LogType.Exception` / `LogType.Assert` logs (`Zero Console Error Gate`).
+  3. All 9 sub-checks PASS: Lockfile Guard, Scene/Prefab/Asset Integrity Audit (`Main.unity`, `Player.prefab`, `Robot_A.prefab`, `UIRoot.prefab`, `BlockRegistry`, `DimensionRegistry`, `BiomeRegistry`, `DevMenuItemPalette`), Gameplay/Dimension/UI/Robot-Trace Smoke Test, `DeterminismVerifier`, `OverworldTreeVerifier`, `MicroVoxelAuthoringVerifier`, `BackroomsPhase3Verifier`, `LightingUpgradeVerifier`, and `RobotLifecycleVerifier`.
+
+### 10.3 Mandatory GPU Visual QA & Aesthetic Inspection (`VisualQACaptureRunner`)
+Run **`VisualQACaptureRunner.RunHeadless`** (explicitly **WITHOUT `-nographics`** so DX11/DX12 URP shadows, ACES tonemapping, Bloom, cutout foliage, contact AO, and RGB block lighting render identically to Play Mode) after **any** shader, lighting, texture, 3D/micro-voxel model, world-gen, or UI visual change:
+```powershell
+$unity = "C:\Program Files\Unity\Hub\Editor\6000.3.13f1\Editor\Unity.exe"
+$proj  = "c:\Users\Usuario\WorkSpace\GridBasedSandbox\GridBasedSandbox"
+$p = Start-Process -FilePath $unity -ArgumentList "-batchmode -quit -projectPath `"$proj`" -executeMethod VisualQACaptureRunner.RunHeadless -logFile `"$proj\Logs\VisualQA\unity_visual_qa.log`"" -PassThru
+$p.WaitForExit()
+```
+- **Editor Menu:** `GridBasedSandbox > Visual QA > Capture World & Robot Screenshots`
+- **Generated `1280×720` PNGs (`Logs/VisualQA/`):**
+  1. `01_Overworld_Vista.png` — Elevated vista (terrain, trees, cutout foliage shadows, shoreline/water, height fog, skybox).
+  2. `02_Overworld_FoliageShadow_Closeup.png` — Ground-level bark, cutout leaves, dappled shadows, and `Robot_A`.
+  3. `03_Backrooms_OfficeSuite.png` — Furnished `Zone_OfficeCubicles` suite (desks, chairs, cabinets, floor contact AO, `DeskLamp` / `RetroPC` local RGB light + bloom).
+  4. `04_Backrooms_CorridorDepth.png` — Corridor perspective (fluorescent pools, shadow falloff, warm linear fog, glowing `ExitSign`).
+  5. `05_Robot_HeroAngle.png` — 3/4 close-up of `Robot_A` (tank tracks, chassis, emissive lenses, ambient/block light sampling).
+  6. `VisualQA_Sheet.png` — Combined 3×2 contact sheet.
+- **Definition of Done:** Visually open and inspect the rendered PNGs directly with the image-reading tool (`read_file`), confirm proper exposure, shadows, color harmony, zero magenta/broken shaders, zero clipping/floating geometry, and fix any visual defects before concluding.
+
+### 10.4 Robot Field Diagnostics & Trace Tools (`PyBridge`)
+- **Step-by-Step Trace Logger (`RobotTraceLogger.cs`):** Automatically records world seed, dimension, spawn cell, per-step 6-direction sensor surroundings, attempted actions, outcomes, XZ drift, and failure diagnostics to `Logs/PyBridge/Traces/<Robot>_<Timestamp>.trace.md` (and `latest_trace.md`). Toggleable via **Dev Menu → World → Robot Trace Log**.
+- **Debug Camera (`RobotDebugCamera.cs`):** Cycle between `Player`, `Robot_A (3P Follow)`, and `Robot_A (1P POV)` live via **Dev Menu → World → Debug Camera** or hotkey **`F6`**.
+- **Visual Gizmos & Editor Lab:** Toggle 6-direction probe wireframes via **`F3`** / **Dev Menu → World → Robot Gizmos** (`RobotDebugOverlay.cs`), and inspect/tune/edit live robots via **`GridBasedSandbox > PyBridge > Robot Lab & Debugger`** (`RobotInspectorWindow.cs`).
+

@@ -16,6 +16,8 @@ public class DevWorldTabView : MonoBehaviour
     [SerializeField] private UIRowWidget blockBreakingRow;
     [SerializeField] private UIRowWidget debugOresRow;
     [SerializeField] private UIRowWidget robotDebugRow;
+    [SerializeField] private UIRowWidget robotCameraRow;
+    [SerializeField] private UIRowWidget robotTraceRow;
     [SerializeField] private UIRowWidget rebuildChunksRow;
 
     [Header("Atmosphere Rows")]
@@ -38,7 +40,7 @@ public class DevWorldTabView : MonoBehaviour
         blockBreakingRow?.ConfigureToggle("Block Breaking", ToggleDimensionBlockBreaking);
         debugOresRow?.ConfigureToggle("Debug Ores", ToggleDebugOres);
 
-        // Runtime-safe dynamic row clone if existing UI_DevMenu prefab predates robotDebugRow
+        // Runtime-safe dynamic row clones if existing UI_DevMenu prefab predates robot debug rows
         if (robotDebugRow == null && debugOresRow != null)
         {
             robotDebugRow = Instantiate(debugOresRow, debugOresRow.transform.parent);
@@ -48,6 +50,26 @@ public class DevWorldTabView : MonoBehaviour
             if (rt != null) rt.sizeDelta = new Vector2(rt.sizeDelta.x, 30f);
         }
         robotDebugRow?.ConfigureToggle("Robot Gizmos", ToggleRobotDebugOverlay);
+
+        if (robotCameraRow == null && viewDistRow != null && robotDebugRow != null)
+        {
+            robotCameraRow = Instantiate(viewDistRow, robotDebugRow.transform.parent);
+            robotCameraRow.name = "RobotCameraRow";
+            robotCameraRow.transform.SetSiblingIndex(robotDebugRow.transform.GetSiblingIndex() + 1);
+            var rt = robotCameraRow.GetComponent<RectTransform>();
+            if (rt != null) rt.sizeDelta = new Vector2(rt.sizeDelta.x, 30f);
+        }
+        robotCameraRow?.ConfigureChoice("Debug Camera", CycleRobotCamera, () => CycleRobotCamera(+1));
+
+        if (robotTraceRow == null && debugOresRow != null && robotCameraRow != null)
+        {
+            robotTraceRow = Instantiate(debugOresRow, robotCameraRow.transform.parent);
+            robotTraceRow.name = "RobotTraceLogRow";
+            robotTraceRow.transform.SetSiblingIndex(robotCameraRow.transform.GetSiblingIndex() + 1);
+            var rt = robotTraceRow.GetComponent<RectTransform>();
+            if (rt != null) rt.sizeDelta = new Vector2(rt.sizeDelta.x, 30f);
+        }
+        robotTraceRow?.ConfigureToggle("Robot Trace Log", ToggleRobotTraceLog);
 
         rebuildChunksRow?.ConfigureAction("Rebuild Chunks", null, RebuildActiveChunks);
 
@@ -62,6 +84,8 @@ public class DevWorldTabView : MonoBehaviour
         _focusGroup.AddItem(blockBreakingRow != null ? blockBreakingRow.Focusable : null);
         _focusGroup.AddItem(debugOresRow != null ? debugOresRow.Focusable : null);
         _focusGroup.AddItem(robotDebugRow != null ? robotDebugRow.Focusable : null);
+        _focusGroup.AddItem(robotCameraRow != null ? robotCameraRow.Focusable : null);
+        _focusGroup.AddItem(robotTraceRow != null ? robotTraceRow.Focusable : null);
         _focusGroup.AddItem(rebuildChunksRow != null ? rebuildChunksRow.Focusable : null);
         _focusGroup.AddItem(colorTempRow != null ? colorTempRow.Focusable : null);
         _focusGroup.AddItem(lightIntensityRow != null ? lightIntensityRow.Focusable : null);
@@ -123,6 +147,19 @@ public class DevWorldTabView : MonoBehaviour
             robotDebugRow.SetToggleVisual(RobotDebugOverlay.GlobalOverlayEnabled, "On", "Off");
         }
 
+        if (robotCameraRow != null)
+        {
+            string camLabel = RobotDebugCamera.Instance != null
+                ? RobotDebugCamera.Instance.GetDisplayLabel()
+                : "Player";
+            robotCameraRow.SetChoiceText(camLabel);
+        }
+
+        if (robotTraceRow != null)
+        {
+            robotTraceRow.SetToggleVisual(RobotTraceLogger.GlobalTraceEnabled, "On", "Off");
+        }
+
         RefreshBlockBreakingRow();
         RefreshAtmosphereRows();
     }
@@ -134,6 +171,23 @@ public class DevWorldTabView : MonoBehaviour
         _statusReporter?.Invoke(RobotDebugOverlay.GlobalOverlayEnabled
             ? "Robot Debug Gizmos: On"
             : "Robot Debug Gizmos: Off");
+    }
+
+    public void CycleRobotCamera(int direction)
+    {
+        var cam = RobotDebugCamera.EnsureInstance();
+        string label = cam.CycleCamera(direction);
+        RefreshStats();
+        _statusReporter?.Invoke($"Debug Camera: {label}");
+    }
+
+    public void ToggleRobotTraceLog()
+    {
+        RobotTraceLogger.GlobalTraceEnabled = !RobotTraceLogger.GlobalTraceEnabled;
+        RefreshStats();
+        _statusReporter?.Invoke(RobotTraceLogger.GlobalTraceEnabled
+            ? "Robot Trace Log: On (Logs/PyBridge/Traces/)"
+            : "Robot Trace Log: Off");
     }
 
     public void RebuildActiveChunks()

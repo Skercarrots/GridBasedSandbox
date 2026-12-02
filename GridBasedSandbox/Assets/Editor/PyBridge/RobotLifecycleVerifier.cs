@@ -1027,7 +1027,7 @@ robot.report('stress_turns', str(turns))
         // 5a. Cancel pure-Python tight infinite loop (`while True: pass`)
         r1.Runner.SetTimeout(0f);
         r1.Runner.RunScript("x = 0\nwhile True:\n    x += 1\n");
-        WaitWallUntil(() => r1.Runner.IsScriptRunning, 2f);
+        WaitWallUntil(() => r1.Runner.IsExecutingUserCode, 10f);
         Thread.Sleep(60);
         var cancelSw = Stopwatch.StartNew();
         r1.Runner.StopScript();
@@ -1104,18 +1104,21 @@ if reply:
         // 5e. Clean thread shutdown on Play-Mode exit hook AND GameObject Destroy
         r1.Runner.RunScript("robot.wait_for_message(30.0)\n");
         r2.Runner.RunScript("while True:\n    robot.wait_for_message(10.0)\n");
-        WaitWallUntil(() => r1.Runner.IsScriptRunning && r2.Runner.IsScriptRunning, 2f);
+        WaitWallUntil(() => r1.Runner.IsExecutingUserCode && r2.Runner.IsExecutingUserCode, 10f);
         Thread.Sleep(50);
 
         ScriptRunner.StopAllActiveRunners(); // Exact hook called on ExitingPlayMode
         bool exitHookOk = !r1.Runner.IsThreadAlive && !r2.Runner.IsThreadAlive;
 
-        // Also test OnDisable + DestroyImmediate lifecycle (Play Mode Unity invokes OnDisable/OnDestroy on Destroy)
+        // Also test OnDisable + DestroyImmediate lifecycle (Play Mode Unity invokes OnDisable/OnDestroy on Destroy).
+        // Edit-Mode SendMessage asserts (ShouldRunBehaviour) on non-ExecuteAlways scripts, so invoke OnDisable directly.
         var r2RunnerRef = r2.Runner;
         r2RunnerRef.RunScript("while True:\n    robot.wait_for_message(10.0)\n");
-        WaitWallUntil(() => r2RunnerRef.IsScriptRunning, 2f);
+        WaitWallUntil(() => r2RunnerRef.IsExecutingUserCode, 10f);
         Thread.Sleep(40);
-        r2RunnerRef.SendMessage("OnDisable", SendMessageOptions.DontRequireReceiver);
+        typeof(ScriptRunner)
+            .GetMethod("OnDisable", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)
+            ?.Invoke(r2RunnerRef, null);
         UnityEngine.Object.DestroyImmediate(r2.gameObject);
         bool destroyShutdownOk = !r2RunnerRef.IsThreadAlive;
 

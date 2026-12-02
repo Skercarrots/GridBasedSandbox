@@ -61,6 +61,11 @@ public class ScriptRunner : MonoBehaviour
 
     private volatile bool         _scriptRunning;
     private volatile bool         _cancelRequested;
+    // True while the Python thread is still creating the engine / importing stdlib modules
+    // (before sys.settrace cooperative cancellation is installed). Thread.Abort during this
+    // phase can natively crash Mono mid-import, so StopScript waits it out instead.
+    private volatile bool         _inEngineStartup;
+    private volatile bool         _executingUserCode;
     private volatile ScriptStatus _status = ScriptStatus.Idle;
     private volatile int          _totalActionsExecuted;
     private Stopwatch             _runStopwatch;
@@ -69,6 +74,8 @@ public class ScriptRunner : MonoBehaviour
 
     public bool                     IsScriptRunning      => _scriptRunning;
     public bool                     IsThreadAlive        => _pythonThread != null && _pythonThread.IsAlive;
+    /// <summary>True once the sandbox is ready and player code is actually executing (cooperative cancellation active).</summary>
+    public bool                     IsExecutingUserCode  => _executingUserCode;
     public ScriptStatus             Status               => _status;
     public float                    ElapsedScriptTime    => (_scriptRunning && _runStopwatch != null) ? (float)_runStopwatch.Elapsed.TotalSeconds : 0f;
     public string                   ActiveDeviceName     => (device is IScriptableDevice sd) ? sd.DeviceName : (device != null ? device.gameObject.name : "None");
@@ -183,6 +190,8 @@ del sys, _builtins, _allowed, _agy_install_trace, _agy_check_cancel
         CancellationToken ct = _cts.Token;
 
         _cancelRequested      = false;
+        _inEngineStartup      = true;
+        _executingUserCode    = false;
         _scriptRunning        = true;
         _status               = ScriptStatus.Running;
         _lastError            = string.Empty;
@@ -202,6 +211,13 @@ del sys, _builtins, _allowed, _agy_install_trace, _agy_check_cancel
             varName = sd.VariableName;
             api     = sd.CreateAPI(this);
             api?.BindCancellation(ct);
+
+            if (device is RobotController rc && rc != null)
+            {
+                rc.EnsureInitialized();
+                if (rc.TraceLogger != null && rc.TraceLogger.ShouldRecord)
+                    rc.TraceLogger.StartNewSession("ScriptRun");
+            }
 
             if (verbose)
                 Debug.Log($"[ScriptRunner] Starting script on device '{sd.DeviceName}' (var: {varName})");
@@ -266,10 +282,15 @@ del sys, _builtins, _allowed, _agy_install_trace, _agy_check_cancel
                 scope.SetVariable("_agy_check_cancel", cancelCheck);
 
                 engine.Execute(Dedent(SANDBOX_SETUP), scope);
+                _inEngineStartup = false;
+
+                // Honor a Stop requested during engine startup before running any player code
+                cancelCheck();
 
                 if (verbose) Debug.Log("[ScriptRunner] Sandbox applied — executing player code...");
                 _outputQueue.Enqueue(new LogEntry("[IDE] Sandbox ready — executing...", LogType.Log));
 
+                _executingUserCode = true;
                 engine.Execute(Dedent(scriptCopy), scope);
 
                 if (!_cancelRequested)
@@ -330,7 +351,9 @@ del sys, _builtins, _allowed, _agy_install_trace, _agy_check_cancel
             }
             finally
             {
-                _scriptRunning = false;
+                _inEngineStartup   = false;
+                _executingUserCode = false;
+                _scriptRunning     = false;
                 _runStopwatch?.Stop();
             }
         });
@@ -362,16 +385,28 @@ del sys, _builtins, _allowed, _agy_install_trace, _agy_check_cancel
 
             if (_pythonThread != null && _pythonThread.IsAlive)
             {
-                if (!_pythonThread.Join(350))
+                // 1. Cooperative cancellation (sys.settrace + CancellationToken) normally exits in < 50 ms.
+                bool joined = _pythonThread.Join(350);
+
+                // 2. Still creating the engine / importing stdlib? Never abort mid-import (native Mono crash);
+                //    the thread re-checks cancellation right after sandbox setup and exits on its own.
+                if (!joined && _inEngineStartup)
+                    joined = _pythonThread.Join(8000);
+
+                // 3. Last resort only for code stuck inside a non-cooperative native/CLR call.
+                if (!joined && !_inEngineStartup)
                 {
                     try { _pythonThread.Abort(); } catch { }
                     _pythonThread.Join(200);
                 }
             }
 
-            if (device is RobotController rc && rc != null && rc.Motor != null && rc.Motor.IsBusy)
+            if (device is RobotController rc && rc != null)
             {
-                rc.Motor.CancelMotion(snapToCurrentCell: true);
+                if (rc.Motor != null && rc.Motor.IsBusy)
+                    rc.Motor.CancelMotion(snapToCurrentCell: true);
+                if (rc.TraceLogger != null && rc.TraceLogger.IsRecording)
+                    rc.TraceLogger.CloseSession(timedOut ? "ScriptTimedOut" : "ScriptStopped");
             }
 
             _scriptRunning = false;
@@ -426,12 +461,37 @@ del sys, _builtins, _allowed, _agy_install_trace, _agy_check_cancel
                 _waitingForDevice = null;
                 _stepDone.Set();
             }
-            return;
+            else
+            {
+                return;
+            }
         }
 
-        // Dispatch next queued main-thread action
-        if (_actionQueue.TryDequeue(out var action))
+        // Drain up to 16 instant non-animating queries/commands within a 1.5ms budget in the SAME frame
+        // so Python loops (e.g. surroundings() + move(1)) don't burn 4-5 full render frames between steps.
+        const int MaxActionsPerFrame = 16;
+        long budgetStartTicks = Stopwatch.GetTimestamp();
+        double maxBudgetTicks = Stopwatch.Frequency * 0.0015; // 1.5 ms cap
+
+        for (int processed = 0; processed < MaxActionsPerFrame; processed++)
         {
+            if (!_actionQueue.TryDequeue(out var action))
+            {
+                // If Python just woke from _stepDone.Set(), yield briefly (up to 0.35ms) once so its
+                // immediate follow-up query (e.g. LastStepSucceeded or next Move) runs this same frame.
+                if (processed > 0 || (_scriptRunning && _executingUserCode && _waitingForDevice == null))
+                {
+                    var spin = new SpinWait();
+                    while (!_actionQueue.TryDequeue(out action) &&
+                           (Stopwatch.GetTimestamp() - budgetStartTicks) < maxBudgetTicks * 0.35)
+                    {
+                        spin.SpinOnce();
+                    }
+                }
+
+                if (action == null) break;
+            }
+
             _lastActionException = null;
             try
             {
@@ -449,11 +509,24 @@ del sys, _builtins, _allowed, _agy_install_trace, _agy_check_cancel
             if (device is IScriptableDevice sd && sd.IsAnimating)
             {
                 _waitingForDevice = sd;
+                return;
             }
-            else
-            {
-                _stepDone.Set();
-            }
+
+            _stepDone.Set();
+
+            if ((Stopwatch.GetTimestamp() - budgetStartTicks) >= maxBudgetTicks)
+                break;
+        }
+
+        // Flush/close trace cleanly once a script naturally completes or errors
+        if (!_scriptRunning && _waitingForDevice == null &&
+            (_status == ScriptStatus.Completed || _status == ScriptStatus.Error) &&
+            device is RobotController rcDone && rcDone != null &&
+            rcDone.TraceLogger != null && rcDone.TraceLogger.IsRecording)
+        {
+            if (_status == ScriptStatus.Error && !string.IsNullOrEmpty(_lastError))
+                rcDone.TraceLogger.LogEvent("PythonError", _lastError.Split('\n')[0]);
+            rcDone.TraceLogger.CloseSession(_status.ToString());
         }
     }
 

@@ -3,6 +3,7 @@
 // Tracks GridSystem cell occupancy as the robot moves across cells, unregisters cleanly
 // on Disable/Destroy, and records structured failure reasons for debugging overlays.
 
+using System;
 using UnityEngine;
 
 [RequireComponent(typeof(VoxelGridMotor))]
@@ -21,9 +22,10 @@ public class RobotController : MonoBehaviour, IScriptableDevice
 
     // ── Composed components ─────────────────────────────────────────────────
 
-    public VoxelGridMotor  Motor  { get; private set; }
-    public VoxelBodySensor Sensor { get; private set; }
-    public ScriptRunner    Runner { get; private set; }
+    public VoxelGridMotor   Motor       { get; private set; }
+    public VoxelBodySensor  Sensor      { get; private set; }
+    public ScriptRunner     Runner      { get; private set; }
+    public RobotTraceLogger TraceLogger { get; private set; }
 
     public Vector3Int                    CurrentGridCell    => Sensor != null ? Sensor.OccupiedBlock() : Vector3Int.FloorToInt(transform.position);
     public Vector3Int                    FacingDirection    => Sensor != null ? Sensor.FacingDirection() : Vector3Int.forward;
@@ -33,6 +35,7 @@ public class RobotController : MonoBehaviour, IScriptableDevice
     private GridSystem  _gridSystem;
     private Vector3Int? _occupiedGridCell;
     private bool        _initialized;
+    private bool        _traceHandledByChain;
 
     private void Awake()
     {
@@ -44,15 +47,20 @@ public class RobotController : MonoBehaviour, IScriptableDevice
         if (_initialized && Motor != null && Sensor != null) return;
         _initialized = true;
 
-        Motor  = GetComponent<VoxelGridMotor>();
-        Sensor = GetComponent<VoxelBodySensor>();
-        Runner = GetComponent<ScriptRunner>();
+        Motor       = GetComponent<VoxelGridMotor>();
+        Sensor      = GetComponent<VoxelBodySensor>();
+        Runner      = GetComponent<ScriptRunner>();
+        TraceLogger = GetComponent<RobotTraceLogger>();
+        if (TraceLogger == null)
+            TraceLogger = gameObject.AddComponent<RobotTraceLogger>();
         Motor?.EnsureInitialized();
 
         if (Motor != null)
         {
             Motor.OnGridCellChanged -= HandleMotorGridCellChanged;
             Motor.OnGridCellChanged += HandleMotorGridCellChanged;
+            Motor.OnActionCompleted -= HandleMotorActionCompleted;
+            Motor.OnActionCompleted += HandleMotorActionCompleted;
         }
     }
 
@@ -67,16 +75,31 @@ public class RobotController : MonoBehaviour, IScriptableDevice
         {
             Motor.OnGridCellChanged -= HandleMotorGridCellChanged;
             Motor.OnGridCellChanged += HandleMotorGridCellChanged;
+            Motor.OnActionCompleted -= HandleMotorActionCompleted;
+            Motor.OnActionCompleted += HandleMotorActionCompleted;
         }
     }
 
     private void OnDisable()
     {
         if (Motor != null)
+        {
             Motor.OnGridCellChanged -= HandleMotorGridCellChanged;
+            Motor.OnActionCompleted -= HandleMotorActionCompleted;
+        }
 
         ReleaseGridOccupancy();
         DeviceRegistry.Unregister(this);
+    }
+
+    private void HandleMotorActionCompleted(bool succeeded)
+    {
+        if (_traceHandledByChain)
+        {
+            _traceHandledByChain = false;
+            return;
+        }
+        TraceLogger?.EndStep(succeeded);
     }
 
     private void OnDestroy()
@@ -139,16 +162,21 @@ public class RobotController : MonoBehaviour, IScriptableDevice
 
     // ── Actions (called by RobotAPI via ScriptRunner.EnqueueAndWait) ───────
 
-    public bool MoveForward()
+    public bool MoveForward() => MoveForwardSteps(1);
+
+    /// <summary>Moves forward up to <paramref name="steps"/> consecutive voxels without braking between clear cells.</summary>
+    public bool MoveForwardSteps(int steps)
     {
         EnsureInitialized();
+        if (steps < 1) return false;
+        if (Motor.IsBusy) return false;
 
-        if (Motor.IsBusy)
-            return false;
+        string actionTag = steps > 1 ? $"MoveForward(1/{steps})" : "MoveForward";
 
         if (!Motor.IsGrounded && !Motor.PreserveAirMomentum)
         {
             Motor.RecordExternalFailure("NotGrounded", Sensor.ProbeBelow());
+            TraceLogger?.RecordImmediateFailure(actionTag);
             return false;
         }
 
@@ -157,22 +185,59 @@ public class RobotController : MonoBehaviour, IScriptableDevice
         {
             string reason = ahead.IsUnloadedChunk ? "UnloadedChunk" : "BlockedByVoxel(Ahead)";
             Motor.RecordExternalFailure(reason, ahead);
+            TraceLogger?.RecordImmediateFailure(actionTag);
             return false;
         }
 
-        return Motor.StepInDirection(transform.forward);
+        TraceLogger?.BeginStep(actionTag);
+        _traceHandledByChain = steps > 1;
+        int chainIdx = 1;
+
+        bool started = Motor.StepInDirection(
+            transform.forward,
+            maxSteps: steps,
+            canAdvanceToCell: steps > 1 ? (Func<Vector3Int, bool>)(nextCell =>
+            {
+                var p = Sensor.ProbeCell(nextCell, forGroundSupport: false);
+                if (p.IsBlocked)
+                {
+                    string reason = p.IsUnloadedChunk ? "UnloadedChunk" : "BlockedByVoxel(Ahead)";
+                    Motor.RecordExternalFailure(reason, p);
+                    return false;
+                }
+                return true;
+            }) : null,
+            onStepUnitFinished: steps > 1 ? (Action<Vector3Int, Vector3Int, bool>)((fromC, toC, ok) =>
+            {
+                TraceLogger?.EndStep(ok);
+                chainIdx++;
+                if (ok && chainIdx <= steps && Motor.IsBusy)
+                    TraceLogger?.BeginStep($"MoveForward({chainIdx}/{steps})");
+            }) : null);
+
+        if (!started)
+        {
+            _traceHandledByChain = false;
+            TraceLogger?.EndStep(false);
+        }
+        return started;
     }
 
-    public bool MoveBack()
+    public bool MoveBack() => MoveBackSteps(1);
+
+    /// <summary>Moves backward up to <paramref name="steps"/> consecutive voxels without braking between clear cells.</summary>
+    public bool MoveBackSteps(int steps)
     {
         EnsureInitialized();
+        if (steps < 1) return false;
+        if (Motor.IsBusy) return false;
 
-        if (Motor.IsBusy)
-            return false;
+        string actionTag = steps > 1 ? $"MoveBack(1/{steps})" : "MoveBack";
 
         if (!Motor.IsGrounded && !Motor.PreserveAirMomentum)
         {
             Motor.RecordExternalFailure("NotGrounded", Sensor.ProbeBelow());
+            TraceLogger?.RecordImmediateFailure(actionTag);
             return false;
         }
 
@@ -181,22 +246,62 @@ public class RobotController : MonoBehaviour, IScriptableDevice
         {
             string reason = behind.IsUnloadedChunk ? "UnloadedChunk" : "BlockedByVoxel(Behind)";
             Motor.RecordExternalFailure(reason, behind);
+            TraceLogger?.RecordImmediateFailure(actionTag);
             return false;
         }
 
-        return Motor.StepInDirection(-transform.forward);
+        TraceLogger?.BeginStep(actionTag);
+        _traceHandledByChain = steps > 1;
+        int chainIdx = 1;
+
+        bool started = Motor.StepInDirection(
+            -transform.forward,
+            maxSteps: steps,
+            canAdvanceToCell: steps > 1 ? (Func<Vector3Int, bool>)(nextCell =>
+            {
+                var p = Sensor.ProbeCell(nextCell, forGroundSupport: false);
+                if (p.IsBlocked)
+                {
+                    string reason = p.IsUnloadedChunk ? "UnloadedChunk" : "BlockedByVoxel(Behind)";
+                    Motor.RecordExternalFailure(reason, p);
+                    return false;
+                }
+                return true;
+            }) : null,
+            onStepUnitFinished: steps > 1 ? (Action<Vector3Int, Vector3Int, bool>)((fromC, toC, ok) =>
+            {
+                TraceLogger?.EndStep(ok);
+                chainIdx++;
+                if (ok && chainIdx <= steps && Motor.IsBusy)
+                    TraceLogger?.BeginStep($"MoveBack({chainIdx}/{steps})");
+            }) : null);
+
+        if (!started)
+        {
+            _traceHandledByChain = false;
+            TraceLogger?.EndStep(false);
+        }
+        return started;
     }
 
     public bool TurnLeft()
     {
         EnsureInitialized();
-        return Motor.TurnBy(-90f);
+        TraceLogger?.BeginStep("TurnLeft");
+        _traceHandledByChain = false;
+        bool ok = Motor.TurnBy(-90f);
+        if (!ok) TraceLogger?.EndStep(false);
+        return ok;
     }
 
     public bool TurnRight()
     {
         EnsureInitialized();
-        return Motor.TurnBy(90f);
+        TraceLogger?.BeginStep("TurnRight");
+        _traceHandledByChain = false;
+        bool ok = Motor.TurnBy(90f);
+        if (!ok) TraceLogger?.EndStep(false);
+        return ok;
     }
 
     // ── Jump actions ────────────────────────────────────────────────────────
@@ -211,16 +316,22 @@ public class RobotController : MonoBehaviour, IScriptableDevice
         if (!Motor.IsGrounded)
         {
             Motor.RecordExternalFailure("NotGrounded", Sensor.ProbeBelow());
+            TraceLogger?.RecordImmediateFailure("Jump");
             return false;
         }
 
         if (!Sensor.CanJump(out var blocker, out string reason))
         {
             Motor.RecordExternalFailure(reason, blocker);
+            TraceLogger?.RecordImmediateFailure("Jump");
             return false;
         }
 
-        return Motor.Jump();
+        TraceLogger?.BeginStep("Jump");
+        _traceHandledByChain = false;
+        bool ok = Motor.Jump();
+        if (!ok) TraceLogger?.EndStep(false);
+        return ok;
     }
 
     /// <summary>Jump forward onto a 1-block-higher surface.</summary>
@@ -233,16 +344,22 @@ public class RobotController : MonoBehaviour, IScriptableDevice
         if (!Motor.IsGrounded)
         {
             Motor.RecordExternalFailure("NotGrounded", Sensor.ProbeBelow());
+            TraceLogger?.RecordImmediateFailure("JumpForward");
             return false;
         }
 
         if (!Sensor.CanJumpAhead(out var blocker, out string reason))
         {
             Motor.RecordExternalFailure(reason, blocker);
+            TraceLogger?.RecordImmediateFailure("JumpForward");
             return false;
         }
 
-        return Motor.JumpInDirection(transform.forward);
+        TraceLogger?.BeginStep("JumpForward");
+        _traceHandledByChain = false;
+        bool ok = Motor.JumpInDirection(transform.forward);
+        if (!ok) TraceLogger?.EndStep(false);
+        return ok;
     }
 
     /// <summary>Jump backward onto a 1-block-higher surface behind the robot.</summary>
@@ -255,15 +372,21 @@ public class RobotController : MonoBehaviour, IScriptableDevice
         if (!Motor.IsGrounded)
         {
             Motor.RecordExternalFailure("NotGrounded", Sensor.ProbeBelow());
+            TraceLogger?.RecordImmediateFailure("JumpBack");
             return false;
         }
 
         if (!Sensor.CanJumpBehind(out var blocker, out string reason))
         {
             Motor.RecordExternalFailure(reason, blocker);
+            TraceLogger?.RecordImmediateFailure("JumpBack");
             return false;
         }
 
-        return Motor.JumpInDirection(-transform.forward);
+        TraceLogger?.BeginStep("JumpBack");
+        _traceHandledByChain = false;
+        bool ok = Motor.JumpInDirection(-transform.forward);
+        if (!ok) TraceLogger?.EndStep(false);
+        return ok;
     }
 }

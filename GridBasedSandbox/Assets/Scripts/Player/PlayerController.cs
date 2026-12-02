@@ -240,8 +240,8 @@ public class PlayerController : MonoBehaviour
             HandleGroundCheck();
         }
 
-        // Suppress gameplay input while IDE or Dev Menu is open
-        if (GameState.IsAnyUIOpen) return;
+        // Suppress gameplay input while IDE, Dev Menu, or Robot Debug Camera is active
+        if (GameState.IsAnyUIOpen || RobotDebugCamera.IsRobotCamActive) return;
 
         // Double-tap Space detection for quick flight toggle (disabled while entering from water so swim Space presses don't trigger flight)
         if (Input.GetKeyDown(KeyCode.Space))
@@ -283,7 +283,7 @@ public class PlayerController : MonoBehaviour
 
     private void HandleFlyingMovement()
     {
-        if (GameState.IsAnyUIOpen)
+        if (GameState.IsAnyUIOpen || RobotDebugCamera.IsRobotCamActive)
         {
             _rb.linearVelocity = Vector3.zero;
             return;
@@ -320,7 +320,7 @@ public class PlayerController : MonoBehaviour
 
     private void HandleMouseLook()
     {
-        if (Cursor.lockState != CursorLockMode.Locked) return;
+        if (Cursor.lockState != CursorLockMode.Locked || RobotDebugCamera.IsRobotCamActive) return;
 
         float mouseX = Input.GetAxisRaw("Mouse X") * mouseSensitivity;
         float mouseY = Input.GetAxisRaw("Mouse Y") * mouseSensitivity;
@@ -388,7 +388,7 @@ public class PlayerController : MonoBehaviour
         // ── CHANGED: drain horizontal velocity and bail when IDE is open ────
         // We drain rather than just returning so the player doesn't keep
         // sliding in the direction they were walking before opening the IDE.
-        if (GameState.IsAnyUIOpen)
+        if (GameState.IsAnyUIOpen || RobotDebugCamera.IsRobotCamActive)
         {
             _rb.linearVelocity = new Vector3(0f, _rb.linearVelocity.y, 0f);
             _jumpQueued = false;

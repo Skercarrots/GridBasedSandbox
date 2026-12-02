@@ -1462,7 +1462,7 @@ public class VoxelWorldManager : MonoBehaviour, IChunkNeighbourSampler
     public bool TrySetBlock(int wx, int wy, int wz, byte id, byte rotationY)
     {
         Vector2Int coord = BlockToChunkCoord(wx, wz);
-        if (!IsColumnActive(coord)) return false;
+        if (!_testBypassColliderCheck && !IsColumnActive(coord)) return false;
         if (!_chunkDataCache.TryGetValue(coord, out VoxelChunkData data)) return false;
 
         int lx = wx - data.WorldOriginX;
